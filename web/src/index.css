@@ -1,0 +1,248 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: 'Geist Variable', sans-serif;
+    --color-track: var(--track);
+    --color-tone-amber: var(--amber);
+    --color-tone-amber-bg: var(--amber-bg);
+    --color-tone-amber-fg: var(--amber-fg);
+    --color-tone-amber-line: var(--amber-line);
+    --color-tone-blue: var(--blue);
+    --color-tone-blue-bg: var(--blue-bg);
+    --color-tone-blue-fg: var(--blue-fg);
+    --color-tone-blue-line: var(--blue-line);
+    --color-tone-green: var(--green);
+    --color-tone-green-bg: var(--green-bg);
+    --color-tone-green-fg: var(--green-fg);
+    --color-tone-green-line: var(--green-line);
+    --color-tone-red: var(--red);
+    --color-tone-red-bg: var(--red-bg);
+    --color-tone-red-fg: var(--red-fg);
+    --color-tone-red-line: var(--red-line);
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-control: var(--control);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+    --background: oklch(1 0 0);
+    --foreground: #0a0a0a;
+    --card: oklch(1 0 0);
+    --card-foreground: #0a0a0a;
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.145 0 0);
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.97 0 0);
+    --secondary-foreground: oklch(0.205 0 0);
+    --muted: #f5f5f5;
+    --muted-foreground: #636363;
+    --accent: oklch(0.97 0 0);
+    --accent-foreground: oklch(0.205 0 0);
+    --destructive: oklch(0.505 0.213 27.518);
+    --border: #e5e5e5;
+    --input: #d9d9d9;
+    /* The outline of something you fill in or switch. It has to stand out 3 to 1, unlike a line that only decorates. */
+    --control: #8c8c8c;
+    --ring: #808080;
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --radius: 0.625rem;
+    --sidebar: #fafafa;
+    --sidebar-foreground: oklch(0.145 0 0);
+    --sidebar-primary: oklch(0.205 0 0);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: #f0f0f0;
+    --sidebar-accent-foreground: oklch(0.205 0 0);
+    --sidebar-border: #e5e5e5;
+    --sidebar-ring: #808080;
+    --track: #e8e8e8;
+    --amber: #f59e0b; --amber-bg: #fef6e0; --amber-fg: #8a4b06; --amber-line: #f5d58a;
+    --blue: #3b82f6; --blue-bg: #eef5ff; --blue-fg: #1d4fc4; --blue-line: #bcd6fd;
+    --green: #22a35a; --green-bg: #edfaf1; --green-fg: #166534; --green-line: #aee3c2;
+    --red: #dc2626; --red-bg: #fef1f1; --red-fg: #b01c1c; --red-line: #f6bcbc;
+}
+
+.dark {
+    --background: #0f0f0f;
+    --foreground: oklch(0.985 0 0);
+    --card: #181818;
+    --card-foreground: oklch(0.985 0 0);
+    --popover: #181818;
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: #262626;
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: #262626;
+    --muted-foreground: #a8a8a8;
+    --accent: #262626;
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.77 0.148 22);
+    --border: #2c2c2c;
+    --input: #3d3d3d;
+    --control: #6e6e6e;
+    --ring: #737373;
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --sidebar: #171717;
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.488 0.243 264.376);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: #272727;
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: #2c2c2c;
+    --sidebar-ring: oklch(0.556 0 0);
+    --track: #333333;
+    --amber: #f5a524; --amber-bg: #33260b; --amber-fg: #fbd27a; --amber-line: #5e4513;
+    --blue: #5b9bff; --blue-bg: #14243f; --blue-fg: #a9cbff; --blue-line: #274573;
+    --green: #3ecf7c; --green-bg: #10291a; --green-fg: #94e6b4; --green-line: #1f5233;
+    --red: #f26d6d; --red-bg: #351717; --red-fg: #ffb1b1; --red-line: #662a2a;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    }
+  body {
+    @apply bg-background text-foreground;
+    }
+  html {
+    @apply font-sans;
+    }
+}
+@layer components {
+  .markdown > * + * { @apply mt-3; }
+  .markdown :is(h1, h2, h3, h4) { @apply mt-6 font-semibold tracking-tight first:mt-0; }
+  .markdown h1 { @apply text-xl; }
+  .markdown h2 { @apply text-lg; }
+  .markdown h3 { @apply text-base; }
+  .markdown ul { @apply list-disc pl-5; }
+  .markdown ol { @apply list-decimal pl-5; }
+  .markdown li { @apply mt-1; }
+  .markdown a { @apply underline underline-offset-4; }
+  .markdown blockquote { @apply border-l-2 pl-4 text-muted-foreground; }
+  .markdown code { @apply rounded bg-muted px-1 py-0.5 font-mono text-[0.85em] break-words; }
+  .markdown table { @apply w-full wrap-anywhere; }
+  .markdown :is(th, td) { @apply border px-3 py-1.5 text-left; }
+
+  .lined > * + * { border-top: 1px solid var(--border); }
+
+  /* The steps of a task or of the factory, with the ways back drawn above them. */
+  .flow { display: grid; column-gap: 12px; }
+  .loop { position: relative; margin: 10px -28px 5px 16px; border: 1.5px solid var(--ring); border-bottom: 0; border-radius: 10px 10px 0 0; color: var(--muted-foreground); }
+  .loop::after { content: ""; position: absolute; left: -5.75px; bottom: -4px; border: 5px solid transparent; border-top: 6px solid var(--ring); border-bottom: 0; }
+  .loop > span { position: absolute; top: -10px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; background: var(--card); font-size: 12px; line-height: 18px; white-space: nowrap; }
+  .loop.on { border-color: var(--blue); color: var(--blue-fg); }
+  .loop.on::after { border-top-color: var(--blue); }
+  .step-dot { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border: 1px solid var(--input); border-radius: 50%; background: var(--card); color: var(--muted-foreground); }
+  .step-dot.done { border-color: var(--foreground); background: var(--foreground); color: var(--background); }
+  .step-dot.now { border-color: var(--blue); background: var(--blue-bg); color: var(--blue-fg); box-shadow: 0 0 0 4px var(--blue-bg); }
+  .step-dot.answer { border-color: var(--amber); background: var(--amber-bg); color: var(--amber-fg); box-shadow: 0 0 0 4px var(--amber-bg); }
+  .step-dot.failed { border-color: var(--red); background: var(--red-bg); color: var(--red-fg); }
+  .step-line { flex: 1; height: 2px; border-radius: 9px; background: var(--track); }
+  .step-line.done { background: var(--foreground); }
+  @container (max-width: 640px) {
+    .flow { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: none !important; row-gap: 16px; }
+    .flow > * { grid-column: 1 !important; grid-row: auto !important; flex-direction: row !important; }
+    .flow .step-line, .flow .loop, .flow-pic { display: none !important; }
+  }
+
+  .seg { flex: 1; height: 6px; border-radius: 99px; background: var(--track); }
+  .seg.done { background: var(--foreground); }
+  .seg.now { background: var(--blue); }
+  .seg.answer { background: var(--amber); }
+  .seg.failed { background: var(--red); }
+  @media (prefers-reduced-motion: no-preference) { .seg.now { animation: seg 1.8s ease-in-out infinite; } }
+  @keyframes seg { 50% { opacity: .45; } }
+
+  /* Related projects: this project on the left, a line with a cog to each other project. */
+  .tree { display: flex; align-items: center; padding: 20px 28px; border-top: 1px solid var(--border); }
+  .tree-box { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--input); border-radius: 12px; background: var(--card); }
+  .tree-root { flex: 0 0 184px; min-width: 0; border-color: var(--foreground); }
+  .tree-leaf { flex: 0 0 var(--leaf); min-width: 0; }
+  .tree-root::after, .tree-leaf::after { content: ""; position: absolute; top: 50%; width: 10px; height: 10px; margin-top: -5px; border: 2px solid var(--ring); border-radius: 50%; background: var(--card); }
+  .tree-root::after { right: -6px; border-color: var(--foreground); }
+  .tree-leaf::after { left: -6px; }
+  .stem { flex: 0 0 32px; border-top: 2px solid var(--ring); }
+  .twigs { flex: 1 1 auto; min-width: 0; }
+  .twig { --leaf: 212px; position: relative; display: flex; align-items: center; min-height: 104px; padding-left: 24px; }
+  .twig::before, .tw-mid::after { content: ""; position: absolute; left: 0; width: 24px; border: 0 solid var(--ring); }
+  .tw-first::before { top: calc(50% - 1px); bottom: 0; border-width: 2px 0 0 2px; border-top-left-radius: 12px; }
+  .tw-last::before { top: 0; bottom: calc(50% - 1px); border-width: 0 0 2px 2px; border-bottom-left-radius: 12px; }
+  .tw-mid::before { top: 0; bottom: 0; border-left-width: 2px; }
+  .tw-mid::after, .tw-only::before { top: calc(50% - 1px); border-top-width: 2px; }
+  .wire { position: relative; flex: 1 1 0; min-width: 0; display: flex; align-items: center; }
+  .wire::before, .wire::after { content: ""; flex: 1 1 auto; border-top: 2px solid var(--ring); }
+  .wire-badge { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border: 1px solid var(--input); border-radius: 99px; background: var(--card); font-size: 12px; font-weight: 500; white-space: nowrap; }
+  .wire-note { position: absolute; left: 0; right: 0; top: calc(50% + 17px); text-align: center; font-size: 12px; line-height: 16px; color: var(--muted-foreground); }
+  .w-change::before, .w-change::after { border-top-color: var(--foreground); }
+  .w-change .wire-badge { border-color: var(--foreground); background: var(--foreground); color: var(--background); }
+  .w-none::before, .w-none::after { border-top-style: dashed; border-top-color: var(--input); }
+  .w-none .wire-badge { border-color: transparent; background: var(--muted); color: var(--muted-foreground); }
+  .cog { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border: 1px solid var(--input); border-radius: 50%; background: var(--card); }
+  .cog:hover { border-color: var(--foreground); }
+  .cog[aria-expanded="true"] { border-color: var(--foreground); background: var(--foreground); color: var(--background); }
+  .wire-to { display: none; }
+  /* Too narrow for one line per project: the project on top, both ways listed under it. */
+  @container (max-width: 860px) {
+    .tree { display: block; padding: 16px 20px; }
+    .stem, .twig::before, .twig::after, .tree-root::after, .tree-leaf::after, .wire::before, .wire::after { display: none; }
+    .twigs { margin-top: 16px; padding-left: 16px; border-left: 2px solid var(--ring); }
+    .twig { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 0; min-height: 0; }
+    .twig + .twig { margin-top: 20px; }
+    .tree-leaf { grid-column: 1; grid-row: 1; }
+    .cog { grid-column: 2; grid-row: 1; align-self: center; }
+    .wire { grid-column: 1 / -1; flex-wrap: wrap; gap: 4px 8px; font-size: 13px; }
+    .wire-note { position: static; }
+    .wire-to { display: inline; color: var(--muted-foreground); }
+  }
+}

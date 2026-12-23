@@ -1,0 +1,18 @@
+import { isValidElement, type ReactNode } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { CodeBox, toLines } from '@/components/code'
+
+function Pre({ children }: { children?: ReactNode }) {
+  const { className, children: code } = isValidElement<{ className?: string; children?: ReactNode }>(children) ? children.props : {}
+  return <CodeBox file={className?.match(/language-(\S+)/)?.[1] ?? 'Code'} lines={toLines(String(code ?? ''))} />
+}
+
+/** Text from files and from Claude. react-markdown leaves out raw HTML, so it can't run anything. */
+export const Markdown = ({ text }: { text: string }) => (
+  <div className="markdown text-sm leading-6">
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>, img: () => null, pre: Pre }}>
+      {text.replace(/^---\n[\s\S]*?\n---\n/, '')}
+    </ReactMarkdown>
+  </div>
+)

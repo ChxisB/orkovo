@@ -1,0 +1,8 @@
+{
+  "name": "orkovo",
+  "owner": { "name": "Orkovo" },
+  "metadata": { "description": "A dashboard for running Claude across your projects" },
+  "plugins": [
+    { "name": "orkovo", "source": "./plugin", "description": "A dashboard for running Claude across your projects" }
+  ]
+}

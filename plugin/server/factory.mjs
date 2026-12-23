@@ -1,0 +1,612 @@
+// Moves tasks through the steps of the factory. A step can send the work back, so it is fixed and checked again.
+// tick() looks at what is saved and does whatever comes next, so a restart loses nothing.
+import fs from 'node:fs'
+import path from 'node:path'
+import { spawn } from 'node:child_process'
+import { HOME } from './home.mjs'
+import { WINDOWS, endAll } from './run.mjs'
+import { activeTasks, addLog, factoryFor, getConfig, getTask, listTasks, newId, removeTask, saveChanges, saveTask } from './store.mjs'
+import { agentsIn, git, isRepo, userAgents } from './project.mjs'
+import { changedFiles, snapshot } from './changes.mjs'
+import { TOOL, artifactPath, artifactsFrom, linkArtifact, listArtifacts, remember } from './artifacts.mjs'
+import { notesFolder, savePlanNote } from './machine.mjs'
+import { describe } from './claude.mjs'
+import { SCHEMAS, promptFor } from './prompts.mjs'
+import { standardsFor, standardsText } from './standards.mjs'
+import { CLAUDE_AI, designFor, designText } from './designs.mjs'
+
+export const CHOICE = {
+  build: 'Build it', leave: 'Leave the changes as they are', carryOn: 'Carry on anyway', fix: 'Fix these',
+  allow: 'Allow', refuse: 'No', yes: 'Yes, do it', skip: 'No, skip it',
+}
+const READ_ONLY = ['plan', 'review', 'security', 'map']
+const now = () => new Date().toISOString()
+const since = (time) => (time ? Date.now() - new Date(time) : 0)
+export const stepOf = (task, id = task.step) => task.steps.find((step) => step.id === id)
+
+// Related projects this task may use. The person can leave some of them out.
+function relatedTo(config, project, task) {
+  return Object.entries(project.links ?? {}).flatMap(([id, link]) => {
+    const other = config.projects.find((item) => item.id === id)
+    return other && link.level !== 'none' && (!task.related || task.related.includes(id)) ? [{ id, name: other.name, path: other.path, level: link.level, ask: link.ask }] : []
+  })
+}
+
+// Claude Code reads C:\Users\ana as /c/Users/ana before it looks at its rules, so a rule must be written that way too.
+export const rulePath = (dir, windows = WINDOWS) =>
+  (windows ? dir.replaceAll('\\', '/').replace(/^([a-z]):/i, (_, drive) => `/${drive.toLowerCase()}`) : dir).replace(/[\\*?[\]{}()!]/g, '\\$&')
+
+// Claude Code itself holds to these rules, for its own tools and for the shell commands it can read.
+// A changed project is only ever changed by a task of its own, so from here every other project is read-only at most.
+function fences(config, project, related) {
+  const holds = (outer, inner) => (inner + path.sep).startsWith(outer + path.sep)
+  const rule = (tool, dir) => `${tool}(/${rulePath(dir)}/**)`
+  return config.projects.flatMap((other) => {
+    if (other === project || holds(other.path, project.path) || holds(project.path, other.path)) return []
+    return related.some((item) => item.id === other.id) ? [rule('Edit', other.path)] : [rule('Read', other.path), rule('Edit', other.path)]
+  })
+}
+
+export function createFactory({ runClaude, changed, notify, drawArtifacts }) {
+  const live = new Map() // run id -> { taskId, projectId, activity, stop, answer }
+
+  const mustFind = (taskId) => {
+    const task = getTask(taskId)
+    if (!task) throw new Error('That task no longer exists.')
+    return task
+  }
+  const store = (task) => {
+    task.updatedAt = now()
+    saveTask(task)
+    changed()
+  }
+  const update = (taskId, edit) => {
+    const task = getTask(taskId)
+    if (!task) return null
+    edit(task)
+    store(task)
+    return task
+  }
+  const projectOf = (config, task) => config.projects.find((item) => item.id === task.projectId)
+
+  // ---- one run of one step -----------------------------------------------
+  const newRun = (task, step, title, extra) => ({ id: newId(), step: step.id, kind: step.kind, round: task.round, title, status: 'queued', answers: [], worked: 0, waited: 0, ...extra })
+  const currentRuns = (task) => task.runs.filter((run) => run.step === task.step && run.round === task.round)
+
+  function begin(run) {
+    run.status = 'running'
+    run.startedAt ??= now()
+    run.since = now()
+  }
+  function rest(run, status) {
+    run.worked += since(run.since)
+    delete run.since
+    run.status = status
+  }
+  function ask(task, run, kind, text, options = []) {
+    rest(run, 'waiting')
+    run.question = { kind, text, options }
+    run.askedAt = now()
+    notify('Your answer is needed', task.title)
+  }
+
+  function makeRuns(task, step, project, related) {
+    const again = task.round > 0
+    if (step.kind === 'build') {
+      const planned = task.runs.some((run) => run.kind === 'plan' && run.round === task.round)
+      if (again && !planned) return [newRun(task, step, 'Make fixes', { details: task.found })]
+      const first = task.steps.find((item) => item.kind === 'build') === step
+      if (!first) return [newRun(task, step, step.name, { details: step.about })]
+      const list = task.subtasks?.length ? task.subtasks : [{ title: task.title, details: task.details }]
+      const runs = list.map((item) => {
+        const name = String(item.project ?? '').trim().toLowerCase()
+        const other = name && name !== project.name.toLowerCase() && related.find((one) => one.name.toLowerCase() === name)
+        return newRun(task, step, item.title, { details: item.details, agent: item.agent ?? '', ...(other && { projectId: other.id }) })
+      })
+      // A subtask can only wait for one listed before it, so two can never wait for each other.
+      runs.forEach((run, index) => {
+        run.needs = (list[index].dependsOn ?? []).filter((at) => at >= 0 && at < index).map((at) => runs[at].id)
+      })
+      return runs
+    }
+    if (step.kind === 'ship') {
+      if (!isRepo(project.path)) return []
+      const run = newRun(task, step, step.name)
+      ask(task, run, 'ship', 'The work is finished. What should happen with the changes?', ['Commit', 'Commit and open a pull request', CHOICE.leave])
+      return [run]
+    }
+    return [newRun(task, step, step.name)]
+  }
+
+  // ---- moving on, and going back -------------------------------------------
+  function goBack(task, to, found) {
+    task.round++
+    task.step = to
+    task.found = found
+    task.status = 'active'
+    delete task.doneAt
+  }
+  // Without a step of its own to go back to, a fix goes to the nearest build step before it.
+  function sendBack(task, step, found) {
+    task.loops[step.id] = (task.loops[step.id] ?? 0) + 1
+    goBack(task, step.back || task.steps.slice(0, task.steps.indexOf(step)).findLast((item) => item.kind === 'build')?.id || step.id, found)
+  }
+
+  // The first time round counts too: with 3 rounds, the work goes back twice.
+  function problem(task, run, found) {
+    const step = stepOf(task, run.step)
+    run.found = found
+    if (!step.back || (task.loops[step.id] ?? 0) >= step.max - 1) {
+      const times = step.back ? `After ${step.max} rounds, ${step.name} still finds a problem.` : `${step.name} found a problem.`
+      return ask(task, run, 'problem', `${times} What should happen?`, [CHOICE.fix, CHOICE.carryOn])
+    }
+    rest(run, 'done')
+    sendBack(task, step, `${step.name} found this. Fix it:\n${found}`)
+  }
+
+  const apart = (task, project, factory) => isRepo(project.path) && (factory.worktrees || Boolean(task.from))
+
+  // Takes one step forward if it can. Returns true if it changed the task.
+  function advance(task, config, project, factory, others) {
+    const step = stepOf(task)
+    const runs = currentRuns(task)
+    if (runs.length && !runs.every((run) => run.status === 'done')) return false
+    if (!runs.length) {
+      if (!READ_ONLY.includes(step.kind) && !task.worktree && !apart(task, project, factory)) {
+        // Two tasks editing one folder would mix up their changes, so the second one waits.
+        const other = others.find((item) => item.id !== task.id && item.projectId === task.projectId && !item.worktree && item.runs.some((run) => !READ_ONLY.includes(run.kind)))
+        const moved = (task.heldBy ?? '') !== (other?.title ?? '')
+        task.heldBy = other?.title ?? ''
+        if (other) return moved
+      }
+      const made = makeRuns(task, step, project, relatedTo(config, project, task))
+      task.runs.push(...made)
+      if (made.length) return true
+    }
+    const next = task.steps[task.steps.indexOf(step) + 1]
+    if (next) task.step = next.id
+    else finish(task, config, project)
+    return true
+  }
+
+  function finish(task, config, project) {
+    task.status = 'done'
+    task.doneAt = now()
+    writeNote(config, project, task)
+    // Kept, so the changes can still be seen after the worktree is gone or the folder has moved on.
+    if (task.base) changedFiles(task.worktree?.path ?? project.path, task.base).then((files) => (saveChanges(task.id, files), changed()), (error) => console.error(now(), error.message))
+    notify(task.kind === 'map' ? 'Map ready' : 'Task done', task.title)
+  }
+
+  function writeNote({ obsidian }, project, task) {
+    if (!project || !obsidian.on || !obsidian.vault || !obsidian.savePlans || !task.plan) return
+    try {
+      task.note = savePlanNote(obsidian.vault, project, task)
+    } catch (error) {
+      console.error(now(), 'Could not save the plan to Obsidian:', error.message)
+    }
+  }
+
+  // ---- work in a related project -------------------------------------------
+  const child = (run) => getTask(run.childId)
+  function beginThere(task, run) {
+    begin(run)
+    run.childId = add({ projectId: run.projectId, title: run.title, details: `${run.details ?? ''}\n\nThis is part of a bigger task in another project: ${task.title}` }, { taskId: task.id, runId: run.id }).id
+  }
+  // Looks at how the task over there is doing. Returns true if this run is finished.
+  function lookThere(task, run) {
+    const there = child(run)
+    if (there && there.status !== 'done') return false
+    if (there) {
+      rest(run, 'done')
+      run.summary = there.runs.filter((item) => item.kind === 'build' && item.summary).map((item) => item.summary).join(' ') || 'Done.'
+    } else {
+      rest(run, 'failed')
+      delete run.childId
+      run.error = 'The task in the related project was removed.'
+      task.status = 'failed'
+    }
+    return true
+  }
+
+  function tick() {
+    const config = getConfig()
+    let again = false
+    const tasks = activeTasks()
+    for (const task of tasks) {
+      const project = projectOf(config, task)
+      if (!project) continue
+      const factory = factoryFor(config, project)
+      const before = JSON.stringify(task)
+      const others = tasks.filter((item) => item.status === 'active')
+      for (const run of currentRuns(task)) if (run.childId && run.status === 'running') lookThere(task, run)
+      while (task.status === 'active' && advance(task, config, project, factory, others));
+      const starting = []
+      for (const run of currentRuns(task)) {
+        if (task.status !== 'active' || run.status !== 'queued') continue
+        if (!(run.needs ?? []).every((id) => task.runs.find((item) => item.id === id)?.status === 'done')) continue
+        if (run.projectId) {
+          const other = relatedTo(config, project, task).find((item) => item.id === run.projectId)
+          if (other?.level === 'change' && !other.ask) beginThere(task, run), (again = true)
+          else ask(task, run, 'other', `This part changes ${config.projects.find((item) => item.id === run.projectId)?.name ?? 'another project'}: ${run.title}. May Claude do it?`, [CHOICE.yes, CHOICE.skip])
+          continue
+        }
+        if ([...live.values()].filter((item) => item.projectId === project.id).length >= factory.maxSubagents) break
+        begin(run)
+        live.set(run.id, { taskId: task.id, projectId: project.id, activity: 'Starting', stop() {} })
+        starting.push(run.id)
+      }
+      if (JSON.stringify(task) === before) continue
+      store(task)
+      if (task.status === 'done' && task.from) again = true
+      for (const id of starting) queueMicrotask(() => start(task.id, id, project, factory, config))
+    }
+    if (again) queueMicrotask(tick)
+  }
+
+  // ---- the folder a task works in -------------------------------------------
+  const opening = new Map()
+  function folderFor(task, project, factory) {
+    if (task.base !== undefined) return task.worktree?.path ?? project.path
+    // Several subtasks can start together, and they must share one worktree and one starting point.
+    if (!opening.has(task.id))
+      opening.set(task.id, openFolder(task, project, factory).finally(() => opening.delete(task.id)))
+    return opening.get(task.id)
+  }
+  async function openFolder(task, project, factory) {
+    let where = project.path
+    let worktree
+    if (apart(task, project, factory)) {
+      const words = task.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)
+      const branch = `orkovo/${words || 'task'}-${task.id}`
+      const root = path.join(HOME, 'worktrees', project.id, task.id)
+      const known = await git(project.path, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`).catch(() => '')
+      await git(project.path, 'worktree', 'add', ...(known ? [root, branch] : ['-b', branch, root]))
+      // The project may be a folder inside a bigger repository.
+      where = path.join(root, await git(project.path, 'rev-parse', '--show-prefix'))
+      worktree = { root, path: where, branch }
+    }
+    const base = await snapshot(where)
+    const branch = worktree?.branch ?? (base ? await git(where, 'branch', '--show-current').catch(() => '') : '')
+    update(task.id, (item) => Object.assign(item, { worktree, base, branch }))
+    return where
+  }
+
+  async function saveDiff(cwd, base, runId) {
+    if (!base) return ''
+    const [diff, extra] = await Promise.all([git(cwd, 'diff', base.commit), git(cwd, 'ls-files', '--others', '--exclude-standard')])
+    const target = path.join(HOME, 'runs', `${runId}.diff`)
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 })
+    fs.writeFileSync(target, `${diff}\n\nNew files:\n${extra}\n`, { mode: 0o600 })
+    return target
+  }
+
+  // The person's own command, for example the tests. Its result counts, whatever Claude says.
+  function mustPass(command, cwd, entry) {
+    return new Promise((resolve) => {
+      const child = spawn(command, { shell: true, cwd, detached: !WINDOWS, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      let text = ''
+      const take = (chunk) => (text = (text + chunk).slice(-6000))
+      child.stdout.on('data', take)
+      child.stderr.on('data', take)
+      const end = () => endAll(child)
+      const timer = setTimeout(() => (take('\nStopped after 10 minutes.'), end()), 10 * 60_000)
+      entry.stop = end
+      child.on('error', (error) => (clearTimeout(timer), resolve(error.message)))
+      child.on('close', (code) => (clearTimeout(timer), resolve(code === 0 ? null : text.trim() || `It ended with code ${code}.`)))
+    })
+  }
+
+  async function start(taskId, runId, project, factory, config) {
+    const entry = live.get(runId)
+    let diff = ''
+    try {
+      let task = mustFind(taskId)
+      let run = task.runs.find((item) => item.id === runId)
+      const step = stepOf(task, run.step)
+      const readOnly = READ_ONLY.includes(step.kind)
+      const early = ['plan', 'map'].includes(step.kind) && task.base === undefined
+      const cwd = early ? project.path : await folderFor(task, project, factory)
+      task = mustFind(taskId)
+      run = task.runs.find((item) => item.id === runId)
+      const related = relatedTo(config, project, task)
+      const agents = [...new Set([...agentsIn(path.join(project.path, '.claude/agents')), ...userAgents()])]
+      const artifacts = (task.artifacts ?? []).map((item) => ({ ...item, path: artifactPath(item.slug) }))
+      const notes = notesFolder(config.obsidian, project)
+      if (['review', 'security'].includes(step.kind)) diff = await saveDiff(cwd, task.base, runId)
+      const design = designFor(project)
+      const prompt = run.next || promptFor(step.kind, {
+        task, step, run, project, agents, diff, notes, artifacts, related,
+        standards: standardsText(standardsFor(project)), design: design && designText(design),
+      })
+      if (entry.stopped) return settle(taskId, runId, new Error('Stopped'))
+
+      const note = (activity) => {
+        entry.activity = activity
+        addLog(taskId, runId, activity)
+        changed()
+      }
+      // One question at a time, even when Claude asks for several things at once.
+      let asking = Promise.resolve()
+      const onAsk = (request) => (asking = asking.then(() => new Promise((resolve) => {
+        if (entry.stopped) return resolve(false)
+        update(taskId, (item) => {
+          const waiting = item.runs.find((one) => one.id === runId)
+          ask(item, waiting, 'permission', `Claude wants to do this: ${describe(request.tool_name, request.input)}`, [CHOICE.allow, CHOICE.refuse])
+          // Shown whole, so the person says yes to what really runs and not to Claude's own description of it.
+          waiting.question.detail = request.tool_name === 'Bash' ? String(request.input.command) : JSON.stringify(request.input, null, 2)
+        })
+        entry.answer = resolve
+      })))
+      const { done, stop } = runClaude({
+        cwd,
+        prompt,
+        resume: run.next ? run.sessionId : undefined,
+        // "Let Claude choose" on Build means the plan's pick, if that agent exists.
+        agent: step.agent || (agents.includes(run.agent) ? run.agent : ''),
+        model: step.model,
+        effort: step.effort,
+        schema: SCHEMAS[step.kind],
+        permissionMode: readOnly ? 'dontAsk' : factory.permissions,
+        // Without its own subagents, one run is one subagent, and the project's limit is exact.
+        deny: ['Agent', 'Task', 'Workflow', 'AskUserQuestion', ...(readOnly ? ['Edit', 'Write', 'NotebookEdit'] : []), ...fences(config, project, related)],
+        addDirs: [...related.map((item) => item.path), ...(diff ? [path.dirname(diff)] : []), ...(notes ? [notes] : []), ...(artifacts.some((item) => item.path) ? [path.join(HOME, 'artifacts')] : [])],
+        onSession: (sessionId) => update(taskId, (item) => (item.runs.find((one) => one.id === runId).sessionId = sessionId)),
+        onActivity: note,
+        ...(config.claudeAi && { env: CLAUDE_AI }),
+        // What Claude makes on claude.ai goes to this task and its project at once.
+        onToolResult: (answer, input, name) => {
+          const made = TOOL.test(name) ? artifactsFrom(name, input, answer).filter((item) => item.made) : []
+          if (!made.length) return
+          remember(made.map((item) => ({ ...item, project: project.id })))
+          for (const { url } of made) giveArtifact(taskId, listArtifacts().items.find((item) => item.url === url))
+          entry.made = true
+        },
+        ...(!readOnly && factory.permissions !== 'auto' && { onAsk }),
+      })
+      entry.stop = stop
+      const result = await done
+      const last = mustFind(taskId).runs.every((item) => item.id === runId || item.step !== step.id || item.round !== run.round || item.status === 'done')
+      if (step.must && last && result.output.status === 'done' && !entry.stopped) {
+        note(`Running ${step.must}`)
+        const failed = await mustPass(step.must, cwd, entry)
+        if (failed) result.failed = `The command "${step.must}" has to work before this step is done, but it did not:\n${failed}`
+      }
+      settle(taskId, runId, entry.stopped ? new Error('Stopped') : null, result)
+    } catch (error) {
+      settle(taskId, runId, error)
+    } finally {
+      if (diff) fs.rmSync(diff, { force: true })
+      if (entry.made) drawArtifacts()
+    }
+  }
+
+  function settle(taskId, runId, error, result) {
+    const stopped = live.get(runId)?.stopped
+    live.delete(runId)
+    const config = getConfig()
+    update(taskId, (task) => {
+      const run = task.runs.find((one) => one.id === runId)
+      const step = stepOf(task, run.step)
+      run.endedAt = now()
+      delete run.next
+      delete run.question
+      delete run.error
+      if (error) {
+        rest(run, stopped ? 'stopped' : 'failed')
+        if (!stopped) run.error = error.message
+        task.status = run.status
+        if (!stopped) notify('A task needs a look', task.title)
+        return
+      }
+      const { status, summary, question, options, plan, subtasks, map } = result.output
+      Object.assign(run, { sessionId: result.sessionId, summary, denied: result.denied })
+      if (status === 'question') return ask(task, run, 'claude', question || summary, options)
+      if (map) task.map = map
+      if (step.kind === 'plan') {
+        task.plan = plan ?? summary
+        task.subtasks = subtasks ?? []
+        const project = projectOf(config, task)
+        if (factoryFor(config, project).approvePlan) return ask(task, run, 'plan', 'The plan is ready. Should Claude build it?', [CHOICE.build])
+        writeNote(config, project, task)
+      }
+      if (result.failed && !step.back && (run.tries ?? 0) < step.max - 1) {
+        run.tries = (run.tries ?? 0) + 1
+        rest(run, 'queued')
+        run.next = `${result.failed}\n\nFix it, then return the result again.`
+        return
+      }
+      if (result.failed || status === 'problem') return problem(task, run, result.failed ?? summary)
+      rest(run, 'done')
+    })
+    tick()
+  }
+
+  // Every step reads the task again, so the next one works from it too.
+  function giveArtifact(taskId, { slug, title, url }) {
+    if (mustFind(taskId).artifacts.some((item) => item.url === url)) return
+    update(taskId, (task) => void task.artifacts.push({ slug, title, url }))
+  }
+
+  function add({ projectId, title, details, artifacts, related, kind, start: startNow }, from) {
+    if (!getConfig().projects.some((project) => project.id === projectId)) throw new Error('Choose a project first.')
+    const name = String(title ?? '').trim().slice(0, 300)
+    if (!name) throw new Error('Say what you want done.')
+    const task = {
+      id: newId(), projectId, kind: kind === 'map' ? 'map' : 'task', title: name, details: String(details ?? '').slice(0, 20_000),
+      artifacts: (Array.isArray(artifacts) ? artifacts : []).slice(0, 20).map(({ slug, title: label, url }) => ({ slug: String(slug), title: String(label), url: String(url) })),
+      ...(Array.isArray(related) && { related: related.map(String) }), ...(from && { from }),
+      status: 'upcoming', step: '', steps: [], round: 0, loops: {}, runs: [], createdAt: now(), updatedAt: now(),
+    }
+    saveTask(task)
+    for (const { url } of task.artifacts) linkArtifact(projectId, url)
+    changed()
+    if (startNow || from) begins(task.id)
+    return task
+  }
+
+  // The steps are fixed when a task starts. A later change to the factory counts for new tasks.
+  function begins(taskId) {
+    update(taskId, (task) => {
+      const config = getConfig()
+      const { steps } = factoryFor(config, projectOf(config, task))
+      const plan = steps.find((step) => step.kind === 'plan')
+      if (task.kind === 'map') task.steps = [{ effort: 'high', model: '', agent: '', ...plan, id: 'map', kind: 'map', name: 'Draw the flow', about: '', back: '', must: '' }]
+      // Work handed over from another project has been planned there already.
+      else task.steps = task.from && steps.some((step) => step.kind !== 'plan') ? steps.filter((step) => step.kind !== 'plan') : steps
+      Object.assign(task, { step: task.steps[0].id, status: 'active', startedAt: now() })
+    })
+    tick()
+  }
+
+  const engine = {
+    tick,
+    add,
+    busy: () => live.size,
+    busyIn: (projectId) => [...live.values()].filter((item) => item.projectId === projectId).length,
+    activity: (runId) => live.get(runId)?.activity ?? '',
+
+    // Starts a new task, or carries on with one that stopped or failed.
+    start(taskId) {
+      const { status, runs } = mustFind(taskId)
+      if (status === 'upcoming') return begins(taskId)
+      if (status !== 'stopped' && status !== 'failed') return
+      for (const run of runs) if (run.childId && run.status === 'running' && child(run)) engine.start(run.childId)
+      update(taskId, (task) => {
+        task.status = 'active'
+        for (const run of task.runs)
+          if (run.status === 'stopped' || run.status === 'failed') {
+            run.status = 'queued'
+            if (run.sessionId) run.next = 'You were interrupted. Carry on from where you stopped and return the result.'
+          }
+      })
+      tick()
+    },
+
+    stop(taskId) {
+      for (const entry of live.values())
+        if (entry.taskId === taskId) {
+          entry.stopped = true
+          entry.stop()
+        }
+      const task = update(taskId, (item) => {
+        if (item.status === 'active') item.status = 'stopped'
+      })
+      for (const run of task?.runs ?? []) if (run.childId && run.status === 'running') engine.stop(run.childId)
+      tick()
+    },
+
+    answer(taskId, runId, input) {
+      const text = String(input ?? '').trim().slice(0, 10_000)
+      if (!text) throw new Error('Choose an answer or write your own.')
+      const config = getConfig()
+      const reply = live.get(runId)?.answer
+      update(taskId, (task) => {
+        const run = task.runs.find((item) => item.id === runId)
+        if (run?.status !== 'waiting') throw new Error('That question has already been answered.')
+        const { kind, text: asked } = run.question
+        run.answers.push({ question: asked, answer: text, at: now() })
+        run.waited += since(run.askedAt)
+        delete run.question
+        delete run.askedAt
+        const again = (next) => Object.assign(run, { status: 'queued', next })
+        if (kind === 'permission') begin(run)
+        else if (kind === 'claude') again(`My answer to "${asked}": ${text}`)
+        else if (kind === 'plan') {
+          if (text !== CHOICE.build) return again(`Change the plan like this, then return the whole updated plan, subtasks and flow: ${text}`)
+          run.status = 'done'
+          writeNote(config, projectOf(config, task), task)
+        } else if (kind === 'ship') {
+          if (text === CHOICE.leave) Object.assign(run, { status: 'done', summary: 'The changes were left as they are.' })
+          else Object.assign(run, { status: 'queued', choice: text })
+        } else if (kind === 'other') {
+          if (text === CHOICE.yes) beginThere(task, run)
+          else Object.assign(run, { status: 'done', summary: text === CHOICE.skip ? 'Skipped. You said no.' : `Skipped. You said: ${text}` })
+        } else {
+          run.status = 'done'
+          if (text !== CHOICE.carryOn) sendBack(task, stepOf(task, run.step), `${text === CHOICE.fix ? 'Fix this' : text}:\n${run.found}`)
+        }
+      })
+      if (reply) {
+        delete live.get(runId).answer
+        reply(text === CHOICE.allow)
+      }
+      tick()
+    },
+
+    // Asks for a change to a finished task. It goes through Build and everything after it again.
+    change(taskId, input) {
+      const text = String(input ?? '').trim().slice(0, 10_000)
+      if (!text) throw new Error('Say what should change.')
+      if (mustFind(taskId).status !== 'done') throw new Error('Wait until the task is done.')
+      update(taskId, (task) => {
+        task.loops = {}
+        goBack(task, (task.steps.find((step) => step.kind === 'build') ?? task.steps[0]).id, text)
+      })
+      tick()
+    },
+
+    remove(taskId) {
+      engine.stop(taskId)
+      removeTask(taskId)
+      changed()
+      tick()
+    },
+
+    async changes(taskId) {
+      const task = mustFind(taskId)
+      const project = projectOf(getConfig(), task)
+      if (task.status === 'done' || !project || !task.base) return null
+      return changedFiles(task.worktree?.path ?? project.path, task.base)
+    },
+
+    addArtifact(taskId, { slug }) {
+      const item = listArtifacts().items.find((artifact) => artifact.slug === slug)
+      if (!item) throw new Error('That artifact is no longer in the list. Press Sync and try again.')
+      giveArtifact(taskId, item)
+      linkArtifact(mustFind(taskId).projectId, item.url)
+    },
+    async removeWorktree(taskId) {
+      const task = mustFind(taskId)
+      const project = projectOf(getConfig(), task)
+      if (!task.worktree || !project) return
+      if (task.status === 'active') throw new Error('Stop the task first.')
+      const files = await changedFiles(task.worktree.path, task.base)
+      // Without --force, git refuses if there is work in it that was never committed.
+      await git(project.path, 'worktree', 'remove', task.worktree.root).catch((error) => {
+        if (/modified or untracked/.test(error.stderr)) throw new Error('This worktree has changes that are not committed, so it was kept.')
+        throw new Error(error.stderr?.trim() || error.message)
+      })
+      saveChanges(taskId, files)
+      update(taskId, (item) => {
+        delete item.worktree
+        delete item.base
+      })
+    },
+
+    // After a restart nothing is running, whatever was saved.
+    recover() {
+      for (const task of listTasks()) {
+        const cut = task.runs.filter((run) => !run.childId && (run.status === 'running' || run.question?.kind === 'permission'))
+        if (!cut.length) continue
+        for (const run of cut) {
+          delete run.question
+          // How long it worked before Orkovo closed is not known.
+          delete run.since
+          run.status = 'stopped'
+        }
+        task.status = 'stopped'
+        saveTask(task)
+      }
+      tick()
+    },
+
+    stopAll() {
+      for (const entry of live.values()) {
+        entry.stopped = true
+        entry.stop()
+      }
+    },
+  }
+  return engine
+}

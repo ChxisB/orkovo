@@ -1,0 +1,146 @@
+// Starts one headless Claude and turns its output stream into a result.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import readline from 'node:readline'
+import { spawn } from 'node:child_process'
+import { WINDOWS, endAll, run } from './run.mjs'
+
+export function findClaude(windows = WINDOWS) {
+  const local = path.join(os.homedir(), '.local/bin', windows ? 'claude.exe' : 'claude')
+  if (fs.existsSync(local)) return local
+  // With npm on Windows, `claude` is a .cmd file, which Node does not start. The real program is next to it.
+  const npm = windows && (process.env.PATH ?? '').split(path.delimiter).filter(Boolean)
+    .map((dir) => path.join(dir, 'node_modules/@anthropic-ai/claude-code/bin/claude.exe')).find((file) => fs.existsSync(file))
+  return npm || 'claude'
+}
+const BIN = process.env.ORKOVO_CLAUDE || findClaude()
+
+// Claude must use the person's own plan. A key left in the environment would switch it to paid use without a word.
+function ownPlan() {
+  const { ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ...env } = process.env
+  return { ...env, ORKOVO_CHILD: '1' }
+}
+
+let account = null
+let checking = null
+// Whether Claude is installed and signed in, and on which plan. The email and company it also reports are not kept.
+async function checkAccount() {
+  const { stdout, code } = await run(BIN, ['auth', 'status'], { env: ownPlan(), timeout: 15_000 }).catch((error) => error)
+  let value = { installed: code !== 'ENOENT', signedIn: false, plan: '' }
+  try {
+    const { loggedIn, authMethod, subscriptionType } = JSON.parse(stdout)
+    value = { installed: true, signedIn: loggedIn === true, plan: authMethod === 'claude.ai' ? String(subscriptionType ?? '') : '' }
+  } catch {}
+  account = { at: Date.now(), value }
+  return value
+}
+// The check takes a second or two, so an old answer is given at once while a new one is fetched for the next time.
+export async function claudeAccount(fresh = false) {
+  if (account && !fresh && Date.now() - account.at < 5 * 60_000) return account.value
+  checking ??= checkAccount().finally(() => (checking = null))
+  return account && !fresh ? account.value : checking
+}
+
+const base = (value) => path.basename(String(value ?? ''))
+export function describe(name, input = {}) {
+  if (name === 'Read') return `Reading ${base(input.file_path)}`
+  if (name === 'Edit' || name === 'Write' || name === 'NotebookEdit') return `Editing ${base(input.file_path ?? input.notebook_path)}`
+  if (name === 'Bash') return input.description || `Running ${String(input.command).split('\n')[0]}`
+  if (name === 'Grep' || name === 'Glob') return `Searching for ${input.pattern}`
+  if (name === 'Skill') return `Using the ${input.skill} skill`
+  if (name === 'StructuredOutput') return 'Writing up the result'
+  return `Using ${name.replace(/^mcp__/, '').replaceAll('__', ': ')}`
+}
+
+// `tools` limits the built-in tools. With an empty list, connected services are left out too: Claude can only answer.
+// With `onResult`, what it gives back is the next message in the same session. That saves starting Claude again.
+// With `onAsk`, Claude waits for the person when it needs permission. Without it, whatever needs permission is refused.
+export function runClaude({ cwd, prompt, resume, agent, model, effort, schema, permissionMode, tools, allow, deny, addDirs, env, onSession, onActivity, onToolResult, onResult, onAsk }) {
+  const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--permission-mode', permissionMode]
+  args.push('--permission-prompts', ...(onAsk ? ['host', '--permission-prompt-tool', 'stdio'] : ['none']))
+  if (resume) args.push('--resume', resume)
+  if (agent) args.push('--agent', agent)
+  if (model) args.push('--model', model)
+  if (effort) args.push('--effort', effort)
+  if (schema) args.push('--json-schema', JSON.stringify(schema))
+  if (tools !== undefined) args.push('--tools', tools)
+  if (tools === '') args.push('--strict-mcp-config')
+  if (allow) args.push('--allowedTools', allow.join(','))
+  // As JSON, because a folder name can hold a comma or a space.
+  if (deny) args.push('--settings', JSON.stringify({ permissions: { deny } }))
+  for (const dir of addDirs ?? []) args.push('--add-dir', dir)
+
+  const child = spawn(BIN, args, {
+    cwd,
+    env: { ...ownPlan(), ...env },
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  })
+  // Over stdin, so a prompt can never be read as a command option.
+  child.stdin.on('error', () => {})
+  const tell = (message) => child.stdin.write(JSON.stringify(message) + '\n')
+  const say = (content) => tell({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: '' })
+  say(prompt)
+
+  async function ask({ request_id, request }) {
+    const allowed = request.subtype === 'can_use_tool' && (await onAsk?.(request))
+    const response = allowed ? { behavior: 'allow', updatedInput: request.input } : { behavior: 'deny', message: 'The person said no.' }
+    if (child.stdin.writable) tell({ type: 'control_response', response: { subtype: 'success', request_id, response } })
+  }
+
+  let errors = ''
+  let final
+  const calls = new Map() // what each tool was asked, to go with its answer
+  child.stderr.on('data', (chunk) => (errors = (errors + chunk).slice(-2000)))
+
+  const lines = readline.createInterface({ input: child.stdout })
+  lines.on('line', (line) => {
+    let event
+    try {
+      event = JSON.parse(line)
+    } catch {
+      return
+    }
+    if (event.type === 'system' && event.subtype === 'init') onSession?.(event.session_id)
+    if (event.type === 'control_request') return void ask(event)
+    if (event.type === 'result') {
+      final = event
+      const more = !event.is_error && onResult?.()
+      if (more) say(more)
+      else child.stdin.end()
+    }
+    const blocks = Array.isArray(event.message?.content) ? event.message.content : []
+    for (const block of blocks) {
+      if (event.type === 'assistant' && block.type === 'tool_use') {
+        calls.set(block.id, block)
+        onActivity?.(describe(block.name, block.input))
+      }
+      if (event.type === 'assistant' && block.type === 'text' && block.text.trim()) onActivity?.(block.text.trim().split('\n')[0].slice(0, 300))
+      if (event.type === 'user' && block.type === 'tool_result') {
+        const { name = '', input = {} } = calls.get(block.tool_use_id) ?? {}
+        onToolResult?.(toolText(block), input, name)
+      }
+    }
+  })
+
+  const done = new Promise((resolve, reject) => {
+    child.on('error', (error) =>
+      reject(new Error(error.code === 'ENOENT' ? 'Claude or the project folder could not be found on this computer.' : error.message)),
+    )
+    child.on('close', (code) => {
+      if (!final) return reject(new Error(errors.trim() || `Claude stopped before finishing (code ${code}).`))
+      if (final.is_error) return reject(new Error(String(final.result || final.subtype || 'Claude reported an error.').slice(0, 1000)))
+      if (schema && !final.structured_output) return reject(new Error('Claude finished without a clear result. Try again.'))
+      resolve({
+        sessionId: final.session_id,
+        output: final.structured_output,
+        denied: (final.permission_denials ?? []).map((denial) => describe(denial.tool_name, denial.tool_input)),
+      })
+    })
+  })
+  return { done, stop: () => (WINDOWS ? endAll(child) : child.kill('SIGTERM')) }
+}
+
+export const toolText = (block) =>
+  typeof block.content === 'string' ? block.content : (block.content ?? []).map((part) => part.text ?? '').join('\n')
