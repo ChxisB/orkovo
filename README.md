@@ -1,5 +1,8 @@
 <p align="center">
-  <img src=".github/readme/logo.svg" alt="Orkovo logo, two connected boxes" width="96">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/logo-dark.svg">
+    <img src=".github/readme/logo-light.svg" alt="Orkovo logo, two connected boxes" width="96">
+  </picture>
 </p>
 
 <h1 align="center">Orkovo</h1>
@@ -129,8 +132,8 @@ These are the steps you start with:
   the docs, or one you describe yourself.
 - **Each step has its own settings:** the agent, the model, the effort from low
   to max, and a command that must pass.
-- **Rounds have a limit.** Work goes back up to 3 times, or any number from 2 to
-  9. After that Claude stops and asks you.
+- **Rounds have a limit.** A step checks the work in up to 3 rounds, or any
+  number from 2 to 9. After that Claude stops and asks you.
 - **One factory, with exceptions.** Settings has the global factory. A project
   follows it until you change a step there.
 
@@ -294,14 +297,21 @@ Claude Code you already have, in the folder of your project.
 
 ```mermaid
 flowchart LR
+    cloud(["Claude<br>your own plan"])
     subgraph computer["Your computer"]
         direction LR
-        browser["Dashboard<br>in your browser"] <--> server["Orkovo server<br>127.0.0.1"]
-        server <--> data[("~/.orkovo<br>SQLite")]
-        server <--> claude["Claude Code<br>your own sign-in"]
-        claude <--> projects["Your project folders"]
+        claude["Claude Code<br>your own sign-in"]
+        server["Orkovo server<br>127.0.0.1"]
+        browser["Dashboard<br>in your browser"]
+        projects["Your project folders"]
+        data[("~/.orkovo<br>SQLite")]
+        claude <--> server
+        claude <--> projects
+        server <--> browser
+        server <--> data
     end
-    claude <--> cloud(["Claude<br>your own plan"])
+    cloud <--> claude
+    style computer fill:none,stroke:#8b949e
 ```
 
 - **Your Claude plan.** Work runs through the Claude Code on your computer, with
