@@ -21,7 +21,7 @@ export type Run = {
   answers: { question: string; answer: string; at: string }[]
   worked: number; waited: number; since: string | null; askedAt: string | null; startedAt: string | null; endedAt: string | null
   summary: string; error: string; found?: string; denied?: string[]; question: Question | null; needs?: string[]
-  projectId?: string; childId?: string; activity: string
+  projectId?: string; childId?: string; sessionId?: string; activity: string
 }
 export type MapNode = { id: string; lane: string; label: string; detail?: string; file?: string; line?: number; code?: string; plannedCode?: string; change: 'same' | 'added' | 'changed' | 'removed' }
 export type FlowMap = { lanes: string[]; nodes: MapNode[]; edges: { from: string; to: string; label?: string; change?: string }[] }
@@ -32,6 +32,21 @@ export type Task = {
   createdAt: string; updatedAt: string; startedAt: string | null; doneAt: string | null; hasMap: boolean; hasPlan: boolean; runs: Run[]
 }
 export type FullTask = Task & { details: string; plan: string; map: FlowMap | null }
+
+/** A chat with Claude, wherever it was started. `open`: open in another program, where Claude does nothing now. */
+export type ChatState = 'ask' | 'work' | 'open' | 'done' | 'stop'
+export type Chat = { id: string; title: string; projectId: string; project: string; where: string; state: ChatState; at: string; task?: { id: string; title: string } }
+export type ChatItem =
+  | { kind: 'me'; at: string; text: string; files?: string[]; read?: boolean }
+  | { kind: 'claude'; at: string; text: string }
+  | { kind: 'note'; text: string; bad?: boolean }
+  | { kind: 'steps'; at: string; text: string; list: { text: string; failed?: boolean }[]; changes: { file: string; lines: { text: string; line?: number; kind?: 'same' | 'added' | 'removed' | 'gap' }[] }[] }
+export type ChatQuestion = { id: string; kind: string; text: string; about?: string; detail?: string; change?: { file: string; before: string; after: string }; options: { label: string; about?: string }[]; many?: boolean }
+/** `text` is what Claude is writing now. `waiting` are messages it has not read, and never will when they are `lost`. */
+export type OpenChat = Chat & {
+  version: string; from: number; items: ChatItem[]; doing: string; text: string; question: ChatQuestion | null
+  waiting: { text: string; files?: string[]; lost?: boolean }[]; problem: string
+}
 
 export type Schedule = { id: string; title: string; kind: 'remind' | 'task'; projectId: string; on: boolean; repeat: boolean; days?: number[]; time?: string; at?: string; next: string | null; last?: string | null }
 export type CloudSchedule = { id: string; title: string; days?: number[]; time?: string; next: string | null; on: boolean }

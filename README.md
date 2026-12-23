@@ -50,6 +50,7 @@ Claude needs you, the question waits on one page.
 | Where is my data? | On your computer, in [`~/.orkovo`](#how-it-works) |
 | Can I change how Claude works? | Yes. [Add, change and repeat steps](#the-factory), for every project or for one |
 | Can I see a change before it is built? | Yes. A [flow map](#flow-maps) shows how it works now and how it will work |
+| Can I see and steer my chats? | Yes. Every Claude Code chat in your projects is [in one list](#chats) |
 | Can Claude work across projects? | Yes. You choose per project: [look only, or look and change](#look-around) |
 | Where does it run? | macOS, Windows and Linux. [So far it has only been tried on macOS](#which-computers) |
 
@@ -167,6 +168,37 @@ press a box to see its code.
     <img src=".github/readme/map-light.webp" alt="A flow map from the page to the API and the database, with new and changed boxes in colour and the changed code of one box below it" width="100%">
   </picture>
 </p>
+
+## Chats
+
+Every Claude Code chat in your projects is in one list, with the live ones on
+top. Open one to read along, tell Claude something while it works, or carry on
+with an old one.
+
+| Where the chat is | Read along | Send a message | Stop |
+| --- | --- | --- | --- |
+| Started in Orkovo | Yes | Yes, Claude reads it at its next step | Yes |
+| Working in VS Code or a terminal | Yes | Yes, Claude reads it at its next step | Stop it there |
+| Open there, but not working | Yes | Carries on in a copy, so the two don't mix | |
+| Finished | Yes | Carries on with the same chat | |
+
+Sending to a chat in VS Code or a terminal works for chats you start after
+installing Orkovo.
+
+<details>
+<summary><b>Questions and old chats</b></summary>
+
+<br>
+
+When Claude asks something in a chat that runs in Orkovo, or wants to run a
+command, you answer in the chat. A question in VS Code or a terminal is answered
+there.
+
+Orkovo reads the chats that Claude Code saves on your computer. Claude Code
+deletes them after 30 days, unless you set `cleanupPeriodDays` higher in your
+Claude Code settings.
+
+</details>
 
 ## Look around
 
@@ -332,7 +364,7 @@ flowchart LR
 
 | | macOS | Windows | Linux |
 | --- | --- | --- | --- |
-| Projects, tasks, schedules, artifacts | Yes | Yes | Yes |
+| Projects, tasks, chats, schedules, artifacts | Yes | Yes | Yes |
 | Starts when you log in | Yes | Yes | Yes, on a desktop such as GNOME or KDE |
 | Window to choose a folder | Yes | Yes | Needs `zenity` or `kdialog`. Without them, type the folder |
 | Notifications | Yes | Yes | Needs `notify-send` |

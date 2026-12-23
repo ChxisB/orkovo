@@ -4,7 +4,9 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { Spinner } from '@/components/ui/spinner'
 import { request, StoreContext, type State } from '@/lib/api'
+import { cn } from '@/lib/utils'
 import AddProjectPage from '@/pages/add-project'
+import ChatsPage from '@/pages/chats'
 import CleanUpPage from '@/pages/clean-up'
 import { DesignPage, DesignsPage, ImportDesignPage } from '@/pages/designs'
 import NewTaskPage from '@/pages/new-task'
@@ -27,6 +29,7 @@ function Page({ path }: { path: string }) {
   if (name === 'settings' && id === 'design') return tab === 'import' ? <ImportDesignPage /> : tab ? <DesignPage key={tab} id={tab} part={artifact} /> : <DesignsPage />
   if (name === 'tasks' && id === 'new') return <NewTaskPage key={path} projectId={tab} artifact={artifact} />
   if (name === 'tasks') return id ? <TaskPage key={id} id={id} tab={tab} /> : <TasksPage />
+  if (name === 'chats') return <ChatsPage id={id} projectId={tab} />
   if (name === 'projects' && id) return <ProjectPage key={id} id={id} tab={tab} />
   if (name === 'add') return <AddProjectPage />
   if (name === 'schedules') return <SchedulesPage />
@@ -91,7 +94,7 @@ export default function App() {
     <StoreContext value={{ state, tag: known, setTag, refresh }}>
       <SidebarProvider>
         <AppSidebar path={path} />
-        <SidebarInset className="min-w-0">
+        <SidebarInset className={cn('min-w-0', path.startsWith('/chats') && 'h-[calc(100svh-1rem)] min-h-[560px]')}>
           {problem && <p role="alert" className="border-b border-tone-amber-line bg-tone-amber-bg px-6 py-2 text-sm text-tone-amber-fg">{problem}</p>}
           <Page path={path} />
         </SidebarInset>

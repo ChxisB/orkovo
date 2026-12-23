@@ -1,4 +1,4 @@
-import { CalendarClockIcon, CheckIcon, ChevronsUpDownIcon, FolderIcon, LayoutDashboardIcon, ListChecksIcon, MoonIcon, PlusIcon, SettingsIcon, SunIcon, TagIcon, WorkflowIcon } from 'lucide-react'
+import { CalendarClockIcon, CheckIcon, ChevronsUpDownIcon, FolderIcon, LayoutDashboardIcon, ListChecksIcon, MessageSquareIcon, MoonIcon, PlusIcon, SettingsIcon, SunIcon, TagIcon, WorkflowIcon } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar'
@@ -8,6 +8,7 @@ import { statusOf } from '@/lib/format'
 const PAGES = [
   { to: '/', name: 'Overview', icon: LayoutDashboardIcon },
   { to: '/tasks', name: 'Tasks', icon: ListChecksIcon },
+  { to: '/chats', name: 'Chats', icon: MessageSquareIcon },
   { to: '/schedules', name: 'Schedules', icon: CalendarClockIcon },
 ]
 

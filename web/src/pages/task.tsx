@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowLeftIcon, ArrowRightIcon, BotIcon, FolderIcon, GitBranchIcon, ListIcon, PlayIcon, RotateCcwIcon, SquareIcon, Trash2Icon, WorkflowIcon } from 'lucide-react'
+import { ArrowLeftIcon, ArrowRightIcon, BotIcon, FolderIcon, GitBranchIcon, ListIcon, MessageSquareIcon, PlayIcon, RotateCcwIcon, SquareIcon, Trash2Icon, WorkflowIcon } from 'lucide-react'
 import { ArtifactCard, Gallery } from '@/components/artifact-card'
 import { Chip, Nothing, PageTabs, Row, Rows, Section, StatusChip, Tile, useClock, Worked } from '@/components/bits'
 import { CodeBox } from '@/components/code'
@@ -37,6 +37,7 @@ export default function TaskPage({ id, tab = '' }: { id: string; tab?: string })
     ...(task.artifacts.length ? [{ id: 'artifacts', name: 'Artifacts', count: task.artifacts.length }] : []),
   ]
   const at = tabs.some((item) => item.id === tab) ? tab : task.kind === 'map' && task.hasMap ? 'map' : 'work'
+  const chat = (busyRuns(task).findLast((run) => run.sessionId) ?? task.runs.findLast((run) => run.sessionId))?.sessionId
   const act = (what: string) => send('POST', `/tasks/${id}/${what}`, {})
 
   return (
@@ -53,6 +54,7 @@ export default function TaskPage({ id, tab = '' }: { id: string; tab?: string })
       }
       actions={
         <>
+          {chat && <Button asChild variant="outline"><a href={`#/chats/${chat}`}><MessageSquareIcon />Open chat</a></Button>}
           {task.status === 'active' && <Button variant="outline" onClick={() => act('stop')}><SquareIcon />Stop</Button>}
           {task.status === 'upcoming' && <Button onClick={() => act('start')}><PlayIcon />Start now</Button>}
           {['stopped', 'failed'].includes(task.status) && <Button onClick={() => act('start')}><RotateCcwIcon />Start again</Button>}

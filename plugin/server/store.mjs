@@ -8,8 +8,8 @@ makeHome()
 fs.closeSync(fs.openSync(file('orkovo.db'), 'a', 0o600))
 const db = new DatabaseSync(file('orkovo.db'))
 db.exec(`
+  PRAGMA busy_timeout = 3000; -- first, so the next line waits too when two programs start at once
   PRAGMA journal_mode = WAL;
-  PRAGMA busy_timeout = 3000;
   CREATE TABLE IF NOT EXISTS saved (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
   CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, status TEXT NOT NULL,

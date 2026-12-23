@@ -185,7 +185,7 @@ function ContextTab({ project }: { project: Project }) {
           <StandardsCard project={project} />
           <DesignCard project={project} />
           <Section title="Recent chats with Claude">
-            {context.sessions.length ? <Rows>{context.sessions.map((chat) => <div key={chat.id} className="px-5 py-3"><p className="line-clamp-2 font-medium wrap-anywhere">{chat.title}</p><p className="text-[13px] text-muted-foreground">{ago(chat.updatedAt)}</p></div>)}</Rows> : <Nothing>No chats in this folder yet.</Nothing>}
+            {context.sessions.length ? <Rows>{context.sessions.map((chat) => <a key={chat.id} href={`#/chats/${chat.id}`} className="block px-5 py-3 hover:bg-muted/40"><span className="line-clamp-2 font-medium wrap-anywhere">{chat.title}</span><span className="block text-[13px] text-muted-foreground">{ago(chat.updatedAt)}</span></a>)}</Rows> : <Nothing>No chats in this folder yet.</Nothing>}
           </Section>
           <Section title="Notes from Obsidian" about={state.obsidian.on ? 'Claude also reads this folder in your vault.' : undefined}>
             <div className="px-5 pb-5">

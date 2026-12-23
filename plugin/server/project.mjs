@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { powershell, run } from './run.mjs'
+import { aboutChat } from './transcript.mjs'
 
 export const git = async (cwd, ...args) => (await run('git', ['-C', cwd, ...args], { maxBuffer: 50e6 })).stdout.trim()
 
@@ -105,20 +106,6 @@ export function readContextFile(dir, wanted) {
 export const sessionsFolder = (dir) =>
   path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'))
 
-function sessionTitle(target, size) {
-  const length = Math.min(size, 200_000)
-  const buffer = Buffer.alloc(length)
-  const handle = fs.openSync(target, 'r')
-  fs.readSync(handle, buffer, 0, length, size - length)
-  fs.closeSync(handle)
-  const text = buffer.toString('utf8')
-  for (const key of ['customTitle', 'aiTitle']) {
-    const last = [...text.matchAll(new RegExp(`"${key}":("(?:[^"\\\\]|\\\\.)*")`, 'g'))].at(-1)
-    if (last) return JSON.parse(last[1])
-  }
-  return ''
-}
-
 function recentSessions(dir) {
   const folder = sessionsFolder(dir)
   return list(folder)
@@ -130,7 +117,7 @@ function recentSessions(dir) {
     })
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, 8)
-    .map(({ target, size, ...session }) => ({ ...session, title: sessionTitle(target, size) }))
+    .map(({ target, size, ...session }) => ({ ...session, title: aboutChat(target, size).title }))
 }
 
 async function gitInfo(dir) {

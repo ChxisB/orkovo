@@ -12,6 +12,7 @@ import { artifactPage, listArtifacts, scanArtifacts } from './artifacts.mjs'
 import { syncArtifacts, syncProgress } from './previews.mjs'
 import { listNotes, machine, noteFolders, notesFolder, notify, obsidianVaults } from './machine.mjs'
 import { createFactory } from './factory.mjs'
+import { createChats } from './chats.mjs'
 import { STANDARD_KINDS, addStandards, changeStandard, getStandards, readStandards, removeStandard } from './standards.mjs'
 import { cleanDesign, getDesigns, readDesign, removeDesign, saveDesign, syncDesigns } from './designs.mjs'
 import { clearRows, lookForSpace, openTrash, storage, trashName } from './storage.mjs'
@@ -40,6 +41,7 @@ const factory = createFactory({
   runClaude, changed, notify,
   drawArtifacts: () => syncArtifacts(changed).catch((error) => console.error(new Date().toISOString(), error.message)).finally(changed),
 })
+const chats = createChats({ runClaude, factory, notify })
 
 const watchers = new Map()
 const filesAt = new Map() // when a file that the Context page shows last changed, per folder
@@ -64,7 +66,7 @@ const projectOf = (config, id) => {
   if (!project) throw new Error('That project is no longer in Orkovo.')
   return project
 }
-const withBusy = () => getConfig().projects.map((project) => ({ path: project.path, busy: factory.busyIn(project.id) > 0 }))
+const withBusy = () => getConfig().projects.map((project) => ({ path: project.path, busy: factory.busyIn(project.id) + chats.busyIn(project.id) > 0 }))
 const folderAt = (input) => {
   const dir = path.resolve(String(input ?? '').trim().replace(/^~(?=[\\/]|$)/, os.homedir()))
   if (!input || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error('That folder could not be found.')
@@ -135,6 +137,7 @@ const routes = {
     }),
   'DELETE /api/projects/:id': ({ id }) => {
     for (const task of listTasks()) if (task.projectId === id) factory.stop(task.id)
+    chats.stopIn(id)
     return configChange((config) => void (config.projects = config.projects.filter((project) => project.id !== id)))
   },
   'GET /api/projects/:id/context': async ({ id }) => {
@@ -202,6 +205,14 @@ const routes = {
   'POST /api/tasks/:id/remove-worktree': ({ id }) => factory.removeWorktree(id),
   'GET /api/runs/:id/log': ({ id }) => readLog(id),
 
+  // The page asks for this every second or so while it is open: chats in other programs change without telling Orkovo.
+  'GET /api/chats': ({ query }) => chats.page({ open: query.get('open'), from: query.has('from') ? Number(query.get('from')) : null, have: query.get('have') }),
+  'POST /api/chats': ({ body }) => chats.start(body),
+  'GET /api/chats/:id/earlier': ({ id, query }) => chats.earlier(id, Number(query.get('before'))),
+  'POST /api/chats/:id/send': ({ id, body }) => chats.send(id, body),
+  'POST /api/chats/:id/stop': ({ id }) => chats.stop(id),
+  'POST /api/chats/:id/forget': ({ id }) => chats.forget(id),
+
   'POST /api/schedules': ({ body }) => (changed(), addSchedule(body)),
   'PATCH /api/schedules/:id': ({ id, body }) => (changed(), changeSchedule(id, body)),
   'DELETE /api/schedules/:id': ({ id }) => (changed(), removeSchedule(id)),
@@ -231,7 +242,7 @@ const json = (response, status, value) => send(response, status, JSON.stringify(
 const same = (given) => given?.length === key.length && timingSafeEqual(Buffer.from(given), Buffer.from(key))
 
 // Files come in as base64, so reading them needs more room than anything else.
-const READS_FILES = ['/api/standards/read', '/api/designs/read']
+const READS_FILES = /^\/api\/(standards\/read|designs\/read|chats(\/[\w-]+\/send)?)$/
 async function readBody(request, most) {
   let text = ''
   request.setEncoding('utf8') // so a letter split over two chunks stays whole
@@ -247,7 +258,7 @@ const server = http.createServer(async (request, response) => {
   // Another website could point its own name at this address, so only our own names are accepted.
   if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(request.headers.host)) return send(response, 403, 'Forbidden')
   const url = new URL(request.url, `http://${request.headers.host}`)
-  if (url.pathname === '/ping') return json(response, 200, { app: 'orkovo', home: HOME, version, pid: process.pid, busy: factory.busy() })
+  if (url.pathname === '/ping') return json(response, 200, { app: 'orkovo', home: HOME, version, pid: process.pid, busy: factory.busy() + chats.busy() })
 
   if (url.pathname === '/' && url.searchParams.has('key')) {
     if (!same(url.searchParams.get('key'))) return send(response, 403, 'This link is out of date. Run /orkovo:dashboard in Claude again.')
@@ -270,7 +281,7 @@ const server = http.createServer(async (request, response) => {
     if (url.pathname.startsWith('/api/')) {
       for (const { method, pattern, handler } of table) {
         const match = method === request.method && url.pathname.match(pattern)
-        if (match) return json(response, 200, await handler({ ...match.groups, query: url.searchParams, body: method === 'GET' ? {} : await readBody(request, READS_FILES.includes(url.pathname) ? 15e6 : 1e6) }))
+        if (match) return json(response, 200, await handler({ ...match.groups, query: url.searchParams, body: method === 'GET' ? {} : await readBody(request, READS_FILES.test(url.pathname) ? 15e6 : 1e6) }))
       }
       return json(response, 404, { error: 'Not found' })
     }
@@ -356,5 +367,6 @@ server.listen(port, '127.0.0.1')
 for (const signal of ['SIGTERM', 'SIGINT'])
   process.on(signal, () => {
     factory.stopAll()
+    chats.stopAll()
     process.exit(0)
   })

@@ -6,9 +6,9 @@ import { Spinner } from '@/components/ui/spinner'
 import { request } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
-const MOST_BYTES = 10e6
+export const MOST_BYTES = 10e6
 
-const toBase64 = (file: File) =>
+export const toBase64 = (file: File) =>
   new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')

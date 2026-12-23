@@ -3,7 +3,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { execFileSync, spawn } from 'node:child_process'
+import http from 'node:http'
+import { once } from 'node:events'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 
 process.env.ORKOVO_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'orkovo-test-'))
 // Stands in for the real claude command: asks for one permission, then reports what it was given.
@@ -33,6 +35,8 @@ lines.on('line', (line) => {
   say({ type: 'result', session_id: 's', structured_output: { prompt, behavior, key: process.env.ANTHROPIC_API_KEY ?? '', settings: process.argv[process.argv.indexOf('--settings') + 1] } })
 })
 `, { mode: 0o755 })
+// Where Claude Code keeps its chats, so the tests never see the real ones.
+process.env.CLAUDE_CONFIG_DIR = path.join(process.env.ORKOVO_HOME, 'claude-code')
 // Stands in for the computer's own Trash.
 process.env.ORKOVO_TRASH = path.join(process.env.ORKOVO_HOME, 'trash')
 fs.writeFileSync(process.env.ORKOVO_TRASH, '#!/bin/sh\nmkdir -p "$ORKOVO_HOME/trashed" && mv "$1" "$ORKOVO_HOME/trashed/"\n', { mode: 0o755 })
@@ -50,6 +54,9 @@ const { notesFolder } = await import('./machine.mjs')
 const { keepLogin, loginFiles, setStartAtLogin, startsAtLogin } = await import('./login.mjs')
 const { docxText } = await import('./reading.mjs')
 const { addStandards, changeStandard, getStandards, readStandards, removeStandard } = await import('./standards.mjs')
+const { createChats } = await import('./chats.mjs')
+const { itemsOf, pageRows, pageStart, rowsSince } = await import('./transcript.mjs')
+const { WAITING, fromPerson, saveServer } = await import('./home.mjs')
 const { cleanDesign, contrast, getDesigns, listOnClaudeAi, readDesign, saveDesign } = await import('./designs.mjs')
 test.after(() => fs.rmSync(process.env.ORKOVO_HOME, { recursive: true }))
 
@@ -88,14 +95,14 @@ function setup(factory = {}, { repo = false, more = [] } = {}) {
     notify() {},
     drawArtifacts() {},
     runClaude(options) {
-      const call = { ...options, stopped: false }
+      const call = { ...options, stopped: false, said: [] }
       const done = new Promise((resolve, reject) => {
         call.reply = async (output) => (resolve({ sessionId: 's', output: { summary: 'ok', ...output }, denied: [] }), await settled())
         call.fail = async (message) => (reject(new Error(message)), await settled())
       })
       calls.push(call)
       options.onSession('s')
-      return { done, stop: () => ((call.stopped = true), call.fail('killed')) }
+      return { done, stop: () => ((call.stopped = true), call.fail('killed')), say: (text) => Boolean(call.said.push(text)) }
     },
   })
   const task = (title) => store.listTasks().find((item) => !title || item.title === title)
@@ -914,4 +921,300 @@ test('on Linux only the folders that matter are watched', async () => {
   } finally {
     watcher.close()
   }
+})
+
+// ---- chats ------------------------------------------------------------------
+const IDS = [1, 2, 3, 4, 5, 6].map((number) => `${number}0000000-0000-4000-8000-000000000000`)
+const minute = (number) => new Date(Date.UTC(2026, 0, 5, 9, number)).toISOString()
+const me = (text, at = 0) => ({ type: 'user', timestamp: minute(at), message: { content: text } })
+const claude = (text, at = 0) => ({ type: 'assistant', timestamp: minute(at), message: { content: [{ type: 'text', text }] } })
+const uses = (id, name, input, at = 0) => ({ type: 'assistant', timestamp: minute(at), cwd: '/shop', message: { content: [{ type: 'tool_use', id, name, input }] } })
+const gives = (id, { result, error = false, says = 'x', at = 0 } = {}) => ({ type: 'user', timestamp: minute(at), cwd: '/shop', toolUseResult: result, message: { content: [{ type: 'tool_result', tool_use_id: id, content: says, is_error: error }] } })
+// Saves a chat the way Claude Code does.
+function saveChat(dir, id, events) {
+  const target = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`)
+  fs.mkdirSync(path.dirname(target), { recursive: true })
+  fs.writeFileSync(target, events.map((event) => JSON.stringify({ cwd: dir, ...event }) + '\n').join(''))
+  return target
+}
+// Says that a chat is open in a program, the way Claude Code does. This test is that program.
+function openChat(id, status, entrypoint = 'claude-vscode') {
+  const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions')
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.mkdirSync(dir, { recursive: true })
+  if (id) fs.writeFileSync(path.join(dir, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: id, entrypoint, status, statusUpdatedAt: Date.now() - 60_000 }))
+}
+function setupChats(options) {
+  fs.rmSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true, force: true })
+  const { engine } = setup({}, options)
+  const calls = []
+  const chats = createChats({
+    factory: engine,
+    notify() {},
+    runClaude(given) {
+      const call = { ...given, said: [], open: true }
+      const done = new Promise((resolve, reject) => {
+        call.end = async () => ((call.open = false), resolve({}), await settled())
+        call.fail = async (message) => (reject(new Error(message)), await settled())
+      })
+      calls.push(call)
+      return { done, stop() {}, interrupt: () => (call.interrupted = true), say: (text) => call.open && Boolean(call.said.push(text)) }
+    },
+  })
+  return { chats, calls, dir: store.getConfig().projects[0].path, look: (id) => chats.page({ open: id, from: null, have: null }).chat }
+}
+const hook = (name, input, env = {}) => execFileSync(process.execPath, [path.join(import.meta.dirname, name)], { input: JSON.stringify(input), env: { ...process.env, ...env } }).toString()
+
+test('a saved chat reads as a conversation, with the steps in between on one line', () => {
+  const target = saveChat('/shop', IDS[0], [
+    me('<ide_opened_file>secret.txt</ide_opened_file>Make it cheaper'),
+    { ...me('Only for Claude'), isMeta: true },
+    { ...claude('From a helper'), isSidechain: true },
+    uses('1', 'Read', { file_path: '/shop/a.js' }), gives('1'),
+    uses('2', 'Bash', { command: 'ls' }), gives('2', { error: true }),
+    uses('3', 'Edit', { file_path: '/shop/a.js' }), gives('3', { result: { filePath: '/shop/a.js', structuredPatch: [{ oldStart: 4, newStart: 4, lines: [' one', '-two', '+2'] }] } }),
+    uses('4', 'Write', { file_path: '/shop/b.js' }), gives('4', { error: true }),
+    claude('Done'),
+    { type: 'attachment', timestamp: minute(1), attachment: { type: 'queued_command', commandMode: 'prompt', prompt: 'Wait' } },
+    uses('5', 'AskUserQuestion', { questions: [{ question: 'Which one?' }] }), gives('5', { result: { answers: { 'Which one?': 'Blue' } } }),
+    uses('6', 'Write', { file_path: '/shop/c.js' }), gives('6', { error: true }),
+    me('[Request interrupted by user]'),
+    uses('7', 'Bash', { command: 'rm x' }), gives('7', { error: true, says: 'The person said no.' }),
+  ])
+  const items = itemsOf(pageRows(target, 0, fs.statSync(target).size))
+  assert.deepEqual(items.map((item) => [item.kind, item.text]), [
+    ['me', 'Make it cheaper'],
+    ['steps', 'Read 1 file, changed 1, ran 1 command'],
+    ['claude', 'Done'],
+    ['me', 'Wait'],
+    ['claude', 'Which one?'],
+    ['me', 'Blue'],
+    ['steps', 'Editing c.js did not work'],
+    ['note', 'Stopped'],
+    ['steps', 'Running rm x was not allowed'],
+  ])
+  assert.deepEqual(items[1].list.map((step) => step.text), ['Read a.js', 'Ran ls', 'Changed a.js', 'Editing b.js did not work'])
+  assert.deepEqual(items[1].changes, [{ file: 'a.js', lines: [{ text: 'one', kind: 'same', line: 4 }, { text: 'two', kind: 'removed' }, { text: '2', kind: 'added', line: 5 }] }])
+})
+
+test('a long chat comes in pages, and a line that is still being written waits', () => {
+  const long = Array.from({ length: 300 }, (_, at) => [me(`question ${at}`, at), claude(`answer ${at} ${'x'.repeat(10_000)}`, at)]).flat()
+  const target = saveChat('/shop', IDS[0], long)
+  const texts = []
+  for (let end = fs.statSync(target).size; end; ) {
+    const from = pageStart(target, end)
+    texts.unshift(...pageRows(target, from, end).map((row) => row.text.slice(0, 12).trim()))
+    assert.ok(from < end)
+    end = from
+  }
+  assert.deepEqual(texts, long.map((_, at) => `${at % 2 ? 'answer' : 'question'} ${at >> 1}${at % 2 ? ' xxxxxxxxxxx' : ''}`.slice(0, 12).trim()), 'every message once, in order')
+
+  const from = pageStart(target, fs.statSync(target).size)
+  const before = rowsSince(target, from).rows.length
+  const line = JSON.stringify(claude('é, the last'))
+  fs.appendFileSync(target, Buffer.from(line).subarray(0, 95))
+  assert.equal(rowsSince(target, from).rows.length, before)
+  fs.appendFileSync(target, Buffer.concat([Buffer.from(line).subarray(95), Buffer.from('\n')]))
+  assert.equal(rowsSince(target, from).rows.at(-1).text, 'é, the last')
+})
+
+test('the list has the chats of every project, and says where each one is open', () => {
+  const inner = folder()
+  const { chats, dir } = setupChats({ more: [{ id: 'inner', name: 'Inner', path: inner, tags: [], links: {}, overrides: {} }] })
+  const config = store.getConfig()
+  config.projects[1].path = path.join(dir, 'web')
+  store.saveConfig(config)
+  saveChat(dir, IDS[0], [me('<command-name>/clear</command-name>'), me('First words'), { type: 'ai-title', aiTitle: 'A good name' }])
+  saveChat(path.join(dir, 'web'), IDS[1], [me('In the inner project\nand more')])
+  saveChat(path.join(HOME, 'worktrees', 'p', 'task'), IDS[2], [me('In a worktree')])
+  saveChat(`${dir}-other`, IDS[3], [me('Not one of the projects')])
+  saveChat(dir, IDS[4], [me('You are one step of a task run from the Orkovo dashboard. Nobody is watching.')])
+  saveChat(dir, IDS[5], [{ type: 'summary' }])
+  fs.writeFileSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'), 'notes.jsonl'), 'x')
+  openChat(IDS[1], 'waiting')
+  const found = () => chats.page({}).chats.map((chat) => [chat.title, chat.projectId, chat.where, chat.state])
+  assert.deepEqual(found()[0], ['In the inner project', 'inner', 'VS Code', 'ask'], 'what needs the person comes first')
+  assert.deepEqual(found().slice(1).sort(), [['A good name', 'p', 'Terminal', 'done'], ['In a worktree', 'p', 'Terminal', 'done']])
+  for (const [status, state] of [['busy', 'work'], ['idle', 'open'], ['something new', 'open']]) {
+    openChat(IDS[1], status, 'cli')
+    assert.deepEqual(found().find((chat) => chat[1] === 'inner').slice(2), ['Terminal', state])
+  }
+  assert.ok(!JSON.stringify(chats.page({})).includes(HOME), 'the page never gets a path')
+})
+
+test('a message for a chat in another program waits for its next step, and only that chat gets it', () => {
+  const { chats, calls, dir, look } = setupChats()
+  saveServer({ port: 1, key: 'k' })
+  const target = saveChat(dir, IDS[0], [me('Hello')])
+  openChat(IDS[0], 'busy')
+  assert.deepEqual(chats.send(IDS[0], { text: 'Use blue' }), { id: IDS[0] })
+  assert.equal(calls.length, 0, 'Orkovo never runs a chat that is open somewhere else')
+  assert.deepEqual(look(IDS[0]).waiting, [{ text: 'Use blue' }])
+
+  const step = { session_id: IDS[0], hook_event_name: 'PostToolUse' }
+  assert.equal(hook('message.mjs', { ...step, session_id: IDS[1] }), '', 'another chat')
+  assert.equal(hook('message.mjs', { ...step, agent_id: 'helper' }), '', 'a helper of this chat')
+  assert.equal(hook('message.mjs', step, { ORKOVO_CHILD: '1' }), '', 'a chat that Orkovo runs')
+  const { additionalContext } = JSON.parse(hook('message.mjs', step)).hookSpecificOutput
+  assert.equal(additionalContext, `${fromPerson(IDS[0])}\nUse blue`)
+  assert.equal(hook('message.mjs', step), '', 'only once')
+  assert.notEqual(fromPerson(IDS[0]), fromPerson(IDS[1]), 'every chat has its own code')
+
+  fs.appendFileSync(target, JSON.stringify({ type: 'attachment', timestamp: new Date().toISOString(), attachment: { type: 'hook_additional_context', content: [additionalContext] } }) + '\n')
+  assert.deepEqual(look(IDS[0]).waiting, [])
+  assert.deepEqual(look(IDS[0]).items.at(-1), { kind: 'me', at: look(IDS[0]).items.at(-1).at, text: 'Use blue', read: true })
+
+  chats.send(IDS[0], { text: 'And bigger' })
+  const { decision, reason } = JSON.parse(hook('message.mjs', { ...step, hook_event_name: 'Stop' }))
+  assert.equal(decision, 'block')
+  assert.match(reason, /And bigger$/)
+})
+
+test('a message that a chat never picks up is taken back', () => {
+  const { chats, calls, dir, look } = setupChats()
+  const target = saveChat(dir, IDS[0], [me('Hello')])
+  openChat(IDS[0], 'busy')
+  chats.send(IDS[0], { text: 'Use blue' })
+  assert.equal(look(IDS[0]).waiting[0].lost, undefined)
+  const later = new Date(Date.now() + 5000).toISOString()
+  fs.appendFileSync(target, [uses('1', 'Read', { file_path: '/shop/a' }), { ...gives('1'), timestamp: later }].map((event) => JSON.stringify(event) + '\n').join(''))
+  assert.equal(look(IDS[0]).waiting[0].lost, true, 'a step went by without it')
+  assert.deepEqual(fs.readdirSync(WAITING), [], 'so it cannot turn up much later')
+  openChat(IDS[0], 'idle')
+  const { id } = chats.send(IDS[0], { lost: true })
+  assert.deepEqual([calls[0].prompt, calls[0].resume, id === IDS[0]], ['Use blue', IDS[0], false], 'it can still go on in a copy')
+  assert.deepEqual(look(IDS[0]).waiting, [])
+  assert.throws(() => chats.send(IDS[0], { lost: true }), /already sent/)
+})
+
+test('a finished chat goes on, and one that is open somewhere else goes on in a copy', async () => {
+  const { chats, calls, dir, look } = setupChats()
+  saveChat(dir, IDS[0], [me('Hello'), { type: 'ai-title', aiTitle: 'Colours' }])
+  assert.deepEqual(chats.send(IDS[0], { text: 'Go on' }), { id: IDS[0] })
+  assert.deepEqual([calls[0].resume, calls[0].fork, calls[0].session, calls[0].cwd, calls[0].prompt], [IDS[0], false, undefined, dir, 'Go on'])
+  assert.deepEqual([look(IDS[0]).state, look(IDS[0]).where], ['work', 'Orkovo'])
+  chats.send(IDS[0], { text: 'Faster' })
+  assert.deepEqual(calls[0].said, ['Faster'], 'it steers the Claude that is running')
+  calls[0].open = false
+  chats.send(IDS[0], { text: 'Too late for this one' })
+  await calls[0].end()
+  assert.equal(calls[1].prompt, 'Too late for this one', 'so it starts Claude again')
+  await calls[1].end()
+
+  openChat(IDS[0], 'idle')
+  const { id } = chats.send(IDS[0], { text: 'Try red' })
+  assert.notEqual(id, IDS[0])
+  assert.deepEqual([calls[2].resume, calls[2].fork, calls[2].session], [IDS[0], true, id])
+  const target = saveChat(dir, id, [me('Hello'), { ...me('Try red'), timestamp: new Date().toISOString() }])
+  assert.deepEqual(look(id).items.map((item) => item.text), ['Hello', 'You carried on here, in a copy. The chat in VS Code stays as it is.', 'Try red'])
+  assert.deepEqual([look(id).title, look(id).waiting], ['Colours', []])
+  await calls[2].fail('Your plan has no messages left.')
+  assert.deepEqual([look(id).problem, look(id).state], ['Your plan has no messages left.', 'stop'])
+  fs.appendFileSync(target, JSON.stringify({ cwd: dir, ...me('More, in a terminal'), timestamp: new Date(Date.now() + 1000).toISOString() }) + '\n')
+  assert.deepEqual([look(id).problem, look(id).state], ['', 'done'], 'and that is over once the chat goes on elsewhere')
+})
+
+test('a new chat asks the person, takes one answer to each question, and can be stopped', async () => {
+  const { chats, calls, dir, look } = setupChats()
+  assert.throws(() => chats.start({ project: 'p', text: ' ' }), /Write a message/)
+  assert.throws(() => chats.start({ project: 'gone', text: 'x' }), /Choose a project/)
+  const { id } = chats.start({ project: 'p', text: 'Look', files: [{ name: '../../a b.png', data: Buffer.from('hi').toString('base64') }] })
+  const [call] = calls
+  assert.deepEqual([call.cwd, call.session, call.resume, call.permissionMode], [dir, id, undefined, 'auto'])
+  const added = call.prompt.match(/- (.+)$/)[1]
+  assert.ok(added.startsWith(path.join(HOME, 'files') + path.sep) && fs.readFileSync(added, 'utf8') === 'hi', 'a file never leaves its folder')
+  assert.match(fs.readFileSync(call.notes, 'utf8'), /started this chat from the Orkovo dashboard/)
+  assert.deepEqual([look(id).title, look(id).waiting], ['Look', [{ text: 'Look', files: [path.basename(added)] }]])
+
+  const asks = [
+    call.onAsk({ tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Colour?', options: [{ label: 'Red' }] }, { question: 'Size?', options: [], multiSelect: true }] } }),
+    call.onAsk({ tool_name: 'Bash', input: { command: 'rm x', description: 'Removes x' } }),
+    call.onAsk({ tool_name: 'Write', input: { file_path: path.join(dir, 'a.js'), content: 'x' } }),
+    call.onAsk({ tool_name: 'Bash', input: { command: 'last' } }),
+  ]
+  await settled()
+  const first = look(id).question
+  assert.deepEqual([look(id).state, first.text, first.about], ['ask', 'Colour?', 'Question 1 of 2'])
+  chats.send(id, { text: 'Red', question: first.id })
+  assert.throws(() => chats.send(id, { text: 'Blue', question: first.id }), /already been answered/)
+  assert.equal(look(id).question.many, true)
+  chats.send(id, { text: 'S, M' })
+  assert.deepEqual((await asks[0]).updatedInput.answers, { 'Colour?': 'Red', 'Size?': 'S, M' })
+
+  await settled()
+  assert.deepEqual([look(id).question.detail, look(id).question.about], ['rm x', 'Removes x'])
+  chats.send(id, { text: 'Allow' })
+  assert.equal(await asks[1], true)
+  await settled()
+  assert.deepEqual(look(id).question.change, { file: 'a.js', before: '', after: 'x' })
+  chats.send(id, { text: 'Call it b.js' })
+  assert.equal(await asks[2], false, 'any other answer is not a yes')
+  assert.deepEqual(call.said, ['Call it b.js'], 'and Claude hears what to do instead')
+  await settled()
+  assert.equal(chats.busyIn('p'), 1)
+  chats.stop(id)
+  assert.deepEqual([await asks[3], call.interrupted, look(id).question], [false, true, null])
+  await call.end()
+  assert.deepEqual([look(id).state, chats.busy()], ['stop', 0])
+  store.saveConfig({ ...store.getConfig(), projects: [] })
+  assert.deepEqual(chats.page({ open: id }), { chats: [], chat: null }, 'the chats of a project that left Orkovo are gone too')
+})
+
+test('what Claude is doing or asking right now is not in the chat above it yet', async () => {
+  const { chats, calls, dir, look } = setupChats()
+  const { id } = chats.start({ project: 'p', text: 'Go' })
+  const texts = () => look(id).items.map((item) => item.text)
+  const saved = [me('Go'), uses('1', 'Read', { file_path: '/shop/a.js' }), gives('1'), uses('2', 'Bash', { command: 'ls' })]
+  saveChat(dir, id, saved)
+  assert.deepEqual(texts(), ['Go', 'Read a.js'], 'a command that is still running has not run')
+  saved.push(gives('2'), uses('3', 'AskUserQuestion', { questions: [{ question: 'Colour?' }] }))
+  saveChat(dir, id, saved)
+  const answer = calls[0].onAsk({ tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Colour?', options: [] }] } })
+  await settled()
+  assert.equal(look(id).question.text, 'Colour?')
+  assert.deepEqual(texts(), ['Go', 'Read 1 file, ran 1 command'], 'an open question is only asked once')
+  chats.send(id, { text: 'Red' })
+  await answer
+  saveChat(dir, id, [...saved, gives('3', { result: { answers: { 'Colour?': 'Red' } } })])
+  assert.deepEqual(texts(), ['Go', 'Read 1 file, ran 1 command', 'Colour?', 'Red'])
+  await calls[0].end()
+})
+
+test('the plugin tells a new chat how a message from the dashboard looks', async () => {
+  const { version } = JSON.parse(fs.readFileSync(new URL('../.claude-plugin/plugin.json', import.meta.url)))
+  const server = http.createServer((_, response) => response.end(JSON.stringify({ app: 'orkovo', home: HOME, version }))).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  saveServer({ port: server.address().port, key: 'k' })
+  const start = (env) => new Promise((resolve) => {
+    const child = execFile(process.execPath, [path.join(import.meta.dirname, 'start.mjs')], { env: { ...process.env, ...env } }, (_, stdout) => resolve(stdout))
+    child.stdin.end(JSON.stringify({ session_id: IDS[0], hook_event_name: 'SessionStart' }))
+  })
+  assert.ok((await start({})).split('\n').includes(fromPerson(IDS[0])))
+  assert.equal(await start({ ORKOVO_CHILD: '1' }), '')
+  server.close()
+})
+
+test('a step of a task can be steered from its chat', async () => {
+  fs.rmSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true, force: true })
+  const { engine, calls, task, waiting } = setup({ permissions: 'default', approvePlan: false, steps: [step('build')] })
+  const chats = createChats({ factory: engine, notify() {}, runClaude: () => assert.fail('the factory runs this one') })
+  engine.add({ projectId: 'p', title: 'Blue button', start: true })
+  await until(() => calls.length)
+  calls[0].onSession(IDS[0])
+  saveChat(calls[0].cwd, IDS[0], [me('You are one step of a task run from the Orkovo dashboard. Nobody is watching.')])
+  const chat = () => chats.page({ open: IDS[0], from: null, have: null }).chat
+  assert.deepEqual([chat().title, chat().where, chat().state, chat().items[0].text], ['Blue button', 'Orkovo', 'work', 'Blue button'])
+  chats.send(IDS[0], { text: 'Make it round' })
+  assert.deepEqual(calls[0].said, ['Make it round'])
+
+  const answer = calls[0].onAsk({ tool_name: 'Bash', input: { command: 'ls' } })
+  await until(waiting)
+  assert.equal(chat().state, 'ask')
+  chats.send(IDS[0], { text: 'Look in src only', question: chat().question.id })
+  assert.equal(await answer, false)
+  assert.deepEqual(calls[0].said, ['Make it round', 'Look in src only'])
+  assert.deepEqual(chat().waiting.map((item) => item.text), ['Make it round', 'Look in src only'], 'both show until Claude has read them')
+  chats.stop(IDS[0])
+  await settled()
+  assert.equal(calls[0].stopped, true)
 })

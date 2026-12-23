@@ -56,10 +56,15 @@ export function describe(name, input = {}) {
 // `tools` limits the built-in tools. With an empty list, connected services are left out too: Claude can only answer.
 // With `onResult`, what it gives back is the next message in the same session. That saves starting Claude again.
 // With `onAsk`, Claude waits for the person when it needs permission. Without it, whatever needs permission is refused.
-export function runClaude({ cwd, prompt, resume, agent, model, effort, schema, permissionMode, tools, allow, deny, addDirs, env, onSession, onActivity, onToolResult, onResult, onAsk }) {
+// With `onText`, what Claude writes comes in while it is still writing.
+export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, agent, model, effort, schema, permissionMode, tools, allow, deny, addDirs, env, onSession, onActivity, onToolResult, onResult, onAsk }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--permission-mode', permissionMode]
   args.push('--permission-prompts', ...(onAsk ? ['host', '--permission-prompt-tool', 'stdio'] : ['none']))
   if (resume) args.push('--resume', resume)
+  if (fork) args.push('--fork-session')
+  if (session) args.push('--session-id', session)
+  if (notes) args.push('--append-system-prompt-file', notes)
+  if (onText) args.push('--include-partial-messages')
   if (agent) args.push('--agent', agent)
   if (model) args.push('--model', model)
   if (effort) args.push('--effort', effort)
@@ -84,13 +89,15 @@ export function runClaude({ cwd, prompt, resume, agent, model, effort, schema, p
   say(prompt)
 
   async function ask({ request_id, request }) {
-    const allowed = request.subtype === 'can_use_tool' && (await onAsk?.(request))
-    const response = allowed ? { behavior: 'allow', updatedInput: request.input } : { behavior: 'deny', message: 'The person said no.' }
+    const answer = request.subtype === 'can_use_tool' && (await onAsk?.(request))
+    // An answer to Claude's own question comes as a whole response.
+    const response = answer?.behavior ? answer : answer ? { behavior: 'allow', updatedInput: request.input } : { behavior: 'deny', message: 'The person said no.' }
     if (child.stdin.writable) tell({ type: 'control_response', response: { subtype: 'success', request_id, response } })
   }
 
   let errors = ''
   let final
+  let written = ''
   const calls = new Map() // what each tool was asked, to go with its answer
   child.stderr.on('data', (chunk) => (errors = (errors + chunk).slice(-2000)))
 
@@ -104,6 +111,12 @@ export function runClaude({ cwd, prompt, resume, agent, model, effort, schema, p
     }
     if (event.type === 'system' && event.subtype === 'init') onSession?.(event.session_id)
     if (event.type === 'control_request') return void ask(event)
+    if (event.type === 'stream_event') {
+      if (event.parent_tool_use_id) return
+      if (event.event.type === 'content_block_start') written = ''
+      if (event.event.delta?.type === 'text_delta') onText?.((written += event.event.delta.text))
+      return
+    }
     if (event.type === 'result') {
       final = event
       const more = !event.is_error && onResult?.()
@@ -139,7 +152,14 @@ export function runClaude({ cwd, prompt, resume, agent, model, effort, schema, p
       })
     })
   })
-  return { done, stop: () => (WINDOWS ? endAll(child) : child.kill('SIGTERM')) }
+  return {
+    done,
+    stop: () => (WINDOWS ? endAll(child) : child.kill('SIGTERM')),
+    // A message while Claude works: it reads it at its next step. False when Claude is already closing.
+    say: (content) => child.stdin.writable && (say(content), true),
+    // Stops what Claude is doing now, and keeps the chat.
+    interrupt: () => child.stdin.writable && tell({ type: 'control_request', request_id: 'stop', request: { subtype: 'interrupt' } }),
+  }
 }
 
 export const toolText = (block) =>

@@ -25,7 +25,7 @@ const since = (time) => (time ? Date.now() - new Date(time) : 0)
 export const stepOf = (task, id = task.step) => task.steps.find((step) => step.id === id)
 
 // Related projects this task may use. The person can leave some of them out.
-function relatedTo(config, project, task) {
+export function relatedTo(config, project, task = {}) {
   return Object.entries(project.links ?? {}).flatMap(([id, link]) => {
     const other = config.projects.find((item) => item.id === id)
     return other && link.level !== 'none' && (!task.related || task.related.includes(id)) ? [{ id, name: other.name, path: other.path, level: link.level, ask: link.ask }] : []
@@ -38,7 +38,7 @@ export const rulePath = (dir, windows = WINDOWS) =>
 
 // Claude Code itself holds to these rules, for its own tools and for the shell commands it can read.
 // A changed project is only ever changed by a task of its own, so from here every other project is read-only at most.
-function fences(config, project, related) {
+export function fences(config, project, related) {
   const holds = (outer, inner) => (inner + path.sep).startsWith(outer + path.sep)
   const rule = (tool, dir) => `${tool}(/${rulePath(dir)}/**)`
   return config.projects.flatMap((other) => {
@@ -48,7 +48,7 @@ function fences(config, project, related) {
 }
 
 export function createFactory({ runClaude, changed, notify, drawArtifacts }) {
-  const live = new Map() // run id -> { taskId, projectId, activity, stop, answer }
+  const live = new Map() // run id -> { taskId, projectId, activity, stop, say, answer }
 
   const mustFind = (taskId) => {
     const task = getTask(taskId)
@@ -338,7 +338,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts }) {
         })
         entry.answer = resolve
       })))
-      const { done, stop } = runClaude({
+      const { done, stop, say } = runClaude({
         cwd,
         prompt,
         resume: run.next ? run.sessionId : undefined,
@@ -350,7 +350,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts }) {
         permissionMode: readOnly ? 'dontAsk' : factory.permissions,
         // Without its own subagents, one run is one subagent, and the project's limit is exact.
         deny: ['Agent', 'Task', 'Workflow', 'AskUserQuestion', ...(readOnly ? ['Edit', 'Write', 'NotebookEdit'] : []), ...fences(config, project, related)],
-        addDirs: [...related.map((item) => item.path), ...(diff ? [path.dirname(diff)] : []), ...(notes ? [notes] : []), ...(artifacts.some((item) => item.path) ? [path.join(HOME, 'artifacts')] : [])],
+        addDirs: [...related.map((item) => item.path), ...(diff ? [path.dirname(diff)] : []), ...(notes ? [notes] : []), ...[artifacts.some((item) => item.path) && 'artifacts', 'files'].filter(Boolean).map((name) => path.join(HOME, name)).filter((dir) => fs.existsSync(dir))],
         onSession: (sessionId) => update(taskId, (item) => (item.runs.find((one) => one.id === runId).sessionId = sessionId)),
         onActivity: note,
         ...(config.claudeAi && { env: CLAUDE_AI }),
@@ -364,7 +364,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts }) {
         },
         ...(!readOnly && factory.permissions !== 'auto' && { onAsk }),
       })
-      entry.stop = stop
+      Object.assign(entry, { stop, say })
       const result = await done
       const last = mustFind(taskId).runs.every((item) => item.id === runId || item.step !== step.id || item.round !== run.round || item.status === 'done')
       if (step.must && last && result.output.status === 'done' && !entry.stopped) {
@@ -530,8 +530,15 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts }) {
       if (reply) {
         delete live.get(runId).answer
         reply(text === CHOICE.allow)
+        // From the Chats page the person can also say what to do instead.
+        if (![CHOICE.allow, CHOICE.refuse].includes(text)) engine.say(runId, text)
       }
       tick()
+    },
+
+    // A message for a step while Claude works on it.
+    say(runId, text) {
+      if (!live.get(runId)?.say?.(text)) throw new Error('Claude is just finishing this step. Try again in a moment.')
     },
 
     // Asks for a change to a finished task. It goes through Build and everything after it again.

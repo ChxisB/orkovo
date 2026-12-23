@@ -75,7 +75,8 @@ export const SCHEMAS = {
   ship: answer(['done', 'question']),
 }
 
-const RULES = `You are one step of a task run from the Orkovo dashboard. Nobody is watching this session: the person only sees your structured result.
+export const TASK_STEP = 'You are one step of a task run from the Orkovo dashboard.'
+const RULES = `${TASK_STEP} Nobody is watching this session: the person only sees your structured result.
 - Write it in short, plain sentences.
 - If something only the person can decide stops you, return status "question". Settle everything else yourself.
 - If a command or edit is refused, do not work around it. Say so in the summary.
@@ -133,5 +134,15 @@ export function promptFor(job, { task, step, run, project, agents, diff, notes, 
   if (notes) parts.push(`# Notes\nThe person's notes for this project are in ${notes}. Search them if they could help. Never change them.`)
   if (artifacts.length)
     parts.push(`# Artifacts to work from\n${artifacts.map((item) => `- ${item.title}: ${item.path || `${item.url} (no saved copy, you may not be able to open it)`}`).join('\n')}`)
+  return parts.join('\n\n')
+}
+
+// What a chat from the Chats page knows from the start, next to the project's own CLAUDE.md.
+export function chatNotes({ standards, design, related, notes }) {
+  const parts = ['The person started this chat from the Orkovo dashboard. They see your messages, the names of the files you read and the changes you make.']
+  if (standards) parts.push(`# Standards\n${FOLLOW.build.replace(', where they fit this piece', '')}\n${standards}`)
+  if (design) parts.push(`# Design system\nThis is for anything people see on a screen. ${FOLLOW.own}\n${design}`)
+  if (related.length) parts.push(`# Related projects\n${related.map((item) => `- ${item.name}, in ${item.path}. You may ${ACCESS.look}.`).join('\n')}`)
+  if (notes) parts.push(`# Notes\nThe person's notes for this project are in ${notes}. Search them if they could help. Never change them.`)
   return parts.join('\n\n')
 }
