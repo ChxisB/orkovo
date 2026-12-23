@@ -2,5 +2,6 @@
   "name": "orkovo",
   "version": "0.1.6",
   "description": "A local dashboard for running Claude across your projects: tasks, answers, flow maps and schedules.",
-  "author": { "name": "Orkovo" }
+  "author": { "name": "Orkovo" },
+  "license": "MIT"
 }

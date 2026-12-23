@@ -17,6 +17,7 @@
   <a href="#get-started"><img src="https://img.shields.io/badge/Claude%20Code-plugin-2563eb" alt="Claude Code plugin"></a>
   <a href="#get-started"><img src="https://img.shields.io/badge/Node-22.13%2B-2563eb" alt="Node 22.13 or newer"></a>
   <a href="#which-computers"><img src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-2563eb" alt="macOS, Windows and Linux"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb" alt="License: MIT"></a>
 </p>
 
 <p align="center">
@@ -385,5 +386,5 @@ Something not working? [Open an issue](https://github.com/ChxisB/orkovo/issues).
 
 ## License
 
-Orkovo has no license yet, so all rights are reserved. Please ask before you
-reuse the code.
+Orkovo is under the [MIT license](LICENSE), so you can use, change and share it.
+The packages and the Geist font built into it keep their own licenses.
