@@ -21,7 +21,7 @@ export function StepFlow({ steps, state, loop, children }: { steps: Step[]; stat
           return <div key={step.id} className={cn('loop', on && 'on')} style={{ gridColumn: `${from + 1} / ${to + 1}`, gridRow: `${loops.length - index} / ${loops.length + 1}` }}><span><RepeatIcon aria-hidden className="size-3" />{text}</span></div>
         })}
         {steps.map((step, at) => {
-          const Icon = stepIcon(step.kind)
+          const Icon = stepIcon(step)
           const now = state?.(step) ?? 'later'
           return (
             <div key={step.id} className="flex min-w-0 flex-col gap-2" style={{ gridColumn: at + 1, gridRow: loops.length + 1 }}>

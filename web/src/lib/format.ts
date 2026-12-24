@@ -1,18 +1,51 @@
-import { BookOpenIcon, BriefcaseIcon, FlaskConicalIcon, HammerIcon, HouseIcon, NotebookPenIcon, RocketIcon, ScanEyeIcon, ShieldCheckIcon, SparklesIcon, type LucideIcon } from 'lucide-react'
-import type { Run, SpaceId, Step, Task } from './api'
+import { BookOpenIcon, BriefcaseIcon, CircleQuestionMarkIcon, CodeXmlIcon, FileTextIcon, FlagIcon, FlaskConicalIcon, HammerIcon, HouseIcon, ListIcon, NotebookPenIcon, PenLineIcon, RocketIcon, ScanEyeIcon, SearchIcon, ShieldCheckIcon, SparklesIcon, WandSparklesIcon, type LucideIcon } from 'lucide-react'
+import type { Provider, Run, SpaceId, Step, Task, Work } from './api'
 
 export const SPACE: Record<SpaceId, { name: string; icon: LucideIcon; settings: string }> = {
   work: { name: 'Work', icon: BriefcaseIcon, settings: '#/settings/work' },
   personal: { name: 'Personal', icon: HouseIcon, settings: '#/settings/personal' },
 }
 
-const ICONS: Record<string, LucideIcon> = { plan: NotebookPenIcon, build: HammerIcon, review: ScanEyeIcon, test: FlaskConicalIcon, ship: RocketIcon, security: ShieldCheckIcon, docs: BookOpenIcon }
-export const stepIcon = (kind: string) => ICONS[kind] ?? SparklesIcon
+const capital = (word: string) => word && word[0].toUpperCase() + word.slice(1)
+/** Who can do the work. `program` is what Orkovo starts for it, `get` is where it comes from. */
+export const AI: Record<Provider, { name: string; program: string; get: string; planName: (plan: string) => string }> = {
+  claude: { name: 'Claude', program: 'Claude Code', get: 'https://claude.com/product/claude-code', planName: (plan) => `Claude ${capital(plan) || 'plan'}` },
+  openai: { name: 'OpenAI', program: 'Codex', get: 'https://github.com/openai/codex', planName: (plan) => `ChatGPT ${capital(plan) || 'plan'}` },
+  google: { name: 'Google', program: 'Antigravity', get: 'https://antigravity.google/', planName: () => 'Signed in' },
+}
+export const PROVIDERS = Object.keys(AI) as Provider[]
+export const aiName = (provider: Provider = 'claude') => AI[provider].name
 
-export const EFFORT: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
-export const modelName = (model: string) => (model ? model[0].toUpperCase() + model.slice(1) : 'Default model')
-export const agentName = (agent: string) => agent || 'Claude chooses'
-export const stepSetup = (step: Step) => [agentName(step.agent), step.model && modelName(step.model), EFFORT[step.effort]].filter(Boolean).join(' · ')
+export const WORK: Record<Work, { name: string; about: string; icon: LucideIcon }> = {
+  code: { name: 'Code', about: 'App, website or API', icon: CodeXmlIcon },
+  document: { name: 'Document', about: 'Letter, policy, slides', icon: PenLineIcon },
+  research: { name: 'Research', about: 'Find out and compare', icon: SearchIcon },
+  other: { name: 'Something else', about: 'Any other job', icon: WandSparklesIcon },
+}
+export const WORKS = Object.keys(WORK) as Work[]
+const CODE = /\b(app|website|web ?page|screen|button|api|endpoint|bugs?|crash\w*|errors?|tests?|code|coding|database|login|component|refactor|deploy|server|function|class|css|html|warn me|dark mode)\b/i
+const PAPER = /\b(letters?|polic(y|ies)|documents?|docs?|reports?|proposals?|slides?|slide ?deck|presentations?|contracts?|e-?mails?|newsletters?|handbook|guides?|articles?|blog ?posts?|press release|speech|agenda|minutes|leaflet|brochure|job ad|statement|essay|manual)\b/i
+const WRITING = /\b(write|draft|rewrite|proofread|summari[sz]e|word|shorten)\b/i
+const FINDING = /\b(research|compare|find out|look into|which .+ (is|are) (the )?(best|better|cheapest)|what are (the|our) options|alternatives to|competitors?|pros and cons|market)\b/i
+const CHORES = /\b(rename|sort|organi[sz]e|tidy|translate|convert|fill in|spreadsheets?|expenses|invoices?|photos?|receipts?)\b/i
+/** Reads the kind of work from what someone typed. Gives nothing when the words do not say. */
+export function guessWork(text: string): Work | undefined {
+  if (WRITING.test(text) && PAPER.test(text)) return 'document'
+  if (CODE.test(text)) return 'code'
+  if (FINDING.test(text)) return 'research'
+  if (PAPER.test(text)) return 'document'
+  if (CHORES.test(text)) return 'other'
+}
+
+/** By the step itself first, then by what sort of step it is. */
+const ICONS: Record<string, LucideIcon> = { outline: ListIcon, write: PenLineIcon, finish: FlagIcon, questions: CircleQuestionMarkIcon, research: SearchIcon, report: FileTextIcon, do: WandSparklesIcon,
+  plan: NotebookPenIcon, build: HammerIcon, review: ScanEyeIcon, test: FlaskConicalIcon, ship: RocketIcon, security: ShieldCheckIcon, docs: BookOpenIcon }
+export const stepIcon = ({ id, kind }: { id: string; kind: string }) => ICONS[id] ?? ICONS[kind] ?? SparklesIcon
+
+export const EFFORT: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' }
+/** gpt-6.3-astra becomes GPT-6.3 Astra. */
+export const modelName = (model: string) => (model ? model.split('-').map(capital).join(' ').replace(/^Gpt /, 'GPT-') : 'Default model')
+export const stepSetup = (step: Step) => [aiName(step.provider), step.agent, step.model && modelName(step.model), EFFORT[step.effort]].filter(Boolean).join(' · ')
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 export const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`
 
@@ -36,10 +69,13 @@ export function statusOf(task: Task): Status {
   return task.heldBy ? 'held' : 'working'
 }
 export const busyRuns = (task: Task) => task.runs.filter((run) => run.status === 'running')
-/** The newest thing Claude said it was doing. */
+/** Who does the step that this run is for. */
+export const aiOf = (task: Task, step: string) => aiName(task.steps.find((item) => item.id === step)?.provider)
+/** The newest thing it said it was doing. */
 export const activityOf = (task: Task) => busyRuns(task).at(-1)?.activity ?? ''
-/** The chat that Claude works in now, or else the last one. */
-export const chatOf = (task: Task) => (busyRuns(task).findLast((run) => run.sessionId) ?? task.runs.findLast((run) => run.sessionId))?.sessionId
+const chatIn = (runs: Run[]) => runs.map((run) => run.chat ?? run.sessionId).findLast(Boolean)
+/** The chat that the work goes on in now, or else the last one. */
+export const chatOf = (task: Task) => chatIn(busyRuns(task)) ?? chatIn(task.runs)
 export const stepNow = (task: Task) => task.steps.find((step) => step.id === task.step)
 export const stepName = (task: Task, id: string) => task.steps.find((step) => step.id === id)?.name ?? id
 
@@ -56,6 +92,18 @@ export function stepState(task: Task, step: Step): StepState {
 export function roundOf(task: Task) {
   const step = task.steps.find((item, at) => item.back && task.loops[item.id] && at >= task.steps.findIndex((other) => other.id === task.step))
   return step && !['done', 'dismissed'].includes(task.status) ? { step, round: task.loops[step.id] + 1, max: step.max } : undefined
+}
+/** The step that found a problem, while an earlier step works on it. */
+export function sentBack(task: Task) {
+  const round = roundOf(task)
+  return task.status === 'active' && round && round.step.id !== task.step ? round.step : undefined
+}
+/** What the task does now, in the words of its page. */
+export function statusNow(task: Task): { label: string; tone: Tone } {
+  const status = statusOf(task)
+  if (status === 'working' && task.trying) return { label: 'Being tried out', tone: 'blue' }
+  if (status === 'working' && sentBack(task)) return { label: 'Fixing a problem', tone: 'amber' }
+  return STATUS[status]
 }
 export function progressText(task: Task) {
   if (task.status === 'upcoming') return 'Not started'

@@ -167,7 +167,7 @@ function take(event, rows, steps, place) {
     else if (type === 'queued_command') handed(textOf(prompt), { read: true })
     else if (type === 'hook_additional_context') handed([content].flat().join('\n\n'), { read: true })
   } else if (event.type === 'system') {
-    if (event.subtype === 'compact_boundary') note('Claude summed up the chat so far, to make room for more.')
+    if (event.subtype === 'compact_boundary') note('The chat so far was summed up, to make room for more.')
   } else if (event.type === 'user') {
     const content = event.message?.content
     for (const block of Array.isArray(content) ? content : []) {

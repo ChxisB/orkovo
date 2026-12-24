@@ -8,6 +8,8 @@ import { once } from 'node:events'
 import { execFile, execFileSync, execSync, spawn } from 'node:child_process'
 
 process.env.ORKOVO_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'orkovo-test-'))
+// The fake sign-in pages must never open in the person's real browser.
+process.env.ORKOVO_NO_BROWSER = '1'
 // Stands in for the real claude command: asks for one permission, then reports what it was given.
 process.env.ORKOVO_CLAUDE = path.join(process.env.ORKOVO_HOME, 'claude')
 fs.writeFileSync(process.env.ORKOVO_CLAUDE, `#!${process.execPath}
@@ -44,11 +46,21 @@ lines.on('line', (line) => {
   say({ type: 'result', session_id: 's', structured_output: { prompt, behavior, key: process.env.ANTHROPIC_API_KEY ?? '', settings: process.argv[process.argv.indexOf('--settings') + 1] } })
 })
 `, { mode: 0o755 })
+// And for Codex and Antigravity. Where they keep the account of this computer is the folder in FAKE_AI.
+process.env.FAKE_AI = path.join(process.env.ORKOVO_HOME, 'computer')
+fs.mkdirSync(process.env.FAKE_AI)
+for (const name of ['CODEX', 'AGY']) {
+  process.env[`ORKOVO_${name}`] = path.join(process.env.ORKOVO_HOME, name.toLowerCase())
+  fs.writeFileSync(process.env[`ORKOVO_${name}`], `#!${process.execPath}\nimport(${JSON.stringify(import.meta.resolve('./fake-ai.mjs'))})\n`, { mode: 0o755 })
+}
 // Where Claude Code keeps its chats, so the tests never see the real ones.
 process.env.CLAUDE_CONFIG_DIR = path.join(process.env.ORKOVO_HOME, 'claude-code')
 // Stands in for the computer's own Trash.
 process.env.ORKOVO_TRASH = path.join(process.env.ORKOVO_HOME, 'trash')
 fs.writeFileSync(process.env.ORKOVO_TRASH, '#!/bin/sh\nmkdir -p "$ORKOVO_HOME/trashed" && mv "$1" "$ORKOVO_HOME/trashed/"\n', { mode: 0o755 })
+const { runAI } = await import('./providers.mjs')
+const { openaiAccount, strict, patchOf } = await import('./openai.mjs')
+const { googleAccount } = await import('./google.mjs')
 const { HOME } = await import('./home.mjs')
 assert.equal(HOME, process.env.ORKOVO_HOME, 'the tests must never use the real folder')
 const store = await import('./store.mjs')
@@ -64,12 +76,17 @@ const { parseDiff } = await import('./changes.mjs')
 const { notesFolder } = await import('./machine.mjs')
 const { keepLogin, loginFiles, setStartAtLogin, startsAtLogin } = await import('./login.mjs')
 const { joinsChats, setJoinChats } = await import('./hooks.mjs')
-const { docxText } = await import('./reading.mjs')
+const { docxText, showFile } = await import('./reading.mjs')
 const { addStandards, changeStandard, getStandards, readStandards, removeStandard, standardsFor } = await import('./standards.mjs')
 const { createChats } = await import('./chats.mjs')
 const { linkCopy, openLink } = await import('./links.mjs')
 const { itemsOf, pageRows, pageStart, rowsSince } = await import('./transcript.mjs')
 const { WAITING, fromPerson, saveServer } = await import('./home.mjs')
+const { answerMcp } = await import('./mcp.mjs')
+const { cleanFlow, runFlow, runStep, stepToShow } = await import('./calls.mjs')
+const { isHere, shotFile } = await import('./live.mjs')
+const { browserProgram } = await import('./browser.mjs')
+const { startFiles } = await import('./phones.mjs')
 const { cleanDesign, contrast, getDesigns, listOnClaudeAi, readDesign, saveDesign } = await import('./designs.mjs')
 test.after(() => fs.rmSync(process.env.ORKOVO_HOME, { recursive: true }))
 
@@ -108,7 +125,7 @@ function setup(factory = {}, { repo = false, more = [] } = {}) {
     notify() {},
     drawArtifacts() {},
     pause: 0,
-    runClaude(options) {
+    runAI(options) {
       const call = { ...options, stopped: false, said: [] }
       const done = new Promise((resolve, reject) => {
         call.reply = async (output) => (resolve({ sessionId: 's', output: { summary: 'ok', ...output }, denied: [] }), await settled())
@@ -147,12 +164,27 @@ test('a project can add, remove and move steps', () => {
   assert.deepEqual(store.factoryFor(config, { space: 'work', overrides: own }).steps, steps)
 })
 
+test('each kind of work has steps of its own, and a project can change them', () => {
+  const config = store.getConfig()
+  const { factory } = config.spaces.work
+  const names = (work) => store.stepsFor(store.factoryFor(config, { space: 'work', overrides: own }), work).map((item) => item.name)
+  const [outline, write, ...rest] = factory.works.document
+  let own = store.overrideFactory(factory, {}, store.cleanFactory({ works: { document: [outline, { ...write, effort: 'max' }, ...rest], silly: [outline] } }, true))
+  assert.deepEqual(own, { works: { document: { steps: { write: { ...write, effort: 'max' } } } } }, 'only what differs is kept')
+  assert.deepEqual(names('document'), ['Outline', 'Write', 'Review', 'Finish'])
+  assert.deepEqual(names('research'), ['Questions', 'Research', 'Check', 'Report'])
+  assert.deepEqual(names('code'), factory.steps.map((item) => item.name))
+  own = store.overrideFactory(factory, own, { works: { research: factory.works.research.slice(0, 2) } })
+  assert.deepEqual(names('research'), ['Questions', 'Research'])
+  assert.deepEqual(store.overrideFactory(factory, own, { works: { document: null, research: null } }), {}, 'and it can follow its side again')
+})
+
 test('the one factory of before becomes that of both sides', () => {
   const now = store.load('config', null)
   const factory = store.cleanFactory({ steps: [step('build')], maxSubagents: 3 })
   store.save('config', { factory, relatedStart: 'none', projects: [{ id: 'a', tags: ['personal', 'Shop'] }, { id: 'b', tags: ['Work'] }] })
   const config = store.getConfig()
-  assert.deepEqual(config.spaces, Object.fromEntries(['work', 'personal'].map((space) => [space, { factory, relatedStart: 'none', ownAccount: false, askToStart: true }])))
+  assert.deepEqual(config.spaces, Object.fromEntries(['work', 'personal'].map((space) => [space, { factory: { ...factory, works: store.WORK_STEPS }, relatedStart: 'none', ownAccount: false, askToStart: true, provider: 'claude' }])))
   assert.deepEqual(config.projects.map((project) => project.space), ['personal', 'work'])
   assert.ok(!('factory' in config) && !('relatedStart' in config))
   config.spaces.work.factory.maxSubagents = 9
@@ -171,6 +203,58 @@ test('settings from the browser are checked', () => {
   assert.equal(clean({ back: 'ship' }).back, '', 'work can only go back')
   assert.equal(clean({ max: 99 }).max, 9)
   assert.equal(store.cleanFactory({ maxSubagents: 999 }).maxSubagents, 20)
+})
+
+test('a document goes from outline to a file, with its sources, and asks where to go', async () => {
+  const { engine, calls, task, waiting } = setup({ worktrees: true }, { repo: true })
+  engine.add({ projectId: 'p', title: 'Lone working policy', work: 'document', start: true })
+  await until(() => calls.length)
+  assert.ok(!calls[0].schema.properties.map, 'there is no code to draw')
+  assert.deepEqual(calls[0].allow, ['WebSearch', 'WebFetch'], 'it may look things up, although it can change nothing')
+  assert.match(calls[0].prompt, /outline as the plan/)
+  await calls[0].reply({ status: 'done', plan: '# Outline', subtasks: [] })
+  assert.match(waiting().question.text, /outline is ready/)
+  engine.answer(task().id, waiting().id, CHOICE.good)
+  await until(() => calls.length === 2)
+  assert.equal(task().worktree, undefined, 'a document is written where the person looks for it')
+  assert.equal(calls[1].allow, undefined, 'here the settings of the factory count')
+  const dir = calls[1].cwd
+  fs.writeFileSync(path.join(dir, 'policy.md'), '# Policy')
+  const source = { fact: 'Two people on nights', from: 'handbook.docx', quote: 'Nights are worked in pairs.' }
+  await calls[1].reply({ status: 'done', files: ['policy.md'], sources: [source, { ...source, fact: 'Old' }] })
+  await until(() => calls.length === 3)
+  assert.match(calls[2].prompt, /It says: "Nights are worked in pairs\."/)
+  await calls[2].reply({ status: 'problem', summary: 'One fact is wrong' })
+  await until(() => calls.length === 4)
+  assert.match(calls[3].prompt, /One fact is wrong/)
+  await calls[3].reply({ status: 'done', files: ['policy.md'], sources: [source] })
+  assert.deepEqual(task().sources.map((item) => item.fact), ['Two people on nights'], 'the newest version counts')
+  await until(() => calls.length === 5)
+  await calls[4].reply({ status: 'done' })
+  assert.deepEqual(waiting().question.options, [CHOICE.keep, 'Also make a Word file', 'Also make a PDF'])
+  const file = engine.file(task().id, 0)
+  assert.deepEqual([showFile(file).as, showFile(file).text], ['markdown', '# Policy'])
+  engine.answer(task().id, waiting().id, CHOICE.keep)
+  assert.equal(task().status, 'done')
+  // The name of a file comes from an AI, so it can't lead out of the folder.
+  fs.symlinkSync(path.join(HOME, 'orkovo.db'), path.join(dir, 'link.md'))
+  store.saveTask({ ...task(), files: ['../../orkovo.db', 'link.md', 'gone.md'] })
+  assert.throws(() => engine.file(task().id, 0), /outside|not in the project/)
+  assert.throws(() => engine.file(task().id, 1), /outside/)
+  assert.throws(() => engine.file(task().id, 2), /not in the project folder any more/)
+  assert.throws(() => engine.file(task().id, 7), /not part of this task/)
+})
+
+test('research finds first and reports after the check, also when the check sends it back', async () => {
+  const { engine, calls, task } = setup({ approvePlan: false })
+  engine.add({ projectId: 'p', title: 'Compare two tools', work: 'research', start: true })
+  for (const [at, status] of ['done', 'done', 'problem', 'done', 'done', 'done'].entries()) {
+    await until(() => calls.length === at + 1)
+    await calls[at].reply({ status, summary: `answer ${at}` })
+  }
+  assert.deepEqual(task().runs.map((run) => run.title), ['Questions', 'Compare two tools', 'Check', 'Make fixes', 'Check', 'Report'])
+  assert.match(calls[5].prompt, /Writes the answer with its sources/)
+  assert.equal(task().status, 'done')
 })
 
 test('tags relate projects, but permission is only ever given by hand', () => {
@@ -430,6 +514,27 @@ test('without worktrees, a second task waits before editing the same folder', as
   await settled()
   assert.equal(task('Second').heldBy, '')
   assert.equal(calls.length, 4)
+})
+
+test('a finished task that is picked up again does not leave two tasks waiting for each other', async () => {
+  const { engine, calls, task } = setup({ approvePlan: false, steps: [{ id: 'build', kind: 'build', name: 'Build' }, { id: 'ship', kind: 'ship', name: 'Ship' }] })
+  engine.add({ projectId: 'p', title: 'First', start: true })
+  for (let at = 0; task('First').status !== 'done'; at++) {
+    await until(() => calls.length > at)
+    await calls[at].reply({ status: 'done' })
+  }
+  const before = calls.length
+  engine.add({ projectId: 'p', title: 'Second', start: true })
+  await until(() => calls.length > before)
+  engine.comment(task('First').id, { text: 'Make it bigger' })
+  engine.tick()
+  await settled()
+  assert.equal(task('First').heldBy, 'Second')
+  await calls[before].reply({ status: 'done' })
+  await until(() => task('Second').status === 'done')
+  // The first one goes on by itself, with nothing else happening.
+  await until(() => calls.length === before + 2)
+  assert.equal(task('First').heldBy, '')
 })
 
 test('with worktrees, subtasks share one worktree and shipping waits for the person', async () => {
@@ -876,7 +981,7 @@ test('starting at login works without anything from a terminal', { skip: process
     fs.writeFileSync(files.script.path, 'old')
     assert.equal(keepLogin(true), true)
     fs.writeFileSync(path.join(home, '.zshrc'), '')
-    const child = spawn(files.script.path, { env: { HOME: home, PATH: '/usr/bin:/bin', ORKOVO_PORT: '47911', ORKOVO_NO_SCAN: '1', ORKOVO_CLAUDE: process.env.ORKOVO_CLAUDE }, stdio: 'ignore' })
+    const child = spawn(files.script.path, { env: { HOME: home, PATH: '/usr/bin:/bin', ORKOVO_PORT: '47911', ORKOVO_NO_SCAN: '1', ORKOVO_CLAUDE: process.env.ORKOVO_CLAUDE, ORKOVO_CODEX: '/usr/bin/false', ORKOVO_AGY: '/usr/bin/false' }, stdio: 'ignore' })
     try {
       const answer = await answering(47911)
       assert.equal(answer?.home, process.env.ORKOVO_HOME)
@@ -1034,7 +1139,7 @@ function setupChats(options) {
   const chats = createChats({
     factory: engine,
     notify() {},
-    runClaude(given) {
+    runAI(given) {
       const call = { ...given, said: [], open: true }
       const done = new Promise((resolve, reject) => {
         call.end = async () => ((call.open = false), resolve({}), await settled())
@@ -1461,7 +1566,7 @@ test('only a newer Orkovo takes the place of the one that runs', async () => {
 test('a step of a task can be steered from its chat', async () => {
   fs.rmSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true, force: true })
   const { engine, calls, task, waiting } = setup({ permissions: 'default', approvePlan: false, steps: [step('build')] })
-  const chats = createChats({ factory: engine, notify() {}, runClaude: () => assert.fail('the factory runs this one') })
+  const chats = createChats({ factory: engine, notify() {}, runAI: () => assert.fail('the factory runs this one') })
   engine.add({ projectId: 'p', title: 'Blue button', start: true })
   await until(() => calls.length)
   calls[0].onSession(IDS[0])
@@ -1543,12 +1648,12 @@ test('each side can sign in to its own account, and out again', async () => {
     const cookie = (await fetch(link)).headers.get('set-cookie').split(';')[0]
     const call = async (method, url, body) => (await fetch(link.origin + '/api/' + url, { method, headers: { cookie }, body: body && JSON.stringify(body) })).json()
     const spaces = async () => (await call('GET', 'state')).spaces
-    assert.equal((await spaces()).work.claude.signedIn, false)
+    assert.equal((await spaces()).work.ai.claude.signedIn, false)
     await call('POST', 'spaces/personal/sign-in')
     for (let i = 0; i < 100 && !(await spaces()).personal.ownAccount; i++) await settled()
     const { work, personal } = await spaces()
-    assert.deepEqual([personal.signingIn, personal.claude, personal.folder], [false, { installed: true, signedIn: true, plan: 'max', email: 'personal@example.com' }, path.join(home, 'accounts/personal')])
-    assert.deepEqual([work.ownAccount, work.claude.signedIn], [false, false], 'the other side stays as it was')
+    assert.deepEqual([personal.ai.claude, personal.folder], [{ installed: true, signedIn: true, plan: 'max', email: 'personal@example.com', own: true, signingIn: false }, path.join(home, 'accounts/personal')])
+    assert.deepEqual([work.ownAccount, work.ai.claude.signedIn], [false, false], 'the other side stays as it was')
     await call('PATCH', 'spaces/personal', { factory: { maxSubagents: 2 } })
     assert.deepEqual(Object.values(await spaces()).map((space) => space.factory.maxSubagents === 2), [false, true])
     assert.match((await call('POST', 'spaces/other/sign-in')).error, /Work or Personal/)
@@ -1557,8 +1662,25 @@ test('each side can sign in to its own account, and out again', async () => {
 
     fs.writeFileSync(path.join(home, 'accounts/personal/signed-in'), '')
     await call('POST', 'spaces/personal/sign-in')
-    const { ownAccount, signingIn } = (await spaces()).personal
-    assert.deepEqual([ownAccount, signingIn], [true, false], 'a sign-in from a terminal is taken as it is')
+    const { own, signingIn } = (await spaces()).personal.ai.claude
+    assert.deepEqual([own, signingIn], [true, false], 'a sign-in from a terminal is taken as it is')
+
+    // OpenAI has an account for each side too, Google one for the whole computer.
+    await call('POST', 'spaces/personal/sign-in', { provider: 'openai' })
+    for (let i = 0; i < 100 && !(await spaces()).personal.ai.openai.own; i++) await settled()
+    const { openai } = (await spaces()).personal.ai
+    assert.deepEqual([openai.plan, openai.email, openai.models.map(({ id }) => id)], ['plus', 'personal@example.com', ['gpt-6.3-astra', 'gpt-6-luna']])
+    assert.ok(fs.existsSync(path.join(home, 'openai/personal/signed-in')))
+    assert.deepEqual([(await spaces()).work.ai.openai.signedIn, (await spaces()).work.ai.google.signedIn], [false, false])
+    await call('POST', 'spaces/personal/sign-in', { provider: 'google' })
+    for (let i = 0; i < 100 && !(await spaces()).work.ai.google.signedIn; i++) await settled()
+    assert.deepEqual((await spaces()).work.ai.google.models[0], { id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['low', 'high', 'xhigh'] })
+    await call('POST', 'spaces/personal/sign-out', { provider: 'openai' })
+    await call('POST', 'spaces/personal/sign-out', { provider: 'google' })
+    const left = (await spaces()).personal.ai
+    assert.deepEqual([left.openai.own, left.openai.signedIn, left.google.signedIn, left.claude.own], [false, false, false, true])
+    await call('PATCH', 'spaces/personal', { provider: 'openai' })
+    assert.deepEqual(Object.values(await spaces()).map((space) => space.provider), ['claude', 'openai'])
 
     // A project that moves to the other side takes no permission with it, in either direction.
     const [a, b, c] = await Promise.all(['a', 'b', 'c'].map(async (name) => {
@@ -1783,4 +1905,358 @@ test('issues of a Jira project become tasks, and stay up to date', async () => {
     process.kill(pid)
     jira.stop()
   }
+})
+
+// ---- OpenAI and Google ---------------------------------------------------------
+const SHAPE = { type: 'object', properties: { status: { type: 'string' }, summary: { type: 'string' }, files: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' } }, required: [] } } }, required: ['status', 'summary'] }
+const signIn = (yes) => (yes ? fs.writeFileSync(path.join(process.env.FAKE_AI, 'signed-in'), '') : fs.rmSync(path.join(process.env.FAKE_AI, 'signed-in'), { force: true }))
+
+test('OpenAI does a step within the fences of the factory, and gives a clean result', async () => {
+  const cwd = folder()
+  const go = (options) => runAI({ provider: 'openai', cwd, prompt: 'do it', schema: SHAPE, permissionMode: 'auto', ...options }).done
+  signIn(false)
+  await assert.rejects(go(), /not signed in/)
+  process.env.FAKE_KEY = '1'
+  await assert.rejects(go(), /not signed in with a ChatGPT plan/, 'a paid key is never used')
+  assert.deepEqual([(await openaiAccount('', true)).signedIn, (await openaiAccount()).withKey], [false, true])
+  delete process.env.FAKE_KEY
+  signIn(true)
+
+  const { output, denied } = await go({ model: 'gpt-6.3-astra', effort: 'ultra' })
+  assert.deepEqual([Object.keys(output), denied], [['status', 'summary'], []], 'what is null is left out')
+  const given = JSON.parse(output.summary)
+  assert.deepEqual([given.model, given.effort, given.approvalPolicy, given.sandboxPolicy.type, given.sandboxPolicy.networkAccess], ['gpt-6.3-astra', 'ultra', 'on-request', 'workspaceWrite', true])
+  const read = JSON.parse((await go({ permissionMode: 'dontAsk' })).output.summary)
+  assert.deepEqual([read.approvalPolicy, read.sandboxPolicy], ['never', { type: 'readOnly', networkAccess: false }], 'a step that only reads can change nothing')
+  assert.equal(JSON.parse((await go({ permissionMode: 'manual' })).output.summary).approvalPolicy, 'untrusted')
+  await assert.rejects(go({ prompt: 'no plan left' }), /no more use left/)
+
+  assert.deepEqual(strict(SHAPE).required, ['status', 'summary', 'files'])
+  assert.deepEqual(strict(SHAPE).properties.files.anyOf[1], { type: 'null' })
+  assert.deepEqual(patchOf('@@ -1,2 +1,3 @@\n one\n-two\n+three\n+four\n'), [{ oldStart: 1, newStart: 1, lines: [' one', '-two', '+three', '+four'] }])
+})
+
+test('OpenAI asks before it goes over the fence', async () => {
+  signIn(true)
+  const cwd = folder()
+  const asked = []
+  const go = (prompt, yes) => runAI({ provider: 'openai', cwd, prompt, schema: SHAPE, permissionMode: 'manual', onAsk: async (request) => (asked.push(request), yes) }).done
+  assert.deepEqual((await go('run the tests, change the file', true)).denied, [])
+  assert.deepEqual(asked.map(({ tool_name, input }) => [tool_name, input]), [
+    ['Bash', { command: 'npm test', description: 'To see if it works' }],
+    ['Edit', { file_path: path.join(cwd, 'shop.txt'), old_string: 'one\ntwo', new_string: 'one\nthree' }],
+  ])
+  assert.deepEqual((await go('run the tests', false)).denied, ['Running npm test'])
+})
+
+test('Google does a step, and tells what it had to skip', async () => {
+  signIn(true)
+  await googleAccount('', true)
+  const cwd = folder()
+  const { output, denied } = await runAI({ provider: 'google', cwd, prompt: 'run the tests', schema: SHAPE, model: 'gemini-4-neon', effort: 'medium', permissionMode: 'dontAsk', closed: [{ path: '/other' }, { path: '/near', look: true }] }).done
+  assert.deepEqual(denied, ['Running npm test'])
+  const args = JSON.parse(output.summary)
+  assert.equal(args[args.indexOf('--model') + 1], 'gemini-4-neon-high', 'it has no medium')
+  assert.deepEqual(JSON.parse(args[args.indexOf('--settings') + 1]).permissions.deny, ['write_file(*)', 'read_file(/other)', 'write_file(/other)', 'write_file(/near)'])
+  const waits = runAI({ provider: 'google', cwd, prompt: 'wait for me', permissionMode: 'auto' })
+  assert.equal(waits.say('hello'), false)
+  await settled()
+  waits.stop()
+  await waits.done
+})
+
+test('a step can be done by OpenAI, and answers a comment in its result', async () => {
+  const { calls, engine } = setup({ steps: [step('plan'), step('build', { provider: 'openai', model: 'gpt-6-luna' }), step('review', { provider: 'google' })], approvePlan: false })
+  const { id } = engine.add({ projectId: 'p', title: 'Mixed', start: true })
+  await until(() => calls.length === 1)
+  assert.deepEqual([calls[0].provider, /reply/.test(JSON.stringify(calls[0].schema)), calls[0].record], ['claude', false, undefined])
+  await calls[0].reply({ status: 'done', plan: 'x' })
+  assert.deepEqual([calls[1].provider, calls[1].model, calls[1].account, typeof calls[1].onAsk], ['openai', 'gpt-6-luna', '', 'function'])
+  assert.match(calls[1].prompt, /CLAUDE\.md/)
+  engine.comment(id, { text: 'Use blue' })
+  await until(() => calls[1].said.length)
+  assert.match(calls[1].said[0], /Put your answer in "reply"/)
+  const asked = calls[1].onAsk({ tool_name: 'Bash', input: { command: 'git commit' } })
+  await settled()
+  const [run] = store.getTask(id).runs.slice(-1)
+  assert.match(run.question.text, /^OpenAI wants to do this/)
+  engine.answer(id, run.id, CHOICE.allow)
+  assert.equal(await asked, true)
+  await calls[1].reply({ status: 'done', reply: 'Blue it is.' })
+  const { comments } = store.getTask(id)
+  assert.deepEqual([comments[1].from, comments[1].text], ['openai', 'Blue it is.'])
+  assert.deepEqual([calls[2].provider, calls[2].permissionMode, calls[2].onAsk], ['google', 'dontAsk', undefined])
+  assert.match(calls[2].record(), new RegExp(`chats/p/${store.getTask(id).runs.at(-1).chat}`))
+})
+
+test('a chat with OpenAI is written down, and goes on where it was', async () => {
+  signIn(true)
+  const { engine } = setup()
+  const chats = createChats({ factory: engine, notify() {}, runAI })
+  const look = (id) => chats.page({ open: id, from: null, have: null }).chat
+  const { id } = chats.start({ project: 'p', provider: 'openai', text: 'run the tests and change the file' })
+  await until(() => look(id).question)
+  assert.equal(look(id).question.text, 'Can OpenAI run this command?')
+  chats.send(id, { text: CHOICE.allow, question: look(id).question.id })
+  await until(() => look(id).question?.change)
+  chats.send(id, { text: CHOICE.allow, question: look(id).question.id })
+  await until(() => look(id).state === 'done')
+  const first = look(id)
+  assert.deepEqual([first.provider, first.where, first.title], ['openai', 'Orkovo', 'run the tests and change the file'])
+  assert.match(JSON.stringify(first.items), /All done: run the tests/)
+  assert.match(JSON.stringify(first.items), /three/, 'the change can be seen')
+  chats.send(id, { text: 'wait for me' })
+  await until(() => look(id).state === 'work' && !look(id).waiting.length)
+  chats.send(id, { text: 'go on' })
+  await until(() => look(id).state === 'done')
+  assert.match(JSON.stringify(look(id).items), /You said: go on/)
+  chats.send(id, { text: 'wait for me again' })
+  await until(() => look(id).state === 'work' && !look(id).waiting.length)
+  chats.stop(id)
+  await until(() => look(id).state === 'stop')
+  assert.equal(chats.page({}).chats.filter((chat) => chat.id === id).length, 1)
+})
+
+// ---- the live view ------------------------------------------------------------
+// A made-up API and page: Ada leads a team, Ben does not, and Ben is let in where he should be refused.
+async function shop(t) {
+  const names = { a1: 'ada', b2: 'ben' }
+  const server = http.createServer(async (request, response) => {
+    let body = ''
+    for await (const chunk of request) body += chunk
+    const answer = (status, value) => (response.writeHead(status, { 'content-type': 'application/json' }), response.end(JSON.stringify(value)))
+    const { pathname, searchParams } = new URL(request.url, 'http://x')
+    if (pathname === '/page') {
+      response.setHeader('content-type', 'text/html')
+      return response.end('<title>Shop</title><body style="height:3000px"><label>Name <input id="n"></label><button onclick="document.body.insertAdjacentText(\'afterbegin\', \'Hello \' + n.value)">Greet</button><button style="position:absolute;top:2000px" onclick="this.textContent=\'Pressed\'">Far down</button>')
+    }
+    if (pathname === '/v1/sign-in') return answer(200, { token: { ada: 'a1', ben: 'b2' }[JSON.parse(body).name] })
+    const me = names[request.headers.authorization?.slice(7)] ?? names[searchParams.get('token')]
+    if (!me) return answer(401, { error: 'Sign in first' })
+    if (pathname === '/v1/team') return answer(200, { data: { id: 7, items: [{ name: 'Ada' }] } })
+    if (pathname === '/v1/team/7/people') return answer(201, { by: me })
+    answer(404, {})
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  return `http://127.0.0.1:${server.address().port}`
+}
+const signedIn = { Authorization: 'Bearer {{token}}' }
+const teamFlow = (base) => ({
+  name: 'Team API', base: `${base}/v1`,
+  people: [{ id: 'a', name: 'Ada', role: 'Leads the team' }, { id: 'b', name: 'Ben' }],
+  steps: [
+    { id: 'in', person: 'a', name: 'Sign in', method: 'post', path: '/sign-in', body: { name: 'ada', password: 'made-up' }, status: 200, save: { token: 'token' } },
+    { id: 'team', person: 'a', name: 'Open the team', method: 'GET', path: '/team', headers: signedIn, status: 200, save: { team: 'data.id' }, expect: [{ text: 'Ada is in it', path: 'data.items.0.name', is: 'Ada' }] },
+    { id: 'none', person: 'b', name: 'Without a sign-in', method: 'GET', path: '/team', headers: signedIn, status: 401 },
+    { id: 'in2', person: 'b', name: 'Sign in', method: 'POST', path: '/sign-in', body: { name: 'ben' }, status: 200, save: { token: 'token' } },
+    { id: 'add', person: 'b', name: 'Add someone', method: 'POST', path: '/team/{{team}}/people', headers: signedIn, body: { name: 'Cleo' }, status: 403 },
+  ],
+})
+
+test('an API flow signs people in one by one, and keeps their sign-ins to themselves', async (t) => {
+  const base = await shop(t)
+  const flow = cleanFlow(teamFlow(base))
+  const shown = Object.fromEntries(flow.steps.map((item) => [item.id, stepToShow(item)]))
+  const values = await runFlow(flow, { allowed: isHere, pace: 0, onStep: (id, result) => Object.assign(shown[id], result) })
+  assert.deepEqual(Object.values(shown).map((item) => [item.status, item.got]), [['pass', 200], ['pass', 200], ['problem', undefined], ['pass', 200], ['problem', 201]])
+  assert.match(shown.none.why, /needs "token" from an earlier step/, 'what Ada got is not for Ben')
+  assert.equal(shown.add.why, 'It should answer 403, but it answered 201.')
+  assert.equal(shown.add.sent.url, '/v1/team/7/people', 'the id that Ada found is for everyone')
+  assert.doesNotMatch(JSON.stringify(shown), /a1|b2|made-up/, 'sign-ins and passwords are not shown')
+  assert.equal((await runStep(flow, flow.steps[1], values, { allowed: isHere, as: 'b' })).status, 'pass')
+  assert.deepEqual((await runStep(flow, { ...flow.steps[1], path: '/team?token={{token}}&day=1', headers: {} }, values, { allowed: isHere })).sent.url, '/v1/team?token=•••&day=1')
+  assert.match((await runStep(flow, { ...flow.steps[1], path: 'https://example.com/x' }, values, { allowed: isHere })).why, /may not be|not an address that may be used/)
+  assert.throws(() => cleanFlow({ base, people: [], steps: [{ person: 'z', name: 'x', path: '/' }] }), /not in "people"/)
+  assert.throws(() => cleanFlow({ base: 'file:///etc', steps: [{}] }), /web address/)
+  assert.deepEqual(['http://localhost:1/x', 'http://127.0.0.1', 'http://a.localhost', 'about:blank', 'https://example.com', 'http://localhost.example.com', 'file:///x'].map(isHere), [true, true, true, true, false, false, false])
+})
+
+// The engine with the address where an AI finds its tools.
+async function withTools(t, factory, options) {
+  const all = setup(factory, options)
+  const { views } = all.engine
+  const server = http.createServer(async (request, response) => {
+    let body = ''
+    for await (const chunk of request) body += chunk
+    answerMcp(request, response, { views, token: request.url.slice('/mcp/'.length), body: async () => JSON.parse(body) })
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => (views.closeAll(), server.close()))
+  views.base = `http://127.0.0.1:${server.address().port}`
+  // What an AI program sends, and the text it gets back.
+  const ask = async (call, method, params, accept = 'application/json, text/event-stream') => {
+    const answer = await fetch(call.service.url, { method: 'POST', headers: { accept }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
+    const text = await answer.text()
+    return JSON.parse(answer.headers.get('content-type') === 'text/event-stream' ? text.match(/^data: (.*)$/m)[1] : text)
+  }
+  const use = async (call, name, input) => {
+    const { result } = await ask(call, 'tools/call', { name, arguments: input })
+    return `${result.isError ? 'ERROR ' : ''}${result.content.map((part) => part.text ?? `[${part.mimeType}]`).join('\n')}`
+  }
+  return { ...all, views, ask, use }
+}
+
+test('a test step gets the live view, and what it tries is kept with the task', async (t) => {
+  const base = await shop(t)
+  const { calls, engine, views, ask, use } = await withTools(t, { steps: [step('build'), step('test')] })
+  const { id } = engine.add({ projectId: 'p', title: 'Team', start: true })
+  await until(() => calls.length === 1)
+  assert.equal(calls[0].service, undefined, 'building needs no live view')
+  await calls[0].reply({ status: 'done' })
+  await until(() => calls.length === 2)
+  const [, call] = calls
+  assert.match(call.prompt, /# Live view\n[\s\S]*made-up data only/)
+  assert.equal((await ask(call, 'initialize', { protocolVersion: '2025-03-26' })).result.protocolVersion, '2025-03-26')
+  assert.deepEqual((await ask(call, 'tools/list')).result.tools.map((item) => item.name), ['plan_checks', 'open', 'look', 'do', 'check', 'api'])
+  assert.equal((await fetch(`${views.base}/mcp/${'0'.repeat(48)}`, { method: 'POST', body: '{}' })).status, 404)
+  assert.match(await use(call, 'open', { address: base }), /^ERROR Call plan_checks first/)
+  assert.match(await use(call, 'look'), /^ERROR Nothing is open/)
+
+  assert.match(await use(call, 'plan_checks', { kind: 'website', name: 'Page', checks: [{ title: 'It opens' }] }), /1\. It opens/)
+  const said = await use(call, 'api', teamFlow(base))
+  assert.match(said, /^3 of 5 steps did what they should[\s\S]*add, Ben, Add someone: 201\. PROBLEM/)
+  assert.equal(await use(call, 'check', { id: 'add', result: 'problem', note: 'Only a leader may do this.' }), 'Noted.')
+  const { tries } = store.getTask(id)
+  assert.equal(tries.length, 1, 'the list that was never used made place')
+  assert.deepEqual([tries[0].kind, tries[0].step, tries[0].steps[4].note, tries[0].endedAt], ['api', 'test', 'Only a leader may do this.', undefined])
+  const byHand = await views.act(id, { do: 'call', try: tries[0].id, step: 'add', as: 'a' })
+  assert.match(byHand.answer, /"by": "ada"/)
+  assert.doesNotMatch(JSON.stringify(store.getTask(id)), /"a1"|made-up/)
+
+  // The person pauses it: the next thing it does has to wait.
+  await views.act(id, { do: 'pause', on: true })
+  let done
+  use(call, 'look').then((text) => (done = text))
+  await settled()
+  assert.deepEqual([done, views.state(id).paused], [undefined, true])
+  await views.act(id, { do: 'pause', on: false })
+  await until(() => done)
+
+  // A server that is not on this computer needs a yes, which counts for the project from then on.
+  const other = use(call, 'open', { address: 'https://test.example.com/page' })
+  await until(() => store.getTask(id).runs.at(-1).question)
+  const run = store.getTask(id).runs.at(-1)
+  assert.match(run.question.text, /Claude wants to try things out on https:\/\/test\.example\.com\./)
+  engine.answer(id, run.id, CHOICE.refuse)
+  assert.match(await other, /^ERROR The person does not want/)
+  assert.equal(store.getConfig().projects[0].testServers, undefined)
+
+  await engine.comment(id, { text: 'This is wrong', about: { try: tries[0].id, step: 'add', x: 0.25, y: 3 } })
+  await until(() => call.said.length)
+  assert.match(call.said[0], /This is wrong\n\(They point at this in the live view: Team API, http:.*; the step "Add someone"; 25% from the left and 100% from the top\)/)
+  await call.reply({ status: 'done' })
+  assert.ok(store.getTask(id).tries[0].endedAt)
+  assert.equal((await fetch(call.service.url, { method: 'POST', body: '{}' })).status, 404, 'the address ends with the step')
+  assert.equal(views.state(id), undefined)
+  engine.remove(id)
+  assert.equal(fs.existsSync(path.join(HOME, 'live', id)), false)
+})
+
+test('a document is checked against its sources, and shows what a round changed', async (t) => {
+  const { calls, engine, views, ask, use } = await withTools(t, { works: { document: [step('build'), step('review', { back: 'build', max: 3 })] } })
+  const { id } = engine.add({ projectId: 'p', title: 'Letter', work: 'document', start: true })
+  await until(() => calls.length === 1)
+  const [{ path: dir }] = store.getConfig().projects
+  const letter = path.join(dir, 'letter.md')
+  fs.writeFileSync(letter, '# Letter\n\nWe have 12 shops.\n')
+  await calls[0].reply({ status: 'done', files: ['letter.md'], sources: [{ fact: 'There are 12 shops', from: 'shops.csv', quote: '11 shops' }] })
+  await until(() => calls.length === 2)
+  assert.match(calls[1].prompt, /\n1\. There are 12 shops From: shops\.csv/)
+  assert.deepEqual((await ask(calls[1], 'tools/list')).result.tools.map((item) => item.name), ['plan_checks', 'check', 'fact'])
+  assert.match(await use(calls[1], 'plan_checks', { kind: 'document', name: 'Letter', file: '../server.json', checks: [{ title: 'x' }] }), /^ERROR .*not a file in the project folder/)
+  await use(calls[1], 'plan_checks', { kind: 'document', name: 'Letter', file: 'letter.md', checks: [{ title: 'The numbers are right' }] })
+  assert.equal(await use(calls[1], 'fact', { source: 1, result: 'problem', words: '12 shops', note: 'It says 11.' }), 'Noted.')
+  assert.match(await use(calls[1], 'fact', { source: 9, result: 'match' }), /^ERROR There is no source 9/)
+  await use(calls[1], 'check', { id: '1', result: 'problem', note: 'One number is wrong.', words: '12 shops' })
+  const [first] = store.getTask(id).tries
+  assert.deepEqual([first.facts[0].status, first.facts[0].words, first.checks[0].status], ['problem', '12 shops', 'problem'])
+  await calls[1].reply({ status: 'problem', summary: 'It says 11.' })
+  await until(() => calls.length === 3)
+  fs.writeFileSync(letter, '# Letter\n\nWe have 11 shops.\n')
+  await calls[2].reply({ status: 'done' })
+  await until(() => calls.length === 4)
+  await use(calls[3], 'plan_checks', { kind: 'document', name: 'Letter', file: 'letter.md', checks: [{ title: 'The numbers are right' }] })
+  const [, second] = store.getTask(id).tries
+  const [old, fresh] = await Promise.all([views.copy(id, first.id), views.copy(id, second.id)])
+  assert.deepEqual([old.before, fresh.name, fresh.before], [undefined, 'letter.md', old.text])
+  assert.deepEqual([old, fresh].map(({ text }) => text.match(/\d+ shops/)[0]), ['12 shops', '11 shops'])
+})
+
+test('Google uses the live view as a command', async (t) => {
+  const { calls, engine, use } = await withTools(t, { steps: [step('build'), step('test', { provider: 'google' })] })
+  engine.add({ projectId: 'p', title: 'Page', start: true })
+  await until(() => calls.length === 1)
+  await calls[0].reply({ status: 'done' })
+  await until(() => calls.length === 2)
+  const { command, env } = calls[1].service
+  assert.ok(calls[1].prompt.includes(`Its tools are a command: ${command} <tool>`))
+  const run = (...args) => new Promise((resolve) => execFile(process.execPath, [path.join(import.meta.dirname, 'live-cli.mjs'), ...args], { env: { ...process.env, ...env } }, (error, out) => resolve([error?.code ?? 0, out])))
+  assert.match((await run())[1], /^plan_checks: Start here/)
+  assert.match((await run('plan_checks', '{"kind":"website","name":"Page","checks":[{"title":"It opens"}]}'))[1], /1\. It opens/)
+  assert.deepEqual(await run('look'), [1, 'Nothing is open. Use "open" first.\n'])
+  assert.match(await use(calls[1], 'fact', {}), /^ERROR There is no tool/)
+})
+
+test('a website is opened, used and kept as pictures, while the person can take over', { skip: !browserProgram() && 'there is no browser here' }, async (t) => {
+  const base = await shop(t)
+  const { calls, engine, views, use } = await withTools(t, { steps: [step('build'), step('test')] })
+  const { id } = engine.add({ projectId: 'p', title: 'Page', start: true })
+  await until(() => calls.length === 1)
+  await calls[0].reply({ status: 'done' })
+  await until(() => calls.length === 2)
+  const [, call] = calls
+  await use(call, 'plan_checks', { kind: 'website', name: 'Shop', checks: [{ title: 'It greets' }, { title: 'Far down' }] })
+  const opened = await use(call, 'open', { address: `${base}/page` })
+  const ref = (text, words) => Number(text.split('\n').find((item) => item.includes(words)).match(/\d+/)[0])
+  assert.match(opened, /Shop[\s\S]*Greet[\s\S]*\[image\/jpeg\]/)
+  const first = await views.picture(id, 'website', 0)
+  assert.deepEqual([first.data[0], first.data[1]], [0xff, 0xd8])
+  await use(call, 'do', { action: 'type', ref: ref(opened, 'Name'), text: 'Cleo' })
+  assert.match(await use(call, 'do', { action: 'tap', ref: ref(opened, 'Greet') }), /Hello Cleo/)
+  assert.match(await use(call, 'check', { id: 1, result: 'pass' }), /Next: 2\. Far down/)
+  const far = await use(call, 'do', { action: 'tap', ref: ref(await use(call, 'look', { picture: false }), 'Far down') })
+  assert.match(far, /Pressed/)
+  assert.match(await use(call, 'look'), /\[image\/jpeg\]/, 'a picture of a page that is scrolled')
+  assert.match(await use(call, 'check', { id: 2, result: 'problem', note: 'It should not be there.', ref: ref(far, 'Pressed') }), /last check/)
+  const [{ checks }] = store.getTask(id).tries
+  assert.deepEqual([checks[0].status, checks[1].status, checks[1].shot, checks[1].view], ['pass', 'problem', true, 'computer'])
+  assert.ok(checks[1].place.w > 0 && checks[1].place.y > 0 && checks[1].place.y < 1, JSON.stringify(checks[1].place))
+  assert.equal(views.shot(id, store.getTask(id).tries[0].id, '2')[0], 0xff)
+  assert.match(await use(call, 'do', { action: 'large_text', text: 'on' }), /^ERROR Only a phone/)
+  assert.match(await use(call, 'do', { action: 'size', text: 'phone' }), /Shop/)
+  assert.deepEqual([views.state(id).open[0].size, views.state(id).open[0].shape], ['phone', [390, 844]])
+
+  await assert.rejects(views.act(id, { do: 'reload', view: 'website' }), /Take over first/)
+  await views.act(id, { do: 'take', on: true })
+  await views.act(id, { do: 'reload', view: 'website' })
+  let waits = true
+  const next = use(call, 'look').then((text) => ((waits = false), text))
+  await settled()
+  assert.equal(waits, true)
+  await engine.comment(id, { text: 'Look here', about: { view: 'website', try: store.getTask(id).tries[0].id, x: 0.5, y: 0.5 } })
+  const [{ about }] = store.getTask(id).comments
+  assert.equal(fs.readFileSync(shotFile(id, ...about.shot.split('/')))[0], 0xff)
+  await views.act(id, { do: 'take', on: false })
+  assert.doesNotMatch(await next, /Hello Cleo/, 'the person loaded it again')
+  await call.reply({ status: 'done' })
+  assert.deepEqual([views.state(id).ai, views.state(id).open.length], [false, 1], 'it stays open for who is looking')
+  assert.equal(await views.picture(id, 'website', 1e9, 50), null, 'nothing new to see')
+  const later = Date.now() + 61_000
+  t.mock.method(Date, 'now', () => later)
+  await until(() => !views.state(id))
+})
+
+test('a Flutter app gets a start file outside its own folder', { skip: process.platform !== 'darwin' && 'the iPhone is only there on a Mac' }, () => {
+  const [dir, out] = [folder(), path.join(HOME, 'start')]
+  fs.mkdirSync(path.join(dir, 'apps/court/lib'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'apps/court/lib/main.dart'), 'void main() {}')
+  fs.writeFileSync(path.join(dir, 'apps/court/pubspec.yaml'), 'name: court\ndependencies:\n  flutter:\n    sdk: flutter\n')
+  const found = startFiles(dir, out)
+  // There may be no Xcode here.
+  if (!found.length) return assert.equal(fs.existsSync(out), false)
+  assert.deepEqual(found, [{ app: path.join('apps', 'court'), file: path.join(out, 'court_main.dart') }])
+  assert.match(fs.readFileSync(found[0].file, 'utf8'), /package:court\/main\.dart/)
 })

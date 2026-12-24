@@ -43,7 +43,7 @@ function clean(input) {
   if (repeat && !days.length) throw new Error('Choose at least one day.')
   if (repeat && !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.time ?? '')) throw new Error('Choose a time.')
   if (!repeat && Number.isNaN(Date.parse(input.at))) throw new Error('Choose a date and time.')
-  const schedule = { title, kind, projectId, on: input.on !== false, repeat, ...(repeat ? { days, time: input.time } : { at: new Date(input.at).toISOString() }) }
+  const schedule = { title, kind, projectId, work: input.work, on: input.on !== false, repeat, ...(repeat ? { days, time: input.time } : { at: new Date(input.at).toISOString() }) }
   schedule.next = nextRun(schedule)
   if (!schedule.next && schedule.on && !input.id) throw new Error('That time has already passed.')
   return schedule

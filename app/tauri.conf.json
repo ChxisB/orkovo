@@ -12,7 +12,7 @@
     "active": true,
     "targets": ["app", "dmg", "nsis", "deb", "appimage"],
     "category": "DeveloperTool",
-    "shortDescription": "A software factory for Claude Code",
+    "shortDescription": "A factory for your work with Claude Code",
     "publisher": "Orkovo",
     "homepage": "https://github.com/ChxisB/orkovo",
     "license": "MIT",

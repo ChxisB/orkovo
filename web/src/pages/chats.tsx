@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState, type FormEvent, type ReactNode } fro
 import { flushSync } from 'react-dom'
 import { ArrowUpIcon, CheckIcon, ChevronRightIcon, FileIcon, FolderIcon, PaperclipIcon, PlusIcon, SearchIcon, SquareIcon, TerminalIcon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
+import { AiSelect, AiTile } from '@/components/ai'
 import { Chip, Pick, useClock } from '@/components/bits'
 import { CodeBox, difference } from '@/components/code'
 import { MOST_BYTES, toBase64 } from '@/components/drop-files'
@@ -12,8 +13,8 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Links, Pictures, Viewer, WithLinks, thingsAt, type Shown } from '@/components/viewer'
-import { go, request, useStore, type Chat, type ChatItem, type ChatPicture, type ChatQuestion, type ChatState, type OpenChat } from '@/lib/api'
-import { clock, plural, type Tone } from '@/lib/format'
+import { go, request, useStore, type Chat, type ChatItem, type ChatPicture, type ChatQuestion, type ChatState, type OpenChat, type Provider } from '@/lib/api'
+import { aiName, clock, plural, type Tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const STATE: Record<ChatState, [string, Tone]> = { ask: ['Needs you', 'amber'], work: ['Working', 'blue'], open: ['Nothing running', 'plain'], stop: ['Stopped', 'plain'], done: ['Finished', 'green'] }
@@ -130,6 +131,7 @@ function ChatRow({ chat, on }: { chat: Chat; on: boolean }) {
   return (
     <a href={`#/chats/${chat.id}`} aria-current={on || undefined} className={cn('flex flex-col gap-0.5 rounded-[10px] px-3 py-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50', on ? 'bg-sidebar-accent' : 'hover:bg-muted')}>
       <span className="flex items-center gap-2 text-sm leading-5">
+        {chat.provider && <><AiTile provider={chat.provider} /><span className="sr-only">{aiName(chat.provider)}:</span></>}
         <span className="min-w-0 flex-1 truncate font-medium" title={chat.title}>{chat.title}</span>
         {chat.state === 'ask' && <Chip tone="amber" className="h-5">Needs you</Chip>}
         {chat.state === 'work' && <Live label="Working" />}
@@ -154,22 +156,27 @@ function Middle({ title, about, children }: { title?: string; about?: string; ch
 }
 
 function NewChat({ wanted }: { wanted?: string }) {
-  const { here, projects } = useStore()
+  const { state, space, here, projects } = useStore()
+  const [provider, setProvider] = useState<Provider>(state.spaces[space].provider)
+  const name = aiName(provider)
   const [chosen, setChosen] = useState('')
   const project = [chosen, wanted, projects[0]?.id].map((id) => here.find((item) => item.id === id)).find(Boolean)
-  if (!project) return <Middle title="Add a project first" about="Claude works in the folder of a project."><Button asChild><a href="#/add"><PlusIcon />Add a project</a></Button></Middle>
+  if (!project) return <Middle title="Add a project first" about="A chat works in the folder of a project."><Button asChild><a href="#/add"><PlusIcon />Add a project</a></Button></Middle>
   return (
     <>
-      <Middle title="What should Claude do?" about="Claude works in the project folder and already knows its context, standards and design system.">
-        <Select value={project.id} onValueChange={setChosen}>
-          <SelectTrigger aria-label="Project for the new chat" className="w-60"><SelectValue /></SelectTrigger>
-          <SelectContent>{here.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent>
-        </Select>
+      <Middle title={`What should ${name} do?`} about={`${name} works in the project folder and already knows its context, standards and design system.`}>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Select value={project.id} onValueChange={setChosen}>
+            <SelectTrigger aria-label="Project for the new chat" className="w-60"><SelectValue /></SelectTrigger>
+            <SelectContent>{here.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent>
+          </Select>
+          <AiSelect label="Who you chat with" value={provider} onChange={setProvider} />
+        </div>
       </Middle>
       <MessageBox
-        id="new" hint="Uses your own Claude plan." placeholder="Message Claude"
+        id="new" name={name} hint={`Uses your own ${name} plan.`} placeholder={`Message ${name}`}
         onSend={async (message) => {
-          const { id } = await request<{ id: string }>('POST', '/chats', { project: project.id, ...message })
+          const { id } = await request<{ id: string }>('POST', '/chats', { project: project.id, provider, ...message })
           go(`/chats/${id}`)
         }}
       />
@@ -202,6 +209,8 @@ function Conversation({ chat, again }: { chat: OpenChat; again: () => Promise<vo
   const away = chat.where !== 'Orkovo'
   const live = chat.state === 'work' || chat.state === 'ask'
   const where = place(chat.where)
+  const name = aiName(chat.provider)
+  const nextRead = chat.provider === 'google' ? 'when it is done with this' : 'at its next step'
   const [status, tone] = STATE[chat.state]
 
   const post = async (what: string, body: object = {}) => {
@@ -230,6 +239,7 @@ function Conversation({ chat, again }: { chat: OpenChat; again: () => Promise<vo
           <h1 className="truncate text-lg leading-6 font-semibold tracking-tight" title={chat.title}>{chat.title}</h1>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
             <Chip tone={tone} dot>{status}</Chip>
+            {chat.provider && <span className="inline-flex items-center gap-1.5"><AiTile provider={chat.provider} />{name}</span>}
             <a href={`#/projects/${chat.projectId}`} className="inline-flex items-center gap-1.5 hover:text-foreground"><FolderIcon aria-hidden className="size-3.5" />{chat.project}</a>
             <span>{away ? `${chat.state === 'done' || chat.state === 'stop' ? 'Was' : 'Open'} in ${where}` : live ? 'Runs in Orkovo' : 'Ran in Orkovo'}</span>
           </div>
@@ -254,19 +264,19 @@ function Conversation({ chat, again }: { chat: OpenChat; again: () => Promise<vo
       >
         <div ref={inner} className="mx-auto flex max-w-[780px] flex-col gap-3.5">
           {from > 0 && <Button variant="ghost" size="sm" disabled={busy} className="self-center text-muted-foreground" onClick={() => press(showEarlier)}>Show earlier messages</Button>}
-          {older?.items.map((item, at) => <Item key={`${at - older.items.length}`} item={item} />)}
-          {chat.items.map((item, at) => <Item key={at} item={item} />)}
+          {older?.items.map((item, at) => <Item key={`${at - older.items.length}`} item={item} name={name} />)}
+          {chat.items.map((item, at) => <Item key={at} item={item} name={name} />)}
           {chat.text && <div aria-live="off"><Markdown text={chat.text} /></div>}
-          {chat.waiting.map((message, at) => <Mine key={at} {...message} under={message.lost || !chat.items.length ? '' : chat.state === 'open' ? 'On its way' : 'Claude reads this at its next step'} />)}
+          {chat.waiting.map((message, at) => <Mine key={at} {...message} under={message.lost || !chat.items.length ? '' : chat.state === 'open' ? 'On its way' : `${name} reads this ${nextRead}`} />)}
           {chat.waiting.some((message) => message.lost) && (
             <div className="flex flex-wrap items-center justify-end gap-2 text-[13px] text-muted-foreground">
-              <p className="min-w-0 flex-1 basis-72 text-right">{!away || !(live || chat.state === 'open') ? 'Claude stopped before it read this.' : live ? `Claude did not get this. The chat was already open in ${where} before you let Orkovo write there. When Claude is done, you can carry on in a copy.` : `Claude did not get this. The chat was already open in ${where} before you let Orkovo write there.`}</p>
+              <p className="min-w-0 flex-1 basis-72 text-right">{!away || !(live || chat.state === 'open') ? `${name} stopped before it read this.` : live ? `Claude did not get this. The chat was already open in ${where} before you let Orkovo write there. When Claude is done, you can carry on in a copy.` : `Claude did not get this. The chat was already open in ${where} before you let Orkovo write there.`}</p>
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => press(() => post('forget'))}>Remove</Button>
               {!(away && live) && <Button variant="outline" size="sm" disabled={busy} onClick={() => press(() => post('send', { lost: true }))}>{chat.state === 'open' ? 'Carry on in a copy' : 'Send again'}</Button>}
             </div>
           )}
           {chat.problem && <p role="alert" className="rounded-lg border border-tone-red-line bg-tone-red-bg px-3.5 py-2.5 text-sm wrap-anywhere text-tone-red-fg">{chat.problem}</p>}
-          {chat.question && <Question key={chat.question.id} question={chat.question} busy={busy} onAnswer={(text) => press(() => post('send', { text, question: chat.question!.id }))} />}
+          {chat.question && <Question key={chat.question.id} question={chat.question} name={name} busy={busy} onAnswer={(text) => press(() => post('send', { text, question: chat.question!.id }))} />}
           {chat.state === 'ask' && !chat.question && <Card title={`Claude needs you in ${where}`} about="It asks something there. After your answer, this chat goes on." />}
           {chat.state === 'work' && <p className="flex items-center gap-2 text-[13px] wrap-anywhere text-muted-foreground"><Live />{chat.doing}</p>}
         </div>
@@ -274,20 +284,20 @@ function Conversation({ chat, again }: { chat: OpenChat; again: () => Promise<vo
 
       <Viewer shown={shown} onChange={setShown} />
       <MessageBox
-        id={chat.id}
-        placeholder={chat.question ? 'Type your own answer, or tell Claude something else' : 'Message Claude'}
+        id={chat.id} name={name}
+        placeholder={chat.question ? `Type your own answer, or tell ${name} something else` : `Message ${name}`}
         hint={(live || chat.state === 'open') && away && !chat.synced && !state.joinChats
           ? <>{live ? `Claude is working in ${where}. When it is done, you can carry on here in a copy.` : `Open in ${where}, so sending from here carries on in a copy.`} <a href="#/settings/computer" className="underline underline-offset-4 hover:text-foreground">Keep one chat instead</a></>
-          : live ? `${away ? `Open in ${where}. ` : ''}Claude reads your message at its next step.` : chat.state === 'open' ? (chat.synced ? `Open in ${where}. Your message goes into the same chat.` : `Open in ${where} since before you let Orkovo write there, so sending from here carries on in a copy. Reopen it there to keep one chat.`) : chat.state === 'stop' ? 'Stopped. Send a message to carry on.' : 'Send a message to carry on with this chat.'}
+          : live ? `${away ? `Open in ${where}. ` : ''}${name} reads your message ${nextRead}.` : chat.state === 'open' ? (chat.synced ? `Open in ${where}. Your message goes into the same chat.` : `Open in ${where} since before you let Orkovo write there, so sending from here carries on in a copy. Reopen it there to keep one chat.`) : chat.state === 'stop' ? 'Stopped. Send a message to carry on.' : 'Send a message to carry on with this chat.'}
         onSend={(message) => post('send', { ...message, question: chat.question?.id })}
       />
     </>
   )
 }
 
-const Item = memo(function Item({ item }: { item: ChatItem }) {
-  if (item.kind === 'me') return <Mine {...item} under={item.read ? 'Read by Claude' : ''} />
-  if (item.kind === 'claude') return <div><span className="sr-only">Claude: </span><Markdown text={item.text} /></div>
+const Item = memo(function Item({ item, name }: { item: ChatItem; name: string }) {
+  if (item.kind === 'me') return <Mine {...item} under={item.read ? `Read by ${name}` : ''} />
+  if (item.kind === 'claude') return <div><span className="sr-only">{name}: </span><Markdown text={item.text} /></div>
   if (item.kind === 'note') return <p className={cn('self-center text-center text-[13px] wrap-anywhere', item.bad ? 'text-tone-red-fg' : 'text-muted-foreground')}>{item.text}</p>
   return <Steps item={item} />
 })
@@ -309,7 +319,7 @@ function Mine({ text, files, pictures, under }: { text: string; files?: string[]
   )
 }
 
-/** What Claude did between two messages: one line that opens, and the code it changed. */
+/** What it did between two messages: one line that opens, and the code it changed. */
 function Steps({ item }: { item: Extract<ChatItem, { kind: 'steps' }> }) {
   const [open, setOpen] = useState(false)
   const [at, setAt] = useState(0)
@@ -349,7 +359,7 @@ function Card({ title, about, children }: { title: string; about?: string; child
     </div>
   )
 }
-function Question({ question, busy, onAnswer }: { question: ChatQuestion; busy: boolean; onAnswer: (text: string) => void }) {
+function Question({ question, name, busy, onAnswer }: { question: ChatQuestion; name: string; busy: boolean; onAnswer: (text: string) => void }) {
   const [picked, setPicked] = useState<string[]>([])
   const { kind, detail, change, options, many } = question
   const wide = options.some((option) => option.about)
@@ -358,7 +368,7 @@ function Question({ question, busy, onAnswer }: { question: ChatQuestion; busy: 
     <Card title={question.text} about={question.about}>
       {change && <CodeBox file={change.file} lines={difference(change.before, change.after).map(({ text, kind }) => ({ text, kind }))} className="[&_[role=region]]:max-h-72" />}
       {detail && (kind === 'permission'
-        ? <div className="flex max-h-60 gap-2.5 overflow-y-auto rounded-xl border bg-muted/55 px-3 py-2.5 font-mono text-[13px] leading-6" tabIndex={0} role="region" aria-label="What Claude wants to run"><TerminalIcon aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 wrap-anywhere whitespace-pre-wrap">{detail}</span></div>
+        ? <div className="flex max-h-60 gap-2.5 overflow-y-auto rounded-xl border bg-muted/55 px-3 py-2.5 font-mono text-[13px] leading-6" tabIndex={0} role="region" aria-label={`What ${name} wants to run`}><TerminalIcon aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 wrap-anywhere whitespace-pre-wrap">{detail}</span></div>
         : <div className="max-h-96 overflow-y-auto rounded-xl border px-4 py-3" tabIndex={0} role="region" aria-label="More about this"><Markdown text={detail} /></div>)}
       {options.length > 0 && (
         <div className={cn('flex gap-2', wide ? 'flex-col' : 'flex-wrap')}>
@@ -378,7 +388,7 @@ function Question({ question, busy, onAnswer }: { question: ChatQuestion; busy: 
 
 const drafts = new Map<string, string>() // what was typed and not sent, while the page is open
 
-function MessageBox({ id, hint, placeholder, onSend }: { id: string; hint: ReactNode; placeholder: string; onSend: (message: { text: string; files: { name: string; data: string }[] }) => Promise<void> }) {
+function MessageBox({ id, name, hint, placeholder, onSend }: { id: string; name: string; hint: ReactNode; placeholder: string; onSend: (message: { text: string; files: { name: string; data: string }[] }) => Promise<void> }) {
   const [text, setText] = useState(drafts.get(id) ?? '')
   const [files, setFiles] = useState<File[]>([])
   const [busy, setBusy] = useState(false)
@@ -410,7 +420,7 @@ function MessageBox({ id, hint, placeholder, onSend }: { id: string; hint: React
       <div className="mx-auto flex max-w-[780px] flex-col gap-2">
         <div className="rounded-[14px] border border-control bg-background shadow-xs focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
           <textarea
-            aria-label="Message Claude" autoFocus rows={2} value={text} placeholder={placeholder}
+            aria-label={`Message ${name}`} autoFocus rows={2} value={text} placeholder={placeholder}
             onChange={(event) => type(event.target.value)}
             onPaste={(event) => { if (event.clipboardData.files.length) { event.preventDefault(); add([...event.clipboardData.files]) } }}
             onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send() } }}

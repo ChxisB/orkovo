@@ -1,17 +1,22 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
-export type Step = { id: string; kind: string; name: string; about: string; agent: string; model: string; effort: string; back: string; max: number; must: string }
+export type Provider = 'claude' | 'openai' | 'google'
+/** One of them on one side. `own`: an account for this side only. `withKey`: signed in with an API key, which Orkovo does not use. */
+export type AiAccount = { installed: boolean; signedIn: boolean; plan: string; email: string; own: boolean; signingIn: boolean; checking?: boolean; withKey?: boolean; models?: { id: string; name: string; efforts: string[] }[] }
+export type Step = { id: string; kind: string; name: string; about: string; agent: string; model: string; effort: string; back: string; max: number; must: string; /** Who does it, when that is not Claude. */ provider?: Exclude<Provider, 'claude'> }
+/** What a task is about. Each has steps of its own. */
+export type Work = 'code' | 'document' | 'research' | 'other'
 export type Permissions = 'manual' | 'acceptEdits' | 'auto'
-export type Factory = { steps: Step[]; maxSubagents: number; worktrees: boolean; approvePlan: boolean; permissions: Permissions }
+export type Factory = { /** For code. */ steps: Step[]; works: Record<Exclude<Work, 'code'>, Step[]>; maxSubagents: number; worktrees: boolean; approvePlan: boolean; permissions: Permissions }
 export type Level = 'none' | 'look' | 'change'
 export type Link = { level: Level; ask: boolean; hand: boolean; tags: string[] }
-/** Every project is on one side. Each side has its own settings, and can have its own Claude account. */
+/** Every project is on one side. Each side has its own settings, and can have its own accounts. */
 export type SpaceId = 'work' | 'personal'
 export type Space = {
   factory: Factory; relatedStart: 'none' | 'look'; agents: string[]
-  /** Its own account, or the one that Claude Code uses on this computer. */ ownAccount: boolean; signingIn: boolean; folder: string
-  claude: { installed: boolean; signedIn: boolean; plan: string; email: string }
+  /** Its own Claude account, or the one that Claude Code uses on this computer. */ ownAccount: boolean; folder: string
+  ai: Record<Provider, AiAccount>; /** For new chats and new steps. */ provider: Provider
   /** Asks before it starts one of the waiting tasks by itself. */ askToStart: boolean
   /** The task it asks about now, or empty. */ asking: string
   /** Who is signed in to Jira. `ended`: they have to sign in again. */ jira: { email: string; name: string; ended: boolean } | null
@@ -20,11 +25,12 @@ export type Space = {
 export type JiraLink = { site: string; url: string; key: string; name: string; mine: boolean }
 export type Project = {
   id: string; name: string; path: string; space: SpaceId; tags: string[]; tagsOff: string[]
-  overrides: { steps?: Record<string, unknown>; order?: string[]; maxSubagents?: number; worktrees?: boolean }
+  overrides: { steps?: Record<string, unknown>; order?: string[]; works?: Partial<Record<Work, { steps?: Record<string, unknown>; order?: string[] }>>; maxSubagents?: number; worktrees?: boolean }
   /** Kinds of standards that do not count here. */ standardsOff?: string[]; design?: string
   /** Links to claude.ai. */ artifacts: string[]
   links: Record<string, Link>; notes: string; factory: Factory; busy: number; filesAt: number; missing: boolean
   /** Plans whose tasks start one after the other, without asking. */ autoPlans?: string[]
+  /** Servers that are not on this computer, where an AI may try things out. */ testServers?: string[]
   jira?: JiraLink; jiraSync: { busy?: boolean; at?: string; error?: string } | null
 }
 
@@ -35,7 +41,7 @@ export type Run = {
   answers: { question: string; answer: string; at: string }[]
   worked: number; waited: number; since: string | null; askedAt: string | null; startedAt: string | null; endedAt: string | null
   summary: string; error: string; found?: string; denied?: string[]; question: Question | null; needs?: string[]
-  projectId?: string; childId?: string; sessionId?: string; activity: string
+  projectId?: string; childId?: string; sessionId?: string; /** Where the chat of another AI is kept. */ chat?: string; activity: string
 }
 export type MapNode = { id: string; lane: string; label: string; detail?: string; file?: string; line?: number; code?: string; plannedCode?: string; change: 'same' | 'added' | 'changed' | 'removed' }
 export type FlowMap = { lanes: string[]; nodes: MapNode[]; edges: { from: string; to: string; label?: string; change?: string }[] }
@@ -47,14 +53,49 @@ export type Task = {
   /** The plan this task is a part of, or empty. */ group: string
   jira?: { id: string; key: string; url: string; status: string }; /** Why it was dismissed without the person. */ gone?: string
   /** How many there are. */ comments: number
+  /** Code when it is missing. */ work?: Work
+  /** What it wrote: a path in the project folder, or the address of a page. */ files?: string[]; sources?: Source[]
+  /** What is open to look at now. */ live?: Live; /** An AI tries it out at this moment. */ trying?: boolean
 }
-/** From the person, or an answer from Claude. `step` is the later step it is for, or empty for now. `seen`: Claude has it. */
-export type Comment = { id: string; from?: 'claude'; step: string; text: string; at: string; seen?: boolean; answered?: boolean }
-export type FullTask = Omit<Task, 'comments'> & { details: string; plan: string; map: FlowMap | null; comments?: Comment[] }
+/** A fact with the place it comes from. `from` is a file or an address, `place` a page or heading in it. */
+export type Source = { fact: string; from: string; place: string; quote: string; step: string; round: number }
+/** A file of a task. `at`: when it was last changed. */
+export type TaskFile = { name: string; as: 'markdown' | 'text' | 'word' | 'pdf' | 'page' | 'picture' | 'other'; at: number; text?: string }
+/** From the person, or the answer to it. `step` is the later step it is for, or empty for now. `seen`: whoever does the step has it. */
+export type Comment = { id: string; from?: Provider; step: string; text: string; at: string; seen?: boolean; answered?: boolean; about?: About }
+/** What a comment points at. `shot` is the picture of it, `place` the spot in there. */
+export type About = { name: string; at: string; words?: string; step?: string; place?: { x: number; y: number }; shot?: string; shape?: [number, number] }
+
+export type Phone = 'android' | 'iphone'
+export type Size = 'computer' | 'tablet' | 'phone'
+/** What is open: a real browser or a test phone. `hands`: it can be touched from here. */
+export type LiveWindow = { key: 'website' | Phone; url: string; size: Size; shape: [number, number]; hands: boolean }
+/** `ai`: a step works in it now. `held`: it waits, because the person paused it or took over. */
+export type Live = { ai: boolean; paused: boolean; taken: boolean; on: string; opening?: LiveWindow['key']; open: LiveWindow[] }
+export type CheckState = 'wait' | 'now' | 'pass' | 'problem'
+/** `place` is where the problem is, in shares of the picture. `words` is where it is in a document. */
+export type Check = {
+  id: string; title: string; about: string; status: CheckState; note?: string; at?: string
+  shot?: true; shape?: [number, number]; view?: Size | Phone; place?: { x: number; y: number; w: number; h: number }; words?: string
+}
+export type CallAnswer = {
+  status: CheckState; got?: number; ms?: number; answer?: string; why?: string
+  sent?: { url: string; headers: Record<string, string>; body?: string }; checks?: { text: string; ok: boolean; got?: string }[]
+}
+/** One request to an API. `want` is the status it should answer with, `link` what it needs from the step before. */
+export type CallStep = CallAnswer & { id: string; person: string; name: string; link: string; method: string; path: string; want?: number; about: string; note?: string }
+export type Fact = Omit<Source, 'step' | 'round'> & { status: 'wait' | 'match' | 'problem' | 'missing'; note?: string; words?: string }
+/** One time that an AI tried out what was made. */
+export type Try = {
+  id: string; run: string; step: string; round: number; by?: Provider; at: string; endedAt?: string; name: string
+  kind: 'website' | 'app' | 'document' | 'api'; address?: string; apps?: Partial<Record<Phone, string>>; file?: string
+  checks?: Check[]; people?: { id: string; name: string; role: string }[]; steps?: CallStep[]; facts?: Fact[]
+}
+export type FullTask = Omit<Task, 'comments'> & { details: string; plan: string; map: FlowMap | null; comments?: Comment[]; tries?: Try[] }
 
 /** A chat with Claude, wherever it was started. `open`: open in another program, where Claude does nothing now. `synced`: messages from here reach it there. */
 export type ChatState = 'ask' | 'work' | 'open' | 'done' | 'stop'
-export type Chat = { id: string; title: string; projectId: string; project: string; where: string; state: ChatState; at: string; synced?: boolean; task?: { id: string; title: string } }
+export type Chat = { id: string; title: string; projectId: string; project: string; where: string; state: ChatState; at: string; synced?: boolean; /** When that is not Claude. */ provider?: Provider; task?: { id: string; title: string } }
 export type ChatPicture = { src: string; name: string }
 export type ChatLink = { url: string; title?: string }
 export type ChatItem =
@@ -88,7 +129,7 @@ export type Design = DesignParts & { id: string; name: string; source: 'files' |
 
 export type State = {
   version: string; home: string; startAtLogin: boolean | null; joinChats: boolean
-  options: { steps: Step[]; models: string[]; efforts: string[] }
+  options: { steps: Step[]; works: Factory['works']; models: string[]; efforts: string[] }
   spaces: Record<SpaceId, Space>; claudeAi: boolean
   obsidian: { on: boolean; vault: string; savePlans: boolean; vaults: { name: string; path: string }[] }
   projects: Project[]; tasks: Task[]; schedules: Schedule[]
@@ -139,8 +180,13 @@ export function useRead<T>(path: string, stamp: unknown = '') {
   return { data, error }
 }
 
+export const stepsOf = (factory: Factory, work: Work = 'code') => (work === 'code' ? factory.steps : factory.works[work])
+
 /** A task gets its steps when it starts. Until then it will follow what its project's factory says now. */
-export const withSteps = <T extends Task>(state: State, task: T): T => (task.steps.length ? task : { ...task, steps: state.projects.find((project) => project.id === task.projectId)?.factory.steps ?? [] })
+export const withSteps = <T extends Task>(state: State, task: T): T => {
+  const project = state.projects.find((item) => item.id === task.projectId)
+  return task.steps.length || !project ? task : { ...task, steps: stepsOf(project.factory, task.work) }
+}
 
 export const artifactsOf = (state: State, project: Project) => state.artifacts.items.filter((item) => project.artifacts.includes(item.url))
 

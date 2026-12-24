@@ -3,7 +3,7 @@ import { useTheme } from 'next-themes'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar'
 import { useStore, type SpaceId, type Task } from '@/lib/api'
-import { plural, SPACE, statusOf } from '@/lib/format'
+import { AI, aiName, plural, SPACE, statusOf } from '@/lib/format'
 
 const PAGES = [
   { to: '/', name: 'Overview', icon: LayoutDashboardIcon },
@@ -27,8 +27,8 @@ export function AppSidebar({ path, onSwap }: { path: string; onSwap: (space: Spa
     return { id, ...SPACE[id], count: ids.length, waiting: id === space ? 0 : waits(state.tasks.filter((task) => task.kind === 'task' && ids.includes(task.projectId))) }
   })
   const other = sides.find((item) => item.waiting)
-  const { claude } = state.spaces[space]
-  const ready = claude.installed && claude.signedIn
+  const { ai, provider } = state.spaces[space]
+  const account = ai[provider]
   // Before there were two sides, people used tags with these names.
   const tags = [...new Set(here.flatMap((project) => project.tags))].filter((name) => !(name.toLowerCase() in SPACE)).sort((a, b) => a.localeCompare(b))
 
@@ -127,7 +127,7 @@ export function AppSidebar({ path, onSwap }: { path: string; onSwap: (space: Spa
                 <SettingsIcon />
                 <span className="grid flex-1 text-left leading-tight">
                   <span className="truncate">{side} settings</span>
-                  <span title="The Claude account of this side" className={`truncate text-xs ${ready ? 'text-muted-foreground' : 'text-tone-amber-fg'}`}>{ready ? claude.email || 'Signed in to Claude' : claude.installed ? 'Not signed in to Claude' : 'Claude Code not found'}</span>
+                  <span title={`The ${aiName(provider)} account of this side`} className={`truncate text-xs ${account.signedIn || account.checking ? 'text-muted-foreground' : 'text-tone-amber-fg'}`}>{account.signedIn ? account.email || `Signed in to ${aiName(provider)}` : account.checking ? 'Looking for your account' : account.installed ? `Not signed in to ${aiName(provider)}` : `${AI[provider].program} not found`}</span>
                 </span>
               </a>
             </SidebarMenuButton>

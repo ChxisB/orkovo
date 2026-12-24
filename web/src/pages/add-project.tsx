@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { request, useRead, useStore, type Context, type Project, type SpaceId } from '@/lib/api'
-import { folderName, plural, SPACE } from '@/lib/format'
+import { aiName, folderName, plural, SPACE } from '@/lib/format'
 
 export default function AddProjectPage() {
   const { state, space: here, setSpace: goTo, tags, send } = useStore()
@@ -43,7 +43,7 @@ export default function AddProjectPage() {
   const shown = folders?.filter((folder) => folder.path.toLowerCase().includes(search.trim().toLowerCase()))
   const joins = mine.map((tag) => ({ tag, names: state.projects.filter((project) => project.id !== added?.id && project.space === space && project.tags.includes(tag)).map((project) => project.name) })).filter(({ names }) => names.length)
   const { name: side, settings } = SPACE[space]
-  const { claude, relatedStart } = state.spaces[space]
+  const { ai, provider, relatedStart } = state.spaces[space]
   const and = new Intl.ListFormat('en-GB')
 
   return (
@@ -56,7 +56,7 @@ export default function AddProjectPage() {
             <div className="flex flex-col gap-2">
               <Label>Work or Personal</Label>
               {added ? <p>{side}</p> : <Choice label="Work or Personal" value={space} onChange={setSpace} options={(Object.keys(SPACE) as SpaceId[]).map((id) => { const { name, icon: Icon } = SPACE[id]; return [id, <><Icon />{name}</>] })} />}
-              <p className="text-[13px] text-muted-foreground">Claude works on it with {claude.email || `the account of your ${side} settings`}, and your <a className="underline underline-offset-4" href={settings}>{side} settings</a> and standards count for it. You can change any step for this project later.</p>
+              <p className="text-[13px] text-muted-foreground">{aiName(provider)} works on it with {ai[provider].email || `the account of your ${side} settings`}, and your <a className="underline underline-offset-4" href={settings}>{side} settings</a> and standards count for it. You can change any step for this project later.</p>
             </div>
             <div className="flex flex-col gap-2">
               <Label>Tags</Label>

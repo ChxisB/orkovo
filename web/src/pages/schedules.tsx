@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { useStore, type Schedule } from '@/lib/api'
-import { ago, DAYS, repeats, when } from '@/lib/format'
+import { ago, DAYS, guessWork, repeats, when } from '@/lib/format'
 
 const says = ({ repeat, days, time, at }: Pick<Schedule, 'repeat' | 'days' | 'time' | 'at'>) => (repeat ? `${repeats(days!)}, ${time}` : `Once, ${when(at)}`)
 
@@ -81,7 +81,7 @@ function NewSchedule({ onClose }: { onClose: () => void }) {
           event.preventDefault()
           const form = Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>
           const time = repeat === 'days' ? { days, time: form.time } : { at: `${form.date}T${form.time}` }
-          if (await send('POST', '/schedules', { title: form.title, kind, projectId, repeat: repeat === 'days', ...time })) onClose()
+          if (await send('POST', '/schedules', { title: form.title, kind, projectId, work: guessWork(form.title), repeat: repeat === 'days', ...time })) onClose()
         }}
       >
         <Choice label="Kind" value={kind} options={[['remind', 'Remind me'], ['task', 'Start a task']]} onChange={setKind} />

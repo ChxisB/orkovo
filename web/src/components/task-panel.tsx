@@ -9,7 +9,7 @@ import { TaskLink } from '@/components/task-list'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { useRead, useStore, withSteps, type FullTask, type Step, type Task } from '@/lib/api'
-import { busyRuns, chatOf, duration, progressText, questionsOf, stepSetup, workedMs } from '@/lib/format'
+import { aiOf, busyRuns, chatOf, duration, progressText, questionsOf, stepSetup, workedMs } from '@/lib/format'
 
 const Part = ({ title, children }: { title: string; children: ReactNode }) => <section className="flex flex-col gap-2.5 border-t px-5 py-4"><h3 className="text-[13px] font-medium text-muted-foreground">{title}</h3>{children}</section>
 
@@ -81,22 +81,22 @@ function Inside({ task, back }: { task: Task; back?: { name: string; go: () => v
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {questions.map((run) => (
-          <section key={run.id + run.askedAt} aria-label="Question from Claude" className="border-t border-tone-amber-line bg-tone-amber-bg/40 px-5 py-4">
-            <Chip tone="amber" dot className="mb-3">Claude has a question</Chip>
+          <section key={run.id + run.askedAt} aria-label={`Question from ${aiOf(task, run.step)}`} className="border-t border-tone-amber-line bg-tone-amber-bg/40 px-5 py-4">
+            <Chip tone="amber" dot className="mb-3">{aiOf(task, run.step)} has a question</Chip>
             {run.question!.kind === 'plan' && <p className="mb-2"><a className="underline underline-offset-4" href={`#/tasks/${task.id}/plan`}>Read the plan</a></p>}
             <QuestionForm task={task} run={run} />
           </section>
         ))}
         {busy.length > 0 && (
-          <Part title={busy.length > 1 ? 'Subagents at work' : 'Claude is working'}>
+          <Part title={busy.length > 1 ? 'Subagents at work' : `${aiOf(task, busy[0].step)} is working`}>
             {busy.map((run) => <div key={run.id} className="flex gap-3"><span className="min-w-0 flex-1"><span className="block font-medium wrap-anywhere">{run.title}</span><span className="line-clamp-2 text-[13px] text-muted-foreground wrap-anywhere">{run.activity || 'Starting'}</span></span><span className="text-[13px] whitespace-nowrap text-muted-foreground">{duration(workedMs([run]))}</span></div>)}
           </Part>
         )}
         {task.heldBy && <Part title="Waiting its turn"><p className="leading-6">It works in the same folder as “{task.heldBy}”, so it starts when that one is done.</p></Part>}
-        {!questions.length && !busy.length && last && <Part title={last.error ? 'What went wrong' : 'What Claude did last'}>{last.error ? <p className="leading-6 text-tone-red-fg wrap-anywhere">{last.error}</p> : <Markdown text={last.summary} />}</Part>}
+        {!questions.length && !busy.length && last && <Part title={last.error ? 'What went wrong' : `What ${aiOf(task, last.step)} did last`}>{last.error ? <p className="leading-6 text-tone-red-fg wrap-anywhere">{last.error}</p> : <Markdown text={last.summary} />}</Part>}
         {full?.details && <Part title="What you asked"><p className="leading-6 wrap-anywhere whitespace-pre-wrap">{full.details}</p></Part>}
         <Part title="Comments">
-          {error ? <p role="alert">{error}</p> : comments.length ? <Thread task={task} items={comments} follow /> : <p className="leading-6 text-muted-foreground">Tell Claude what to change or watch out for. It answers here.</p>}
+          {error ? <p role="alert">{error}</p> : comments.length ? <Thread task={task} items={comments} follow /> : <p className="leading-6 text-muted-foreground">Say what to change or watch out for. You get an answer here.</p>}
         </Part>
       </div>
       {task.status !== 'dismissed' && <div className="border-t p-4"><CommentBox task={task} /></div>}

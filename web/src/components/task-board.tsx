@@ -4,19 +4,18 @@ import { Chip, StatusChip, useClock } from '@/components/bits'
 import { TaskTags } from '@/components/task-extras'
 import { TaskLink } from '@/components/task-list'
 import { Button } from '@/components/ui/button'
-import { useStore, type Project, type Step, type Task } from '@/lib/api'
-import { activityOf, ago, busyRuns, duration, plural, questionsOf, roundOf, since, statusOf, stepIcon, workedMs } from '@/lib/format'
+import { useStore, type Step, type Task, type Work } from '@/lib/api'
+import { activityOf, ago, busyRuns, duration, guessWork, plural, questionsOf, roundOf, since, statusOf, stepIcon, workedMs } from '@/lib/format'
 
 export type Column = { id: string; name: string; icon: LucideIcon; step?: Step; tasks: Task[] }
 /** Up next, every step of the factory, and Done, with the tasks that are there now. */
-export function columnsOf(project: Project, tasks: Task[]): Column[] {
-  const { steps } = project.factory
+export function columnsOf(steps: Step[], tasks: Task[]): Column[] {
   const open = tasks.filter((task) => !['upcoming', 'done', 'dismissed'].includes(task.status))
   // A running task keeps the steps it started with, so its step may be gone from the factory.
   const gone = open.filter((task) => !steps.some((step) => step.id === task.step))
   return [
     { id: 'next', name: 'Up next', icon: ListTodoIcon, tasks: tasks.filter((task) => task.status === 'upcoming') },
-    ...steps.map((step) => ({ id: step.id, name: step.name, icon: stepIcon(step.kind), step, tasks: open.filter((task) => task.step === step.id) })),
+    ...steps.map((step) => ({ id: step.id, name: step.name, icon: stepIcon(step), step, tasks: open.filter((task) => task.step === step.id) })),
     ...(gone.length ? [{ id: 'gone', name: 'Old steps', icon: WorkflowIcon, tasks: gone }] : []),
     { id: 'done', name: 'Done', icon: CircleCheckIcon, tasks: tasks.filter((task) => task.status === 'done').sort((a, b) => (b.doneAt ?? '').localeCompare(a.doneAt ?? '')) },
   ]
@@ -24,11 +23,11 @@ export function columnsOf(project: Project, tasks: Task[]): Column[] {
 
 const SHOWN = 20
 /** Wide columns side by side. The board scrolls to the side, each column up and down. `data-fill` makes the page as high as the window. */
-export function TaskBoard({ project, tasks, plan, onOpen, onAll }: { project: Project; tasks: Task[]; plan: string; onOpen: (id: string) => void; onAll: () => void }) {
+export function TaskBoard({ steps, tasks, onOpen, onAll, ...add }: { steps: Step[]; tasks: Task[]; onOpen: (id: string) => void; onAll: () => void } & AddTo) {
   useClock(tasks.some((task) => task.status === 'active'))
   return (
     <section data-fill aria-label="Tasks in each step" tabIndex={0} className="side-scroll -mx-4 -mb-4 flex min-h-0 flex-1 items-start gap-3.5 overflow-x-auto px-4 pb-3 outline-none sm:-mx-7 sm:-mb-7 sm:px-7">
-      {columnsOf(project, tasks).map(({ id, name, icon: Icon, tasks: all }) => (
+      {columnsOf(steps, tasks).map(({ id, name, icon: Icon, tasks: all }) => (
         <section key={id} aria-label={name} className="flex max-h-full w-[304px] shrink-0 flex-col rounded-2xl bg-muted">
           <h2 className="flex items-center gap-2 px-4 pt-3.5 pb-2.5 text-[15px] font-semibold"><Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 truncate">{name}</span><span className="ml-auto text-[13px] font-normal text-muted-foreground tabular-nums">{all.length}</span></h2>
           {all.length > 0 ? (
@@ -36,7 +35,7 @@ export function TaskBoard({ project, tasks, plan, onOpen, onAll }: { project: Pr
               {(id === 'done' ? all.slice(0, SHOWN) : all).map((task) => <Card key={task.id} task={task} onOpen={onOpen} />)}
             </ul>
           ) : id !== 'next' && <p className="px-4 pb-4 text-[13px] text-muted-foreground">No tasks here now</p>}
-          {id === 'next' && <AddTask projectId={project.id} group={plan} />}
+          {id === 'next' && <AddTask {...add} />}
           {id === 'done' && all.length > SHOWN && <div className="px-2 pb-2"><Button variant="ghost" className="w-full justify-start text-muted-foreground" onClick={onAll}>See all {all.length}</Button></div>}
         </section>
       ))}
@@ -60,7 +59,7 @@ function Card({ task, onOpen }: { task: Task; onOpen: (id: string) => void }) {
       <div className="flex min-h-5 flex-wrap items-center gap-x-3.5 gap-y-1 text-[13px] text-muted-foreground [&>span]:inline-flex [&>span]:items-center [&>span]:gap-1.5 [&_svg]:size-3.5">
         {status === 'done' ? <span><CheckIcon aria-hidden className="text-tone-green-fg" />{ago(task.doneAt)}</span>
           : status === 'upcoming' ? <span><ClockIcon aria-hidden />Added {ago(task.createdAt)}</span>
-          : status === 'answer' ? <span title="How long Claude has waited for you"><ClockIcon aria-hidden />Waits {since(questions[0].askedAt)}</span>
+          : status === 'answer' ? <span title="How long it has waited for you"><ClockIcon aria-hidden />Waits {since(questions[0].askedAt)}</span>
           : <span title="Time worked"><ClockIcon aria-hidden />{duration(workedMs(task.runs))}</span>}
         {round && <span title={`Round ${round.round} of ${round.max}`}><RepeatIcon aria-hidden /><span className="sr-only">Round</span>{round.round} of {round.max}</span>}
         {busy.length > 1 && <span title={`${plural(busy.length, 'subagent')} at work`}><BotIcon aria-hidden />{busy.length}<span className="sr-only">subagents at work</span></span>}
@@ -71,8 +70,10 @@ function Card({ task, onOpen }: { task: Task; onOpen: (id: string) => void }) {
   )
 }
 
+/** `work` is the kind of work the board shows. */
+type AddTo = { projectId: string; group: string; work: Work; /** The kind of the task that was added. */ onAdd: (work: Work) => void }
 /** Stays open after a task is added, for the next one. */
-function AddTask({ projectId, group }: { projectId: string; group: string }) {
+function AddTask({ projectId, group, work, onAdd }: AddTo) {
   const { send } = useStore()
   const [open, setOpen] = useState(false)
   const [title, setTitle] = useState('')
@@ -80,7 +81,8 @@ function AddTask({ projectId, group }: { projectId: string; group: string }) {
   async function add() {
     if (!title.trim() || busy) return
     setBusy(true)
-    if (await send('POST', '/tasks', { projectId, title: title.trim(), group })) setTitle('')
+    const kind = guessWork(title) ?? work
+    if (await send('POST', '/tasks', { projectId, title: title.trim(), group, work: kind })) { setTitle(''); onAdd(kind) }
     setBusy(false)
   }
   if (!open) return <div className="px-2 pb-2"><Button variant="ghost" className="w-full justify-start text-muted-foreground hover:bg-foreground/5" onClick={() => setOpen(true)}><PlusIcon />Add a task</Button></div>

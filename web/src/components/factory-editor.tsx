@@ -1,18 +1,20 @@
 import { useId, useState, type ReactNode } from 'react'
-import { ArrowDownIcon, ArrowUpIcon, CheckIcon, FolderIcon, PlusIcon, RepeatIcon, Trash2Icon, Undo2Icon } from 'lucide-react'
-import { Chip, Label, Pick, Section, Stepper, Tile } from '@/components/bits'
+import { ArrowDownIcon, ArrowUpIcon, CheckIcon, FolderIcon, InfoIcon, PlusIcon, RepeatIcon, Trash2Icon, Undo2Icon } from 'lucide-react'
+import { AiTile, SignIn } from '@/components/ai'
+import { Chip, Choice, Label, PageTabs, Pick, Section, Stepper, Tile } from '@/components/bits'
 import { loopTarget, StepFlow } from '@/components/step-flow'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { useStore, type SpaceId, type Step } from '@/lib/api'
-import { agentName, EFFORT, modelName, SPACE, stepIcon, stepSetup } from '@/lib/format'
+import { stepsOf, useStore, type Factory, type Provider, type SpaceId, type Step, type Work } from '@/lib/api'
+import { AI, aiName, EFFORT, modelName, PROVIDERS, SPACE, stepIcon, stepSetup, WORK, WORKS } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 const ORDER = ['plan', 'build', 'review', 'second', 'security', 'test', 'docs', 'ship']
-/** A step nobody listed goes just before Ship. */
-const rank = (id: string) => (ORDER.includes(id) ? ORDER.indexOf(id) : 6)
+/** A step nobody listed goes just before the last one. */
+const rank = (order: string[], id: string) => (order.includes(id) ? order.indexOf(id) : order.length - 2)
 const same = (a?: Step, b?: Step) => JSON.stringify(a) === JSON.stringify(b)
 
 // Radix keeps '' for "nothing chosen", so "let Claude choose" needs a value of its own.
@@ -26,13 +28,21 @@ function Picker({ label, value, options, onChange }: { label: string; value: str
   )
 }
 
-export function FactoryEditor({ title, about, action, steps, follows, agents, onChange }: { title: string; about: ReactNode; action?: ReactNode; steps: Step[]; /** The side whose steps a project follows, when these are the steps of one project. */ follows?: SpaceId; agents: string[]; onChange: (steps: Step[]) => void }) {
-  const { state } = useStore()
-  const theirs = follows && state.spaces[follows].factory.steps
+/** The steps for each kind of work. */
+export function FactoryEditor({ title, about, action, factory, follows, agents, onChange: save }: { title: string; about: ReactNode; action?: ReactNode; factory: Factory; /** The side whose steps a project follows, when these are the steps of one project. */ follows?: SpaceId; agents: string[]; onChange: (change: { steps: Step[] } | { works: Partial<Record<Work, Step[]>> }) => void }) {
+  const { state, space } = useStore()
+  const { provider } = state.spaces[space]
+  const [work, setWork] = useState<Work>('code')
+  const steps = stepsOf(factory, work)
+  const theirs = follows && stepsOf(state.spaces[follows].factory, work)
+  const listed = work === 'code' ? state.options.steps : state.options.works[work]
+  const order = work === 'code' ? ORDER : listed.map((step) => step.id)
+  const onChange = (next: Step[]) => save(work === 'code' ? { steps: next } : { works: { [work]: next } })
   const { name: side, icon: SideIcon } = SPACE[follows ?? 'work']
   const [open, setOpen] = useState('')
-  const add = (step: Step) => {
-    const at = steps.findIndex((item) => rank(item.id) > rank(step.id))
+  const add = (listed: Step) => {
+    const step = provider === 'claude' || listed.provider ? listed : { ...listed, provider, model: '' }
+    const at = steps.findIndex((item) => rank(order, item.id) > rank(order, step.id))
     onChange(steps.toSpliced(at < 0 ? steps.length : at, 0, step))
     setOpen(step.id)
   }
@@ -40,9 +50,10 @@ export function FactoryEditor({ title, about, action, steps, follows, agents, on
 
   return (
     <Section title={title} about={about} action={action}>
+      <div className="px-5 pb-4"><PageTabs label="Steps for" value={work} onChange={(next) => (setWork(next as Work), setOpen(''))} tabs={WORKS.map((id) => ({ id, name: WORK[id].name }))} /></div>
       <div aria-hidden className="flow-pic border-t px-5 pt-3.5 pb-[18px] max-md:hidden">
         <StepFlow steps={steps} loop={(step) => ({ text: `up to ${step.max} rounds` })}>
-          {(step) => <span className="block leading-tight font-medium wrap-anywhere">{step.name}</span>}
+          {(step) => <><span className="block leading-tight font-medium wrap-anywhere">{step.name}</span><span className="mt-1.5 flex items-center gap-1.5 text-[13px] leading-5 text-muted-foreground"><AiTile provider={step.provider} /><span className="min-w-0 truncate">{step.model ? modelName(step.model) : aiName(step.provider)}</span></span></>}
         </StepFlow>
       </div>
       <ol className="lined border-t">
@@ -54,11 +65,12 @@ export function FactoryEditor({ title, about, action, steps, follows, agents, on
           return (
             <li key={step.id}>
               <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 px-5 py-3.5">
-                <Tile icon={stepIcon(step.kind)} />
+                <Tile icon={stepIcon(step)} />
                 <div className="min-w-0 flex-1 basis-52">
                   <h3 className="text-[15px] font-medium wrap-anywhere">{step.name}</h3>
-                  <p className="line-clamp-2 text-[13px] text-muted-foreground">{step.about || 'Say what Claude should do here'}</p>
+                  <p className="line-clamp-2 text-[13px] text-muted-foreground">{step.about || 'Say what should happen here'}</p>
                 </div>
+                <AiTile provider={step.provider} />
                 <div className="min-w-0 flex-[1.2] basis-60">
                   <p>{stepSetup(step)}</p>
                   {back && <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground"><RepeatIcon aria-hidden className="size-3.5 shrink-0" />Back to {back.name} if it finds problems, up to {step.max} rounds</p>}
@@ -69,7 +81,7 @@ export function FactoryEditor({ title, about, action, steps, follows, agents, on
               {isOpen && (
                 <StepForm
                   key={JSON.stringify(step)}
-                  step={step} before={steps.slice(0, at)} agents={agents}
+                  step={step} before={steps.slice(0, at)} agents={agents} code={work === 'code'}
                   options={state.options}
                   onChange={(change) => onChange(steps.with(at, { ...step, ...change }))}
                 >
@@ -87,7 +99,7 @@ export function FactoryEditor({ title, about, action, steps, follows, agents, on
       {steps.length < 15 && (
         <div className="flex flex-wrap items-center gap-2 border-t bg-muted/55 px-5 py-3.5">
           <span className="mr-1.5 font-medium">Add a step</span>
-          {[...(theirs ?? []), ...state.options.steps].filter((step, at, all) => all.findIndex((item) => item.id === step.id) === at && !steps.some((item) => item.id === step.id)).map((step) => (
+          {[...(theirs ?? []), ...listed].filter((step, at, all) => all.findIndex((item) => item.id === step.id) === at && !steps.some((item) => item.id === step.id)).map((step) => (
             <Button key={step.id} variant="outline" size="sm" onClick={() => add(step)}><PlusIcon />{step.name}</Button>
           ))}
           <Button variant="outline" size="sm" onClick={() => add(own())}><PlusIcon />My own step</Button>
@@ -98,8 +110,24 @@ export function FactoryEditor({ title, about, action, steps, follows, agents, on
 }
 
 /** Choices save at once. Text saves when you leave the field. */
-function StepForm({ step, before, agents, options, onChange, children }: { step: Step; before: Step[]; agents: string[]; options: { models: string[]; efforts: string[] }; onChange: (change: Partial<Step>) => void; children: ReactNode }) {
+function StepForm({ step, before, agents, code, options, onChange, children }: { step: Step; before: Step[]; agents: string[]; code: boolean; options: { models: string[]; efforts: string[] }; onChange: (change: Partial<Step>) => void; children: ReactNode }) {
   const id = useId()
+  const { state, space } = useStore()
+  const { ai } = state.spaces[space]
+  // Someone who is not signed in can be looked at, but does not get the step yet.
+  const [wanted, setWanted] = useState<Provider>()
+  const now = step.provider ?? 'claude'
+  const provider = wanted && !ai[wanted].signedIn ? wanted : now
+  const modelsOf = (one: Provider) => one === 'claude' ? options.models.map((name) => ({ id: name, name: modelName(name), efforts: options.efforts })) : [...(ai[one].models ?? []), { id: '', name: modelName(''), efforts: [...new Set(ai[one].models?.flatMap((model) => model.efforts))] }]
+  const models = modelsOf(now)
+  if (!models.some((model) => model.id === step.model)) models.push({ id: step.model, name: modelName(step.model), efforts: [] })
+  const efforts = (model: string, all = models) => { const own = all.find((item) => item.id === model)?.efforts ?? []; return Object.keys(EFFORT).filter((name) => (own.length ? own : options.efforts).includes(name)) }
+  /** The same effort where that is possible, or else the most there is. */
+  const withModel = (model: string, all = models) => ({ model, effort: efforts(model, all).includes(step.effort) ? step.effort : efforts(model, all).at(-1)! })
+  const choose = (next: Provider) => {
+    setWanted(next)
+    if (ai[next].signedIn && next !== now) onChange({ provider: next === 'claude' ? undefined : next, agent: '', ...withModel('', modelsOf(next)) })
+  }
   const back = before.find((item) => item.id === step.back)
   const text = (key: 'name' | 'about' | 'must') => ({
     id: `${id}${key}`, defaultValue: step[key], className: 'bg-card',
@@ -110,25 +138,44 @@ function StepForm({ step, before, agents, options, onChange, children }: { step:
       <div className="flex flex-col gap-[18px] rounded-xl bg-muted/70 p-[18px]">
         <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
           <div className="flex flex-col gap-1.5"><Label htmlFor={`${id}name`}>Name</Label><Input {...text('name')} maxLength={60} /></div>
-          <div className="flex flex-col gap-1.5"><Label htmlFor={`${id}about`}>What Claude does here</Label><Textarea {...text('about')} maxLength={2000} rows={1} placeholder="Say what Claude should do here" className="min-h-9 bg-card" /></div>
+          <div className="flex flex-col gap-1.5"><Label htmlFor={`${id}about`}>What happens here</Label><Textarea {...text('about')} maxLength={2000} rows={1} placeholder="Say what should happen here" className="min-h-9 bg-card" /></div>
         </div>
         <div className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-medium">Who does it, and how hard they think</span>
-          <div className="flex flex-wrap gap-2">
-            <Picker label="Agent" value={step.agent} options={[...new Set(['', ...agents, step.agent])].map((name) => [name, agentName(name)])} onChange={(agent) => onChange({ agent })} />
-            <Picker label="Model" value={step.model} options={options.models.map((name) => [name, modelName(name)])} onChange={(model) => onChange({ model })} />
-            <Picker label="Effort" value={step.effort} options={options.efforts.map((name) => [name, EFFORT[name]])} onChange={(effort) => onChange({ effort })} />
+          <span className="text-[13px] font-medium">Who does it</span>
+          <div role="group" aria-label="Who does it" className="grid gap-2.5 md:grid-cols-3">
+            {PROVIDERS.map((id) => (
+              <button key={id} type="button" aria-pressed={id === provider} onClick={() => choose(id)} className={cn('flex min-w-0 items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 text-left outline-none hover:border-control focus-visible:ring-3 focus-visible:ring-ring/50', id === provider && 'border-foreground hover:border-foreground')}>
+                <AiTile provider={id} big />
+                <span className="min-w-0"><span className="block font-medium">{AI[id].name}</span><span className="block truncate text-[13px] text-muted-foreground">{ai[id].signedIn ? AI[id].planName(ai[id].plan) : 'Not signed in'}</span></span>
+              </button>
+            ))}
           </div>
         </div>
+        {!ai[provider].signedIn ? (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-3.5">
+            <div className="min-w-0 flex-1 basis-60">
+              <h4 className="font-medium">{ai[provider].signingIn ? 'Sign in on the page that opened in your browser' : ai[provider].installed ? `Sign in to ${AI[provider].name} first` : `First get ${AI[provider].program}, then sign in here`}</h4>
+              <p className="text-[13px] text-muted-foreground">{provider === now ? 'This step cannot start until then.' : 'Then you can choose it for this step.'} It counts towards your own plan there.</p>
+            </div>
+            <SignIn space={space} provider={provider} />
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-x-8 gap-y-3.5">
+            <div className="flex flex-col gap-1.5"><span className="text-[13px] font-medium">Model</span><Choice label="Model" value={step.model} options={models.map((model) => [model.id, model.name])} onChange={(model) => onChange(withModel(model))} /></div>
+            <div className="flex flex-col gap-1.5"><span className="text-[13px] font-medium">How hard it thinks</span><Choice label="How hard it thinks" value={step.effort} options={efforts(step.model).map((name) => [name, EFFORT[name]])} onChange={(effort) => onChange({ effort })} /></div>
+            {now === 'claude' && agents.length > 0 && <div className="flex flex-col gap-1.5"><span className="text-[13px] font-medium">Agent</span><Picker label="Agent" value={step.agent} options={[...new Set(['', ...agents, step.agent])].map((name) => [name, name || 'Claude chooses'])} onChange={(agent) => onChange({ agent })} /></div>}
+          </div>
+        )}
+        {now === 'google' && provider === now && <p className="flex items-center gap-2.5 rounded-xl border border-tone-amber-line bg-tone-amber-bg px-4 py-2.5 text-[13px] text-tone-amber-fg"><InfoIcon aria-hidden className="size-4 shrink-0" />Google cannot ask you while it works. It skips what it may not do, and Orkovo tells you what was skipped.</p>}
         {before.length > 0 && (
           <div className="flex flex-col gap-3.5 rounded-xl border bg-card px-4 py-3.5">
             <div className="flex items-center gap-3">
               <RepeatIcon aria-hidden className="size-[18px] shrink-0" />
               <div className="min-w-0 flex-1">
                 <Label htmlFor={`${id}loop`}>Send it back when there are problems</Label>
-                <p className="text-[13px] text-muted-foreground">Claude fixes them, then this step checks again.</p>
+                <p className="text-[13px] text-muted-foreground">They get fixed, then this step checks again.</p>
               </div>
-              <Switch id={`${id}loop`} checked={Boolean(back)} onCheckedChange={(on) => onChange({ back: on ? (before.find((item) => item.id === 'build') ?? before.at(-1)!).id : '' })} />
+              <Switch id={`${id}loop`} checked={Boolean(back)} onCheckedChange={(on) => onChange({ back: on ? (before.find((item) => item.kind === 'build') ?? before.at(-1)!).id : '' })} />
             </div>
             {back && (
               <div className="flex flex-wrap gap-x-8 gap-y-3.5">
@@ -138,17 +185,17 @@ function StepForm({ step, before, agents, options, onChange, children }: { step:
                 </div>
                 <div className="flex flex-col gap-1.5">
                   <span className="text-[13px] text-muted-foreground">Rounds at most</span>
-                  <span className="flex flex-wrap items-center gap-3"><Stepper label="Rounds at most" value={step.max} min={2} max={9} onChange={(max) => onChange({ max })} /><span className="text-[13px] text-muted-foreground">Then Claude stops and asks you.</span></span>
+                  <span className="flex flex-wrap items-center gap-3"><Stepper label="Rounds at most" value={step.max} min={2} max={9} onChange={(max) => onChange({ max })} /><span className="text-[13px] text-muted-foreground">Then the task stops and asks you.</span></span>
                 </div>
               </div>
             )}
           </div>
         )}
-        <div className="flex flex-col gap-1.5">
+        {(code || step.must) && <div className="flex flex-col gap-1.5">
           <Label htmlFor={`${id}must`}>Command that must pass (if you want one)</Label>
           <Input {...text('must')} maxLength={300} placeholder="For example: npm test" className="bg-card font-mono text-[13px]" autoComplete="off" spellCheck={false} aria-describedby={`${id}mustnote`} />
-          <p id={`${id}mustnote`} className="text-[13px] text-muted-foreground">The step is only done when this command works, not just when Claude says so.</p>
-        </div>
+          <p id={`${id}mustnote`} className="text-[13px] text-muted-foreground">The step is only done when this command works, not just when {aiName(step.provider)} says so.</p>
+        </div>}
         <div className="flex flex-wrap gap-2">{children}</div>
       </div>
     </div>

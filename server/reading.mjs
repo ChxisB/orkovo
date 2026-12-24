@@ -14,7 +14,15 @@ const MOST_TEXT = 300_000 // characters: what Claude can read in one go, with ro
 // A .docx is a zip file with the text in one XML file. The list of what is in a zip is at its end.
 const SIGNS = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
 const letter = (all, sign) => (sign[0] === '#' ? String.fromCodePoint(Number(sign.slice(1).replace(/^x/i, '0x'))) : SIGNS[sign] ?? all)
-export function docxText(data) {
+// With `marks` the headings and lists come out as Markdown, to show it as a page.
+const MARK = (style) => (style === 'Title' ? '# ' : /^Heading[1-5]$/.test(style) ? `${'#'.repeat(Number(style.at(-1)))} ` : '')
+const marked = (page) => (page.match(/<w:p[ >][\s\S]*?<\/w:p>/g) ?? []).map((part) => (MARK(part.match(/<w:pStyle w:val="([^"]*)"/)?.[1]) || (part.includes('<w:numPr>') ? '- ' : '')) + words(part)).join('\n')
+const words = (page) =>
+  // A text box is in there twice, the second time for old versions of Word.
+  [...page.replace(/<mc:Fallback>[\s\S]*?<\/mc:Fallback>/g, '').matchAll(/<w:t(?: [^>]*)?>([^<]*)<|<w:(tab)\/>|<w:br\b|<\/w:p>/g)]
+    .map(([, text, tab]) => (tab ? '\t' : text === undefined ? '\n' : text.replace(/&(#?\w+);/g, letter)))
+    .join('')
+export function docxText(data, marks = false) {
   const end = data.lastIndexOf('PK\x05\x06', undefined, 'latin1')
   let at = data.readUInt32LE(end + 16)
   for (let left = data.readUInt16LE(end + 10); left; left--) {
@@ -23,10 +31,7 @@ export function docxText(data) {
       const from = start + 30 + data.readUInt16LE(start + 26) + data.readUInt16LE(start + 28)
       const packed = data.subarray(from, from + size)
       const page = (data.readUInt16LE(at + 10) ? inflateRawSync(packed, { maxOutputLength: 50e6 }) : packed).toString('utf8')
-      // A text box is in there twice, the second time for old versions of Word.
-      return [...page.replace(/<mc:Fallback>[\s\S]*?<\/mc:Fallback>/g, '').matchAll(/<w:t(?: [^>]*)?>([^<]*)<|<w:(tab)\/>|<w:br\b|<\/w:p>/g)]
-        .map(([, text, tab]) => (tab ? '\t' : text === undefined ? '\n' : text.replace(/&(#?\w+);/g, letter)))
-        .join('')
+      return marks ? marked(page) : words(page)
     }
     at += 46 + name + extra + note
   }
@@ -50,6 +55,23 @@ async function wordText(name, type, data) {
     return type === '.doc' ? await docText(data) : docxText(data)
   } catch {
     throw new Error(`${name} could not be opened. Is it a Word file?`)
+  }
+}
+
+const SHOWN = { '.md': 'markdown', '.markdown': 'markdown', '.txt': 'text', '.csv': 'text', '.json': 'text', '.docx': 'word', '.pdf': 'pdf', '.html': 'page', '.htm': 'page', '.png': 'picture', '.jpg': 'picture', '.jpeg': 'picture', '.webp': 'picture' }
+/** A file that a task made, ready to show. A page, a PDF and a picture are fetched by their own address. */
+export function showFile(file) {
+  const name = path.basename(file)
+  const as = SHOWN[path.extname(file).toLowerCase()] ?? 'other'
+  const { mtimeMs, size } = fs.statSync(file)
+  const out = { name, as, at: Math.round(mtimeMs) }
+  if (!['markdown', 'text', 'word'].includes(as)) return out
+  if (size > 5e6) return { ...out, as: 'other' }
+  const data = fs.readFileSync(file)
+  try {
+    return { ...out, text: (as === 'word' ? docxText(data, true) : data.toString('utf8')).slice(0, MOST_TEXT) }
+  } catch {
+    return { ...out, as: 'other' }
   }
 }
 

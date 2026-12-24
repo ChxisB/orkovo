@@ -50,7 +50,7 @@ export default function OverviewPage() {
     <Page
       crumb="Overview"
       title={questions.length ? `${plural(questions.length, 'question')} ${questions.length === 1 ? 'needs' : 'need'} you` : 'Nothing needs you right now'}
-      about={working.length || next.length ? `${plural(working.length, 'task is', 'tasks are')} working and ${next.length} more lined up.` : 'Nothing is running. Give Claude something to do.'}
+      about={working.length || next.length ? `${plural(working.length, 'task is', 'tasks are')} working and ${next.length} more lined up.` : 'Nothing is running. Press New task to start something.'}
     >
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Stat icon={MessageCircleQuestionMarkIcon} name="Needs your answer" value={questions.length} note={questions.length ? `Longest wait: ${since(questions[0].run.askedAt)}` : 'All answered'} />
@@ -61,7 +61,7 @@ export default function OverviewPage() {
 
       <div className="flex flex-wrap items-start gap-4">
         <div className="flex min-w-0 flex-[1.9_1_480px] flex-col gap-4 max-sm:basis-full">
-          <Section title="Needs your answer" about="Answer here and Claude carries on.">
+          <Section title="Needs your answer" about="Answer here and the work goes on.">
             {questions.length + look.length > 0 ? (
               <Rows>
                 {questions.map(({ task, run }) => (

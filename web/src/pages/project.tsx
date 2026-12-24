@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { BotIcon, BookOpenIcon, CheckIcon, ChevronDownIcon, FileTextIcon, FolderIcon, FolderSyncIcon, GitForkIcon, ListIcon, PlusIcon, RefreshCwIcon, SquareKanbanIcon, TagIcon, Trash2Icon, Undo2Icon, WorkflowIcon, XIcon } from 'lucide-react'
+import { BotIcon, BookOpenIcon, CheckIcon, ChevronDownIcon, FileTextIcon, FolderIcon, FolderSyncIcon, GitForkIcon, GlobeIcon, ListIcon, PlusIcon, RefreshCwIcon, SquareKanbanIcon, TagIcon, Trash2Icon, Undo2Icon, WorkflowIcon, XIcon } from 'lucide-react'
 import { Chip, Nothing, PageTabs, Row, Rows, Section, Setting, StatusChip, Stepper, Tile } from '@/components/bits'
 import { Confirm } from '@/components/confirm'
 import { Strip } from '@/components/design'
@@ -22,8 +22,8 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
-import { artifactsOf, go, useRead, useStore, withSteps, type Context, type Project, type SpaceId } from '@/lib/api'
-import { ago, plural, SPACE } from '@/lib/format'
+import { artifactsOf, go, stepsOf, useRead, useStore, withSteps, type Context, type Project, type SpaceId, type Work } from '@/lib/api'
+import { ago, plural, SPACE, WORK, WORKS } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const TABS = [{ id: 'tasks', name: 'Tasks' }, { id: 'artifacts', name: 'Artifacts' }, { id: 'context', name: 'Context' }, { id: 'related', name: 'Related' }, { id: 'factory', name: 'Settings' }]
@@ -85,7 +85,7 @@ export default function ProjectPage({ id, tab = 'tasks' }: { id: string; tab?: s
   )
 }
 
-/** Work or Personal: which settings and which Claude account this project uses. */
+/** Work or Personal: which settings and which accounts this project uses. */
 function Side({ project }: { project: Project }) {
   const { state, send } = useStore()
   const { name, icon: Icon } = SPACE[project.space]
@@ -98,13 +98,13 @@ function Side({ project }: { project: Project }) {
           return (
             <DropdownMenuItem key={space} onSelect={() => space !== project.space && send('PATCH', `/projects/${project.id}`, { space })}>
               <Each />
-              <span className="min-w-0 flex-1">{label}<span className="block truncate text-xs text-muted-foreground">{state.spaces[space].claude.email || 'Not signed in'}</span></span>
+              <span className="min-w-0 flex-1">{label}<span className="block truncate text-xs text-muted-foreground">{state.spaces[space].ai.claude.email || 'Not signed in'}</span></span>
               {space === project.space && <CheckIcon />}
             </DropdownMenuItem>
           )
         })}
         <DropdownMenuSeparator />
-        <p className="px-2 py-1.5 text-xs text-muted-foreground">This decides which settings and Claude account it uses. If you change it, projects on the other side lose access to it.</p>
+        <p className="px-2 py-1.5 text-xs text-muted-foreground">This decides which settings and accounts it uses. If you change it, projects on the other side lose access to it.</p>
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -119,17 +119,25 @@ function Tasks({ project, view, first, onAll }: { project: Project; view: string
   const [open, setOpen] = useState('')
   const [step, setStep] = useState('')
   const [chosen, setPlan] = useState('')
+  const [picked, setWork] = useState<Work>()
   const all = state.tasks.filter((task) => task.projectId === project.id && task.kind === 'task').map((task) => withSteps(state, task))
   const plan = all.some((task) => task.group === chosen && task.status !== 'dismissed') ? chosen : ''
   const tasks = plan ? all.filter((task) => task.group === plan) : all
-  const column = columnsOf(project, tasks).find((item) => item.id === step)
+  // The board and the flow show one kind of work at a time, because each has steps of its own.
+  const kinds = WORKS.filter((kind) => tasks.some((task) => (task.work ?? 'code') === kind && task.status !== 'dismissed'))
+  const work = picked && kinds.includes(picked) ? picked : kinds[0] ?? 'code'
+  const steps = stepsOf(project.factory, work)
+  const shown = tasks.filter((task) => (task.work ?? 'code') === work)
+  const every = [...new Map(kinds.flatMap((kind) => stepsOf(project.factory, kind)).map((item) => [item.id, item])).values()]
+  const column = columnsOf(steps, shown).find((item) => item.id === step)
   return (
     <>
       <JiraTrouble project={project} />
       <PlanBar project={project} tasks={all} value={plan} onChange={setPlan} />
-      {view === 'board' && <TaskBoard project={project} tasks={tasks} plan={plan} onOpen={setOpen} onAll={onAll} />}
-      {view === 'list' && <TaskList key={first} project={project} tasks={tasks} first={first} onOpen={setOpen} />}
-      {view === 'flow' && <TaskFlow project={project} tasks={tasks} onOpen={setOpen} onStep={setStep} />}
+      {view !== 'list' && kinds.length > 1 && <PageTabs label="Kind of work" value={work} onChange={(next) => setWork(next as Work)} tabs={kinds.map((kind) => ({ id: kind, name: WORK[kind].name, count: tasks.filter((task) => (task.work ?? 'code') === kind && !['done', 'dismissed'].includes(task.status)).length }))} />}
+      {view === 'board' && <TaskBoard steps={steps} tasks={shown} projectId={project.id} group={plan} work={work} onAdd={setWork} onOpen={setOpen} onAll={onAll} />}
+      {view === 'list' && <TaskList key={first} project={project} steps={every} tasks={tasks} first={first} onOpen={setOpen} />}
+      {view === 'flow' && <TaskFlow steps={steps} tasks={shown} onOpen={setOpen} onStep={setStep} />}
       <TaskPanel id={open} step={column && { name: column.name, setup: column.step, tasks: column.tasks }} onClose={() => (setOpen(''), setStep(''))} />
     </>
   )
@@ -289,30 +297,36 @@ function FactoryTab({ project }: { project: Project }) {
   const { overrides, factory } = project
   const space = state.spaces[project.space]
   const { name: side, icon: SideIcon, settings } = SPACE[project.space]
-  const own = Object.keys(overrides.steps ?? {}).length
-  const changed = own > 0 || overrides.order !== undefined
+  const kinds = [overrides, ...Object.values(overrides.works ?? {})]
+  const own = kinds.reduce((sum, { steps }) => sum + Object.keys(steps ?? {}).length, 0)
+  const changed = own > 0 || kinds.some(({ order }) => order)
   const save = (change: object) => send('PATCH', `/projects/${project.id}`, { overrides: change })
   const from = (name: 'maxSubagents' | 'worktrees') => overrides[name] === undefined ? <Chip><SideIcon />{side}</Chip> : <Button variant="ghost" size="sm" onClick={() => save({ [name]: null })}><Undo2Icon />Use the {side} setting</Button>
   return (
     <>
       <FactoryEditor
-        title="How Claude works on this project"
+        title="How the work is done on this project"
         about={<>Follows your {side} settings. Change, add or remove a step here and it counts for {project.name} only. {own ? `${plural(own, 'step is', 'steps are')} set just for ${project.name}.` : changed ? `The order or number of steps is set just for ${project.name}.` : `Every step follows your ${side} settings.`}</>}
         action={
           <span className="flex flex-wrap gap-2">
-            {changed && <Button variant="outline" size="sm" onClick={() => save({ steps: null })}><Undo2Icon />Use {side} for all</Button>}
+            {changed && <Button variant="outline" size="sm" onClick={() => save({ steps: null, works: Object.fromEntries(Object.keys(factory.works).map((work) => [work, null])) })}><Undo2Icon />Use {side} for all</Button>}
             <Button asChild variant="ghost" size="sm"><a href={settings}><SideIcon />{side} settings</a></Button>
           </span>
         }
-        steps={factory.steps}
+        factory={factory}
         follows={project.space}
         agents={[...new Set([...(context?.agents ?? []), ...space.agents])]}
-        onChange={(steps) => save({ steps })}
+        onChange={save}
       />
       <Section aria-label="Limits for this project">
         <Rows className="border-t-0">
           <Setting icon={BotIcon} title="Subagents at once" about={`The most that may work on ${project.name} together.`}>{from('maxSubagents')}<Stepper label="Subagents at once" value={factory.maxSubagents} min={1} max={20} onChange={(maxSubagents) => save({ maxSubagents })} /></Setting>
           <Setting icon={GitForkIcon} title="Worktrees" htmlFor="worktrees" about="Each task gets its own copy of the code, so tasks do not get in each other's way.">{from('worktrees')}<Switch id="worktrees" checked={factory.worktrees} onCheckedChange={(worktrees) => save({ worktrees })} /></Setting>
+          {project.testServers?.map((address) => (
+            <Setting key={address} icon={GlobeIcon} title={address.replace(/^https?:\/\//, '')} about="A test server you allowed. The live view may open it and send requests to it.">
+              <Button variant="ghost" size="sm" aria-label={`Do not allow ${address} any more`} onClick={() => send('PATCH', `/projects/${project.id}`, { testServers: project.testServers!.filter((item) => item !== address) })}><XIcon />Remove</Button>
+            </Setting>
+          ))}
         </Rows>
       </Section>
       <JiraSection project={project} />

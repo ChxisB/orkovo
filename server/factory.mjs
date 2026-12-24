@@ -3,29 +3,39 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
-import { HOME } from './home.mjs'
+import { randomUUID } from 'node:crypto'
+import { HOME, accountEnv } from './home.mjs'
+import { chatFile } from './accounts.mjs'
 import { WINDOWS, endAll } from './run.mjs'
-import { accountOf, activeTasks, addLog, factoryFor, getConfig, getTask, line, listTasks, newId, removeTask, saveChanges, saveTask } from './store.mjs'
-import { accountEnv } from './home.mjs'
+import { NAMES, accountOf, activeTasks, addLog, factoryFor, getConfig, WORKS, getTask, line, listTasks, newId, removeTask, saveChanges, saveTask, stepsFor } from './store.mjs'
 import { agentsIn, bringChat, git, isRepo, userAgents } from './project.mjs'
 import { changedFiles, snapshot } from './changes.mjs'
 import { TOOL, artifactPath, artifactsFrom, linkArtifact, listArtifacts, remember } from './artifacts.mjs'
 import { notesFolder, savePlanNote } from './machine.mjs'
 import { describe } from './claude.mjs'
-import { SCHEMAS, commentsText, promptFor } from './prompts.mjs'
+import { schemaFor, commentsText, promptFor, spotText } from './prompts.mjs'
 import { dueInPlans } from './next.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
+import { createLive, liveDir } from './live.mjs'
+import { phonesHere, startFiles } from './phones.mjs'
 
 export const CHOICE = {
   build: 'Build it', leave: 'Leave the changes as they are', carryOn: 'Carry on anyway', fix: 'Fix these',
   allow: 'Allow', refuse: 'No', yes: 'Yes, do it', skip: 'No, skip it',
+  good: 'Looks good, go ahead', keep: 'Keep it in the project folder',
 }
+const isCode = (task) => (task.work ?? 'code') === 'code'
+// What the person agrees to before the work starts.
+const PLANNED = { code: 'The plan is ready. Should it be built?', document: 'The outline is ready. Should it be written?', research: 'These are the questions to answer. Should they be looked up?', other: 'The plan is ready. Should it be done like this?' }
 const READ_ONLY = ['plan', 'review', 'security', 'map']
+// The steps that try out what was made, where the person can watch.
+const triesOut = (task, { kind }) => kind === 'own' || kind === (isCode(task) ? 'test' : 'review')
 const REPLY = /(?:^|\n)\**Reply:\**\s*/i
 const now = () => new Date().toISOString()
 const since = (time) => (time ? Date.now() - new Date(time) : 0)
 export const stepOf = (task, id = task.step) => task.steps.find((step) => step.id === id)
+export const providerOf = (task, id) => stepOf(task, id)?.provider ?? 'claude'
 
 // Related projects this task may use. The person can leave some of them out.
 export function relatedTo(config, project, task = {}) {
@@ -42,18 +52,36 @@ export const rulePath = (dir, windows = WINDOWS) =>
 // Claude Code itself holds to these rules, for its own tools and for the shell commands it can read.
 // A changed project is only ever changed by a task of its own, so from here every other project is read-only at most.
 export function fences(config, project, related) {
-  const holds = (outer, inner) => (inner + path.sep).startsWith(outer + path.sep)
   const rule = (tool, dir) => `${tool}(/${rulePath(dir)}/**)`
   // What Orkovo itself remembers, such as its sign-in to Jira, is no business of a task.
   const own = ['orkovo.db*', 'server.json'].flatMap((name) => ['Read', 'Edit'].map((tool) => `${tool}(/${rulePath(HOME)}/${name})`))
-  return own.concat(config.projects.flatMap((other) => {
-    if (other === project || holds(other.path, project.path) || holds(project.path, other.path)) return []
-    return related.some((item) => item.id === other.id) ? [rule('Edit', other.path)] : [rule('Read', other.path), rule('Edit', other.path)]
-  }))
+  return own.concat(closedTo(config, project, related).flatMap(({ path: dir, look }) => (look ? [rule('Edit', dir)] : [rule('Read', dir), rule('Edit', dir)])))
+}
+// The projects that this one must leave alone. Those with `look` can be read.
+function closedTo(config, project, related) {
+  const holds = (outer, inner) => (inner + path.sep).startsWith(outer + path.sep)
+  return config.projects.filter((other) => other !== project && !holds(other.path, project.path) && !holds(project.path, other.path))
+    .map((other) => ({ path: other.path, look: related.some((item) => item.id === other.id) }))
+}
+/** The same fences for OpenAI and Google, as plain folders and files. */
+export const forOthers = (config, project, related) => ({
+  closed: [...closedTo(config, project, related), ...['orkovo.db', 'orkovo.db-wal', 'orkovo.db-shm', 'server.json'].map((name) => ({ path: path.join(HOME, name) }))],
+})
+
+function inside(folder, name) {
+  const root = fs.realpathSync(folder)
+  let real
+  try {
+    real = fs.realpathSync(path.resolve(root, name))
+  } catch {
+    throw new Error(`${path.basename(name)} is not in the project folder any more.`)
+  }
+  if (!real.startsWith(root + path.sep) || !fs.statSync(real).isFile()) throw new Error('That file is outside the project folder, so it is not shown here.')
+  return real
 }
 
 // `pause` is how long a comment waits, so that a few in a row reach Claude together.
-export function createFactory({ runClaude, changed, notify, drawArtifacts, pause = 4000 }) {
+export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4000 }) {
   const live = new Map() // run id -> { taskId, projectId, activity, stop, say, answer, asked }
 
   const mustFind = (taskId) => {
@@ -74,6 +102,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
     return task
   }
   const projectOf = (config, task) => config.projects.find((item) => item.id === task.projectId)
+  const views = createLive({ update, changed })
 
   // ---- one run of one step -----------------------------------------------
   const newRun = (task, step, title, extra) => ({ id: newId(), step: step.id, kind: step.kind, round: task.round, title, status: 'queued', answers: [], worked: 0, waited: 0, ...extra })
@@ -105,7 +134,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
     const again = task.round > 0
     if (step.kind === 'build') {
       const planned = task.runs.some((run) => run.kind === 'plan' && run.round === task.round)
-      if (again && !planned) return [newRun(task, step, 'Make fixes', { details: task.found })]
+      if (again && !planned && task.runs.some((run) => run.step === step.id)) return [newRun(task, step, 'Make fixes', { details: task.found })]
       const first = task.steps.find((item) => item.kind === 'build') === step
       if (!first) return [newRun(task, step, step.name, { details: step.about })]
       const list = task.subtasks?.length ? task.subtasks : [{ title: task.title, details: task.details }]
@@ -121,9 +150,11 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
       return runs
     }
     if (step.kind === 'ship') {
-      if (!isRepo(project.path)) return []
+      const code = isCode(task)
+      if (code && !isRepo(project.path)) return []
       const run = newRun(task, step, step.name)
-      ask(task, run, 'ship', 'The work is finished. What should happen with the changes?', ['Commit', 'Commit and open a pull request', CHOICE.leave])
+      if (code) ask(task, run, 'ship', 'The work is finished. What should happen with the changes?', ['Commit', 'Commit and open a pull request', CHOICE.leave])
+      else ask(task, run, 'ship', 'It is ready to read. Where should it go?', [CHOICE.keep, 'Also make a Word file', 'Also make a PDF'])
       return [run]
     }
     return [newRun(task, step, step.name)]
@@ -166,7 +197,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
 
   // Goes through Build and everything after it again, for what the person wrote. False when there is nothing to go back for.
   function reopen(task) {
-    const wishes = unread(task).map((item) => item.text).join('\n\n')
+    const wishes = unread(task).map((item) => item.text + (item.about ? spotText(task.id, item.about) : '')).join('\n\n')
     const to = task.steps.find((step) => step.kind === 'build') ?? task.steps.find((step) => step.kind !== 'ship')
     if (!wishes || !to) return false
     task.loops = {}
@@ -180,7 +211,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
     const fresh = unread(task)
     if (!fresh.length) return
     const runs = currentRuns(task)
-    const told = runs.filter((run) => live.get(run.id)?.say?.(commentsText(fresh, run.kind)))
+    const told = runs.filter((run) => live.get(run.id)?.say?.(commentsText(fresh, run.kind, providerOf(task, run.step), task.id)))
     for (const run of told) live.get(run.id).asked = true
     if (told.length) return fresh.forEach((item) => (item.seen = true))
     const run = runs.find((item) => item.question)
@@ -194,17 +225,26 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
       Object.assign(run, { status: 'queued', next: 'The person did not answer your question yet, but wrote a comment. Do what it asks if that belongs to this step, such as changing the plan. Then return the whole result again, with your question if you still need the answer.' })
     }
   }
-  function reply(taskId, step, text) {
+  function reply(taskId, step, text, from = 'claude') {
     update(taskId, (task) => {
       // Of several runs that got the same comment, the first one answers it.
       const open = unanswered(task).filter((item) => item.seen)
       for (const item of open) item.answered = true
-      if (open.length) task.comments.push({ id: newId(), from: 'claude', step, text: text.trim().slice(0, 5000), at: now() })
+      if (open.length) task.comments.push({ id: newId(), from, step, text: text.trim().slice(0, 5000), at: now() })
     })
   }
   let picking
+  function addComment(taskId, text, step, about) {
+    update(taskId, (task) => {
+      const later = task.status !== 'done' && stepOf(task, step ?? '')
+      ;(task.comments ??= []).push({ id: newId(), step: later ? step : '', text, at: now(), ...(about && { about }) })
+      if (task.status === 'done') reopen(task)
+    })
+    clearTimeout(picking)
+    picking = setTimeout(tick, pause)
+  }
 
-  const apart = (task, project, factory) => isRepo(project.path) && (factory.worktrees || Boolean(task.from))
+  const apart = (task, project, factory) => isCode(task) && isRepo(project.path) && (factory.worktrees || Boolean(task.from))
 
   // Takes one step forward if it can. Returns true if it changed the task.
   function advance(task, config, project, factory, others) {
@@ -215,7 +255,8 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
       if (step.kind === 'ship' && reopen(task)) return true
       if (!READ_ONLY.includes(step.kind) && !task.worktree && !apart(task, project, factory)) {
         // Two tasks editing one folder would mix up their changes, so the second one waits.
-        const other = others.find((item) => item.id !== task.id && item.projectId === task.projectId && !item.worktree && item.runs.some((run) => !READ_ONLY.includes(run.kind)))
+        // One that waits itself holds nothing up. Else two tasks could wait for each other for ever.
+        const other = others.find((item) => item.id !== task.id && item.projectId === task.projectId && !item.worktree && !item.heldBy && item.runs.some((run) => !READ_ONLY.includes(run.kind)))
         const moved = (task.heldBy ?? '') !== (other?.title ?? '')
         task.heldBy = other?.title ?? ''
         if (other) return moved
@@ -294,7 +335,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
         if (run.projectId) {
           const other = relatedTo(config, project, task).find((item) => item.id === run.projectId)
           if (other?.level === 'change' && !other.ask) beginThere(task, run), (again = true)
-          else ask(task, run, 'other', `This part changes ${config.projects.find((item) => item.id === run.projectId)?.name ?? 'another project'}: ${run.title}. May Claude do it?`, [CHOICE.yes, CHOICE.skip])
+          else ask(task, run, 'other', `This part changes ${config.projects.find((item) => item.id === run.projectId)?.name ?? 'another project'}: ${run.title}. Is that all right?`, [CHOICE.yes, CHOICE.skip])
           continue
         }
         if ([...live.values()].filter((item) => item.projectId === project.id).length >= factory.maxSubagents) break
@@ -304,7 +345,8 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
       }
       if (JSON.stringify(task) === before) continue
       store(task)
-      if (task.status === 'done' && (task.from || task.group)) again = true
+      // Another one may have waited for it: the next in its plan, the task it is part of, or one in the same folder.
+      if (task.status === 'done') again = true
       for (const id of starting) queueMicrotask(() => start(task.id, id, project, factory, config))
     }
     if (again) queueMicrotask(tick)
@@ -366,6 +408,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
   async function start(taskId, runId, project, factory, config) {
     const entry = live.get(runId)
     let diff = ''
+    let service
     try {
       let task = mustFind(taskId)
       let run = task.runs.find((item) => item.id === runId)
@@ -378,15 +421,20 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
       task = mustFind(taskId)
       run = task.runs.find((item) => item.id === runId)
       const related = relatedTo(config, project, task)
-      const account = accountOf(config, project.space)
-      const agents = [...new Set([...agentsIn(path.join(project.path, '.claude/agents')), ...userAgents(account)])]
+      const provider = providerOf(task, step.id)
+      const claudes = provider === 'claude'
+      const account = accountOf(config, project.space, provider)
+      // Agents are Claude's. The plan can give a part to one if Claude is who builds it.
+      const agents = providerOf(task, step.kind === 'plan' ? task.steps.find((item) => item.kind === 'build')?.id : step.id) !== 'claude' ? [] : [...new Set([...agentsIn(path.join(project.path, '.claude/agents')), ...userAgents(accountOf(config, project.space))])]
       const artifacts = (task.artifacts ?? []).map((item) => ({ ...item, path: artifactPath(item.slug) }))
       const notes = notesFolder(config.obsidian, project)
       const design = designFor(project)
       const open = unanswered(task)
-      const prompt = run.next ? [run.next, open.length && commentsText(open, step.kind)].filter(Boolean).join('\n\n') : promptFor(step.kind, {
-        task, step, run, project, agents, diff, notes, artifacts, related, comments: comments(task),
+      if (triesOut(task, step)) service = views.begin({ taskId, runId, step: step.id, round: run.round, work: task.work, provider, who: NAMES[provider], projectId: project.id, servers: project.testServers, cwd, ask: (...question) => askPerson(...question) })
+      const prompt = run.next ? [run.next, open.length && commentsText(open, step.kind, provider, taskId)].filter(Boolean).join('\n\n') : promptFor(step.kind, {
+        task, step, run, project, agents, diff, notes, artifacts, related, comments: comments(task), provider,
         standards: standardsText(standardsFor(project)), design: design && designText(design),
+        live: service && { command: provider === 'google' && service.command, phones: phonesHere(), starts: isCode(task) ? startFiles(cwd, liveDir(taskId)) : [] },
       })
       if (open.length) {
         entry.asked = true
@@ -403,18 +451,21 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
       }
       // One question at a time, even when Claude asks for several things at once.
       let asking = Promise.resolve()
-      const onAsk = (request) => (asking = asking.then(() => new Promise((resolve) => {
+      const askPerson = (text, detail) => (asking = asking.then(() => new Promise((resolve) => {
         if (entry.stopped) return resolve(false)
         update(taskId, (item) => {
           const waiting = item.runs.find((one) => one.id === runId)
-          ask(item, waiting, 'permission', `Claude wants to do this: ${describe(request.tool_name, request.input)}`, [CHOICE.allow, CHOICE.refuse])
-          // Shown whole, so the person says yes to what really runs and not to Claude's own description of it.
-          waiting.question.detail = request.tool_name === 'Bash' ? String(request.input.command) : JSON.stringify(request.input, null, 2)
+          ask(item, waiting, 'permission', text, [CHOICE.allow, CHOICE.refuse])
+          waiting.question.detail = detail
         })
         entry.answer = resolve
       })))
-      if (run.next) bringChat(run.sessionId, cwd, account)
-      const { done, stop, say } = runClaude({
+      // Shown whole, so the person says yes to what really runs and not to Claude's own description of it.
+      const onAsk = (request) => askPerson(`${NAMES[provider]} wants to do this: ${describe(request.tool_name, request.input)}`, request.tool_name === 'Bash' ? String(request.input.command) : JSON.stringify(request.input, null, 2))
+      if (!claudes) update(taskId, (item) => (item.runs.find((one) => one.id === runId).chat = run.chat ??= randomUUID()))
+      else if (run.next) bringChat(run.sessionId, cwd, account)
+      const { done, stop, say } = runAI({
+        provider,
         cwd,
         prompt,
         resume: run.next ? run.sessionId : undefined,
@@ -422,11 +473,14 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
         agent: step.agent || (agents.includes(run.agent) ? run.agent : ''),
         model: step.model,
         effort: step.effort,
-        schema: SCHEMAS[step.kind],
+        schema: schemaFor(step.kind, task.work, provider),
+        service,
         permissionMode: readOnly ? 'dontAsk' : factory.permissions,
+        // A step that only reads can't ask, and facts are checked where they came from.
+        ...(readOnly && !isCode(task) && { allow: ['WebSearch', 'WebFetch'] }),
         // Without its own subagents, one run is one subagent, and the project's limit is exact.
         deny: ['Agent', 'Task', 'Workflow', 'AskUserQuestion', ...(readOnly ? ['Edit', 'Write', 'NotebookEdit'] : []), ...fences(config, project, related)],
-        addDirs: [...related.map((item) => item.path), ...(diff ? [path.dirname(diff)] : []), ...(notes ? [notes] : []), ...[artifacts.some((item) => item.path) && 'artifacts', 'files'].filter(Boolean).map((name) => path.join(HOME, name)).filter((dir) => fs.existsSync(dir))],
+        addDirs: [...related.map((item) => item.path), ...(diff ? [path.dirname(diff)] : []), ...(notes ? [notes] : []), ...[artifacts.some((item) => item.path) && 'artifacts', 'files', `live/${taskId}`].filter(Boolean).map((name) => path.join(HOME, name)).filter((dir) => fs.existsSync(dir))],
         onSession: (sessionId) => update(taskId, (item) => (item.runs.find((one) => one.id === runId).sessionId = sessionId)),
         onActivity: note,
         env: { ...(config.claudeAi && CLAUDE_AI), ...accountEnv(account) },
@@ -438,7 +492,9 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
           for (const { url } of made) giveArtifact(taskId, listArtifacts().items.find((item) => item.url === url))
           entry.made = true
         },
-        ...(!readOnly && factory.permissions !== 'auto' && { onAsk }),
+        // Codex keeps a fence around the folder in every mode, and asks before it goes over it, as it must for a commit.
+        ...(!readOnly && (factory.permissions !== 'auto' || !claudes) && { onAsk }),
+        ...(!claudes && { ...forOthers(config, project, related), account, record: () => chatFile(project.id, run.chat) }),
       })
       Object.assign(entry, { stop, say })
       const result = await done
@@ -452,6 +508,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
     } catch (error) {
       settle(taskId, runId, error)
     } finally {
+      service?.end()
       if (diff) fs.rmSync(diff, { force: true })
       if (entry.made) drawArtifacts()
     }
@@ -461,6 +518,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
     const stopped = live.get(runId)?.stopped
     live.delete(runId)
     const config = getConfig()
+    let answered
     update(taskId, (task) => {
       const run = task.runs.find((one) => one.id === runId)
       const step = stepOf(task, run.step)
@@ -476,15 +534,22 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
         if (!stopped) notify('A task needs a look', task.title)
         return
       }
-      const { status, summary, question, options, plan, subtasks, map } = result.output
+      const { status, summary, question, options, plan, subtasks, map, files, sources } = result.output
+      if (result.output.reply) answered = [step.id, result.output.reply, providerOf(task, step.id)]
       Object.assign(run, { sessionId: result.sessionId, summary, denied: result.denied })
       if (status === 'question') return ask(task, run, 'claude', question || summary, options)
       if (map) task.map = map
+      if (files?.length) task.files = [...new Set([...files.map((name) => line(name, 500)).filter(Boolean), ...(task.files ?? [])])].slice(0, 30)
+      if (sources?.length) {
+        const known = (task.sources ?? []).filter((item) => item.step !== step.id || item.round === run.round)
+        const fresh = sources.map((item) => ({ fact: line(item.fact, 400), from: line(item.from, 800), place: line(item.place, 200), quote: line(item.quote, 600), step: step.id, round: run.round }))
+        task.sources = [...known, ...fresh].slice(-200)
+      }
       if (step.kind === 'plan') {
         task.plan = plan ?? summary
         task.subtasks = subtasks ?? []
         const project = projectOf(config, task)
-        if (factoryFor(config, project).approvePlan) return ask(task, run, 'plan', 'The plan is ready. Should Claude build it?', [CHOICE.build])
+        if (factoryFor(config, project).approvePlan) return ask(task, run, 'plan', PLANNED[task.work ?? 'code'], [isCode(task) ? CHOICE.build : CHOICE.good])
         writeNote(config, project, task)
       }
       if (result.failed && !step.back && (run.tries ?? 0) < step.max - 1) {
@@ -496,6 +561,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
       if (result.failed || status === 'problem') return problem(task, run, result.failed ?? summary)
       rest(run, 'done')
     })
+    if (answered) reply(taskId, ...answered)
     tick()
   }
 
@@ -506,12 +572,12 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
   }
 
   // `from` is the task in another project that this one is a part of, and `jira` the issue it was made from.
-  function add({ projectId, title, details, artifacts, related, kind, group, start: startNow }, { from, jira } = {}) {
+  function add({ projectId, title, details, artifacts, related, kind, work, group, start: startNow }, { from, jira } = {}) {
     if (!getConfig().projects.some((project) => project.id === projectId)) throw new Error('Choose a project first.')
     const name = String(title ?? '').trim().slice(0, 300)
     if (!name) throw new Error('Say what you want done.')
     const task = {
-      id: newId(), projectId, kind: kind === 'map' ? 'map' : 'task', title: name, details: String(details ?? '').slice(0, 20_000),
+      id: newId(), projectId, kind: kind === 'map' ? 'map' : 'task', work: kind !== 'map' && WORKS.includes(work) ? work : 'code', title: name, details: String(details ?? '').slice(0, 20_000),
       artifacts: (Array.isArray(artifacts) ? artifacts : []).slice(0, 20).map(({ slug, title: label, url }) => ({ slug: String(slug), title: String(label), url: String(url) })),
       ...(Array.isArray(related) && { related: related.map(String) }), ...(from && { from }), ...(jira && { jira }), group: line(group, 80),
       status: 'upcoming', step: '', steps: [], round: 0, loops: {}, runs: [], createdAt: now(), updatedAt: now(),
@@ -530,7 +596,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
   function prepare(taskId) {
     update(taskId, (task) => {
       const config = getConfig()
-      const { steps } = factoryFor(config, projectOf(config, task))
+      const steps = stepsFor(factoryFor(config, projectOf(config, task)), task.work)
       const plan = steps.find((step) => step.kind === 'plan')
       if (task.kind === 'map') task.steps = [{ effort: 'high', model: '', agent: '', ...plan, id: 'map', kind: 'map', name: 'Draw the flow', about: '', back: '', must: '' }]
       // Work handed over from another project has been planned there already.
@@ -546,6 +612,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
   const engine = {
     tick,
     add,
+    views,
     busy: () => live.size,
     busyIn: (projectId) => [...live.values()].filter((item) => item.projectId === projectId).length,
     activity: (runId) => live.get(runId)?.activity ?? '',
@@ -595,11 +662,12 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
         if (kind === 'permission') begin(run)
         else if (kind === 'claude') again(`My answer to "${asked}": ${text}`)
         else if (kind === 'plan') {
-          if (text !== CHOICE.build) return again(`Change the plan like this, then return the whole updated plan, subtasks and flow: ${text}`)
+          if (![CHOICE.build, CHOICE.good].includes(text)) return again(`Change the plan like this, then return the whole updated plan${isCode(task) ? ', subtasks and flow' : ' and its subtasks'}: ${text}`)
           run.status = 'done'
           writeNote(config, projectOf(config, task), task)
         } else if (kind === 'ship') {
           if (text === CHOICE.leave) Object.assign(run, { status: 'done', summary: 'The changes were left as they are.' })
+          else if (text === CHOICE.keep) Object.assign(run, { status: 'done', summary: 'It stays in the project folder.' })
           else Object.assign(run, { status: 'queued', choice: text })
         } else if (kind === 'other') {
           if (text === CHOICE.yes) beginThere(task, run)
@@ -620,21 +688,17 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
 
     // A message for a step while Claude works on it.
     say(runId, text) {
-      if (!live.get(runId)?.say?.(text)) throw new Error('Claude is just finishing this step. Try again in a moment.')
+      if (!live.get(runId)?.say?.(text)) throw new Error('This step takes no message right now. Write a comment on the task, or try again in a moment.')
     },
 
     // A comment on a task, or on one of its later steps. A finished task goes back to Build for it.
-    comment(taskId, { text: input, step }) {
+    // `about` is the place in the live view that it points at.
+    comment(taskId, { text: input, step, about }) {
       const text = String(input ?? '').trim().slice(0, 10_000)
       if (!text) throw new Error('Write a comment first.')
       mustFind(taskId)
-      update(taskId, (task) => {
-        const later = task.status !== 'done' && stepOf(task, step ?? '')
-        ;(task.comments ??= []).push({ id: newId(), step: later ? step : '', text, at: now() })
-        if (task.status === 'done') reopen(task)
-      })
-      clearTimeout(picking)
-      picking = setTimeout(tick, pause)
+      if (about) return views.pin(taskId, about).then((place) => addComment(taskId, text, step, place))
+      addComment(taskId, text, step)
     },
 
     // The plan a task belongs to. Tasks with the same name here are one group.
@@ -673,6 +737,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
     remove(taskId) {
       engine.stop(taskId)
       removeTask(taskId)
+      views.forget(taskId)
       changed()
       tick()
     },
@@ -682,6 +747,15 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
       const project = projectOf(getConfig(), task)
       if (task.status === 'done' || !project || !task.base) return null
       return changedFiles(task.worktree?.path ?? project.path, task.base)
+    },
+
+    /** Where a file that a task made is on this computer. Its name came from an AI, so it has to be inside the folder of the task. */
+    file(taskId, at) {
+      const task = mustFind(taskId)
+      const project = projectOf(getConfig(), task)
+      const name = task.files?.[at]
+      if (!name || !project) throw new Error('That file is not part of this task.')
+      return inside(task.worktree?.path ?? project.path, name)
     },
 
     addArtifact(taskId, { slug }) {
@@ -719,6 +793,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
           delete run.since
           run.status = 'stopped'
         }
+        for (const item of task.tries ?? []) item.endedAt ??= now()
         if (task.status !== 'dismissed') task.status = 'stopped'
         saveTask(task)
       }
@@ -730,6 +805,7 @@ export function createFactory({ runClaude, changed, notify, drawArtifacts, pause
         entry.stopped = true
         entry.stop()
       }
+      views.closeAll()
     },
   }
   return engine

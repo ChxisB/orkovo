@@ -4,7 +4,7 @@ import { Nothing, PageTabs, Section, Segments, StatusChip, useClock } from '@/co
 import { TaskTags } from '@/components/task-extras'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { useStore, type Project, type Task } from '@/lib/api'
+import { useStore, type Project, type Step, type Task } from '@/lib/api'
 import { ago, duration, plural, progressText, statusOf, workedMs } from '@/lib/format'
 
 const TABS: { id: string; name: string; has: (task: Task) => boolean }[] = [
@@ -19,13 +19,13 @@ const RANK = { answer: 0, failed: 1, working: 2, held: 3, upcoming: 4, stopped: 
 const ANY = 'any'
 
 /** Tasks in rows, with filters: by step inside one project, by project everywhere else. */
-export function TaskList({ tasks, project, first = 'all', onOpen }: { tasks: Task[]; project?: Project; first?: string; onOpen: (id: string) => void }) {
+export function TaskList({ tasks, project, steps = [], first = 'all', onOpen }: { tasks: Task[]; project?: Project; /** Of that project. */ steps?: Step[]; first?: string; onOpen: (id: string) => void }) {
   const { projects, projectName } = useStore()
   const [tab, setTab] = useState(first)
   const [search, setSearch] = useState('')
   const [only, setOnly] = useState(ANY)
   useClock()
-  const choices = project ? project.factory.steps : projects
+  const choices = project ? steps : projects
   const chosen = choices.some((item) => item.id === only) ? only : ANY
   const inside = (task: Task) => chosen === ANY || (project ? !['upcoming', 'done', 'dismissed'].includes(task.status) && task.step === chosen : task.projectId === chosen)
   const found = tasks.filter((task) => inside(task) && `${task.title} ${task.group} ${task.jira?.key ?? ''} ${project ? '' : projectName(task.projectId)}`.toLowerCase().includes(search.trim().toLowerCase()))
@@ -72,7 +72,7 @@ export function TaskList({ tasks, project, first = 'all', onOpen }: { tasks: Tas
               </tbody>
             </table>
           </div>
-        ) : <Nothing>{tasks.length ? 'No tasks here. Try another tab, filter or search.' : 'No tasks yet. Press New task to give Claude something to do.'}</Nothing>}
+        ) : <Nothing>{tasks.length ? 'No tasks here. Try another tab, filter or search.' : 'No tasks yet. Press New task to start one.'}</Nothing>}
       </Section>
     </>
   )

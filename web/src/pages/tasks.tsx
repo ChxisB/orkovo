@@ -8,7 +8,7 @@ export default function TasksPage() {
   const { tasks, space } = useStore()
   const [open, setOpen] = useState('')
   return (
-    <Page title="Tasks" about={`Everything Claude is doing, has done or will do in your ${space} projects.`}>
+    <Page title="Tasks" about={`Everything that is being done, is done or comes next in your ${space} projects.`}>
       <TaskList tasks={tasks} onOpen={setOpen} />
       <TaskPanel id={open} onClose={() => setOpen('')} />
     </Page>

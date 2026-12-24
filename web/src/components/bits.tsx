@@ -3,7 +3,7 @@ import { MinusIcon, PlusIcon, RepeatIcon, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { Task } from '@/lib/api'
-import { duration, progressText, roundOf, STATUS, statusOf, stepState, waitedMs, workedMs, type Tone } from '@/lib/format'
+import { duration, progressText, roundOf, statusNow, stepState, waitedMs, workedMs, type Tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const TONES: Record<Tone, string> = {
@@ -24,7 +24,7 @@ export function Chip({ tone = 'plain', dot, className, children, ...props }: Com
   )
 }
 export function StatusChip({ task }: { task: Task }) {
-  const { label, tone } = STATUS[statusOf(task)]
+  const { label, tone } = statusNow(task)
   return <Chip tone={tone} dot>{label}</Chip>
 }
 export function RoundChip({ task, className }: { task: Task; className?: string }) {

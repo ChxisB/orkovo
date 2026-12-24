@@ -8,16 +8,18 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { useStore, type Project, type Task } from '@/lib/api'
-import { SPACE } from '@/lib/format'
+import { SPACE, WORK } from '@/lib/format'
 
 /** The names of the plans that these tasks are part of. */
 export const plansOf = (tasks: Task[]) => [...new Set(tasks.filter((task) => task.status !== 'dismissed').map((task) => task.group).filter(Boolean))].sort((a, b) => a.localeCompare(b))
 
-/** Which plan a task is part of, and its issue in Jira. */
+/** What sort of work it is when it is not code, which plan it is part of, and its issue in Jira. */
 export function TaskTags({ task, className }: { task: Task; className?: string }) {
-  if (!task.group && !task.jira) return null
+  const work = task.work && task.work !== 'code' && WORK[task.work]
+  if (!work && !task.group && !task.jira) return null
   return (
     <span className={`flex flex-wrap items-center gap-1.5 ${className ?? ''}`}>
+      {work && <Chip className="bg-muted/60"><work.icon aria-hidden />{work.name}</Chip>}
       {task.group && <Chip title={`Part of the plan “${task.group}”`} className="max-w-full shrink bg-muted/60"><LayersIcon aria-hidden /><span className="sr-only">Plan:</span><span className="truncate">{task.group}</span></Chip>}
       {task.jira && <a href={task.jira.url} target="_blank" rel="noreferrer" title={`Open in Jira${task.jira.status && `. It is “${task.jira.status}” there`}`} className="relative rounded-full outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"><Chip tone="blue">{task.jira.key}<ArrowUpRightIcon aria-hidden /></Chip></a>}
     </span>

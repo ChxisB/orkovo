@@ -10,14 +10,16 @@ import { Markdown } from '@/components/markdown'
 import { Page } from '@/components/page'
 import { QuestionForm } from '@/components/question'
 import { LEVEL } from '@/components/related'
+import { LiveView } from '@/components/live-view'
 import { StepFlow } from '@/components/step-flow'
+import { Files, Sources } from '@/components/document'
 import { Dismiss, PlanOf, TaskTags } from '@/components/task-extras'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
-import { go, useRead, useStore, withSteps, type ChangedFile, type FullTask, type Run, type Task } from '@/lib/api'
-import { ago, busyRuns, chatOf, clock, duration, plural, questionsOf, roundOf, stepIcon, stepSetup, stepState, workedMs } from '@/lib/format'
+import { go, useRead, useStore, withSteps, type ChangedFile, type FullTask, type Run, type Step, type Task, type Try } from '@/lib/api'
+import { ago, aiOf, busyRuns, chatOf, clock, duration, plural, questionsOf, roundOf, sentBack, stepIcon, stepSetup, stepState, workedMs } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 export default function TaskPage({ id, tab = '' }: { id: string; tab?: string }) {
@@ -30,11 +32,15 @@ export default function TaskPage({ id, tab = '' }: { id: string; tab?: string })
 
   const task = withSteps(state, slim)
   const files = changes.data?.files
+  const code = (task.work ?? 'code') === 'code'
+  const planName = task.steps.find((step) => step.kind === 'plan')?.name ?? 'Plan'
   const tabs = [
     { id: 'work', name: 'Work' },
     ...(task.hasMap ? [{ id: 'map', name: 'Flow map' }] : []),
-    ...(task.hasPlan ? [{ id: 'plan', name: 'Plan' }] : []),
-    ...(task.kind === 'task' && task.startedAt ? [{ id: 'changes', name: 'Changes', count: files?.length || undefined }] : []),
+    ...(task.hasPlan ? [{ id: 'plan', name: planName }] : []),
+    ...(!code && task.files?.length ? [{ id: 'files', name: task.files.length > 1 ? 'Files' : 'Document', count: task.files.length > 1 ? task.files.length : undefined }] : []),
+    ...(!code && task.sources?.length ? [{ id: 'sources', name: 'Sources', count: task.sources.length }] : []),
+    ...(code && task.kind === 'task' && task.startedAt ? [{ id: 'changes', name: 'Changes', count: files?.length || undefined }] : []),
     ...(task.artifacts.length ? [{ id: 'artifacts', name: 'Artifacts', count: task.artifacts.length }] : []),
   ]
   const at = tabs.some((item) => item.id === tab) ? tab : task.kind === 'map' && task.hasMap ? 'map' : 'work'
@@ -73,9 +79,11 @@ export default function TaskPage({ id, tab = '' }: { id: string; tab?: string })
     >
       {tabs.length > 1 && <PageTabs label="Parts of this task" value={at} tabs={tabs} onChange={(next) => go(`/tasks/${id}/${next}`)} />}
       {error && <Alert><AlertTitle>Part of this task could not be read</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
-      {at === 'work' && <Work task={task} full={full} files={files} />}
+      {at === 'work' && <Work task={task} full={full} files={files} code={code} planName={planName} />}
       {at === 'map' && (full?.map ? <Section title={task.kind === 'map' ? task.title : 'How it works, now and after this task'}><FlowMap key={full.updatedAt} map={full.map} /></Section> : <Loading />)}
-      {at === 'plan' && (full ? <Plan task={full} /> : <Loading />)}
+      {at === 'plan' && (full ? <Plan task={full} name={planName} /> : <Loading />)}
+      {at === 'files' && <Files task={task} changes={files} />}
+      {at === 'sources' && <Sources items={task.sources!} />}
       {at === 'changes' && (files ? <Changes files={files} /> : changes.error ? <p role="alert">{changes.error}</p> : <Loading />)}
       {at === 'artifacts' && <><Gallery>{task.artifacts.map((item) => <ArtifactCard key={item.slug} item={state.artifacts.items.find((other) => other.url === item.url) ?? { ...item, preview: null }} />)}</Gallery><p className="text-[13px] text-muted-foreground"><a className="underline underline-offset-4" href={`#/projects/${task.projectId}/artifacts`}>Add another one</a> from the project.</p></>}
     </Page>
@@ -83,7 +91,7 @@ export default function TaskPage({ id, tab = '' }: { id: string; tab?: string })
 }
 const Loading = () => <Section><div className="flex items-center gap-2 p-5 text-muted-foreground"><Spinner />Loading</div></Section>
 
-function Work({ task, full, files }: { task: Task; full?: FullTask; files?: ChangedFile[] }) {
+function Work({ task, full, files, code, planName }: { task: Task; full?: FullTask; files?: ChangedFile[]; code: boolean; planName: string }) {
   const { state, send } = useStore()
   const project = state.projects.find((item) => item.id === task.projectId)
   const questions = questionsOf(task)
@@ -107,6 +115,7 @@ function Work({ task, full, files }: { task: Task; full?: FullTask; files?: Chan
                   <>
                     <p className="leading-5 font-medium wrap-anywhere">{step.name}{runs.length > 0 && <span className="font-normal text-muted-foreground"> · {duration(workedMs(runs))}</span>}</p>
                     <p className="text-[13px] leading-5 text-muted-foreground wrap-anywhere">{stepSetup(step)}</p>
+                    <Tried task={task} step={step} tries={full?.tries ?? []} />
                   </>
                 )
               }}
@@ -114,16 +123,18 @@ function Work({ task, full, files }: { task: Task; full?: FullTask; files?: Chan
           </div>
         </Section>
       )}
+      {full?.tries?.length ? <LiveView task={task} tries={full.tries} comments={full.comments} /> : null}
       {task.heldBy && <Alert><AlertTitle>Waiting its turn</AlertTitle><AlertDescription>This task works in the same folder as “{task.heldBy}”, so it starts when that one is done. Turn on worktrees to let them run side by side.</AlertDescription></Alert>}
       {task.note && <Alert><AlertTitle>Good to know</AlertTitle><AlertDescription>{task.note}</AlertDescription></Alert>}
 
       <div className="flex flex-wrap items-start gap-4">
         <div className="flex min-w-0 flex-[1.9_1_480px] flex-col gap-4 max-sm:basis-full">
           {questions.map((run) => (
-            <Section key={run.id + run.askedAt} aria-label="Question from Claude">
+            <Section key={run.id + run.askedAt} id={run.question!.kind === 'ship' ? 'question' : undefined} aria-label={`Question from ${aiOf(task, run.step)}`}>
               <div className="p-5">
-                <div className="mb-3 flex flex-wrap items-center gap-2"><Chip tone="amber" dot>Claude has a question</Chip>{busy.length > 0 && <span className="text-[13px] text-muted-foreground">The rest goes on while you decide</span>}</div>
-                {run.question!.kind === 'plan' && <p className="mb-2"><a className="underline underline-offset-4" href={`#/tasks/${task.id}/plan`}>Read the plan</a>{task.hasMap && <> or <a className="underline underline-offset-4" href={`#/tasks/${task.id}/map`}>see it as a flow map</a></>}</p>}
+                <div className="mb-3 flex flex-wrap items-center gap-2"><Chip tone="amber" dot>{aiOf(task, run.step)} has a question</Chip>{busy.length > 0 && <span className="text-[13px] text-muted-foreground">The rest goes on while you decide</span>}</div>
+                {run.question!.kind === 'plan' && <p className="mb-2"><a className="underline underline-offset-4" href={`#/tasks/${task.id}/plan`}>Read the {planName.toLowerCase()}</a>{task.hasMap && <> or <a className="underline underline-offset-4" href={`#/tasks/${task.id}/map`}>see it as a flow map</a></>}</p>}
+                {!code && run.question!.kind === 'ship' && task.files && <p className="mb-2"><a className="underline underline-offset-4" href={`#/tasks/${task.id}/files`}>Read {task.files.length > 1 ? 'the files' : 'the document'} first</a></p>}
                 <QuestionForm task={task} run={run} />
               </div>
             </Section>
@@ -144,14 +155,14 @@ function Work({ task, full, files }: { task: Task; full?: FullTask; files?: Chan
             </Section>
           )}
 
-          {(visits.size > 0 || !task.runs.length) && <Section title="What happened so far" foot={active && round && <span>After round {round.max}, Claude stops and asks you what to do.</span>}>
+          {(visits.size > 0 || !task.runs.length) && <Section title="What happened so far" foot={active && round && <span>After round {round.max}, the task stops and asks you what to do.</span>}>
             {visits.size ? (
               <ol className="lined border-t">{[...visits].reverse().map(([key, runs]) => <Visit key={key} task={task} runs={runs} round={looped.has(runs[0].step) || runs[0].round > 0} />)}</ol>
-            ) : <Nothing>{task.status === 'upcoming' ? 'Not started yet. Press Start now when you are ready.' : task.status === 'dismissed' ? 'It was dismissed before it started.' : 'Claude is getting ready.'}</Nothing>}
+            ) : <Nothing>{task.status === 'upcoming' ? 'Not started yet. Press Start now when you are ready.' : task.status === 'dismissed' ? 'It was dismissed before it started.' : `${aiOf(task, task.step)} is getting ready.`}</Nothing>}
           </Section>}
 
           {task.kind === 'task' && full && (
-            <Section title="Comments" about={task.status === 'done' ? 'Something not right yet? Say what should be different.' : 'Tell Claude what to change or watch out for. It answers here.'}>
+            <Section title="Comments" about={task.status === 'done' ? 'Something not right yet? Say what should be different.' : 'Say what to change or watch out for. You get an answer here.'}>
               <div className="flex flex-col gap-5 border-t p-5">
                 {full.comments && <Thread task={task} items={full.comments} />}
                 {task.status !== 'dismissed' && <CommentBox task={task} />}
@@ -182,8 +193,9 @@ function Work({ task, full, files }: { task: Task; full?: FullTask; files?: Chan
               {full?.details && <div><dt className="text-muted-foreground">What you asked</dt><dd className="mt-1 text-sm wrap-anywhere whitespace-pre-wrap">{full.details}</dd></div>}
               <Info name="Agents and effort"><a className="underline underline-offset-4" href={`#/projects/${task.projectId}/factory`}>Project factory</a></Info>
               {project && Object.keys(project.links).length > 0 && <Info name="Related projects"><a className="underline underline-offset-4" href={`#/projects/${task.projectId}/related`}>{state.projects.filter((other) => project.links[other.id] && (!task.related || task.related.includes(other.id))).map((other) => `${other.name}, ${LEVEL[project.links[other.id].level].toLowerCase()}`).join('; ') || 'None for this task'}</a></Info>}
-              <Info name="Worktree">{task.worktree ? 'On, own copy of the code' : 'Off, works in the folder itself'}</Info>
-              {files && <Info name="Changed so far">{files.length ? <a className="underline underline-offset-4" href={`#/tasks/${task.id}/changes`}>{plural(files.length, 'file')}</a> : 'Nothing'}</Info>}
+              {!code && task.files && <Info name="Made so far"><a className="underline underline-offset-4" href={`#/tasks/${task.id}/files`}>{plural(task.files.length, 'file')}</a></Info>}
+              {code && <Info name="Worktree">{task.worktree ? 'On, own copy of the code' : 'Off, works in the folder itself'}</Info>}
+              {code && files && <Info name="Changed so far">{files.length ? <a className="underline underline-offset-4" href={`#/tasks/${task.id}/changes`}>{plural(files.length, 'file')}</a> : 'Nothing'}</Info>}
             </dl>
             {task.worktree && !active && (
               <div className="border-t bg-muted/55 px-5 py-3">
@@ -197,6 +209,20 @@ function Work({ task, full, files }: { task: Task; full?: FullTask; files?: Chan
   )
 }
 
+/** How trying it out goes, under the step that does it and the step that fixes what it found. */
+function Tried({ task, step, tries }: { task: Task; step: Step; tries: Try[] }) {
+  const last = tries.at(-1)
+  if (!last) return null
+  const found = (last.steps ?? last.checks ?? []).filter((part) => part.status === 'problem').length
+  const by = sentBack(task)
+  const [text, tone] = by?.id === last.step && task.step === step.id && found ? [`Fixing ${plural(found, 'problem')}`, 'text-tone-amber-fg']
+    : last.step !== step.id ? []
+      : !last.endedAt ? ['Trying it out', 'text-tone-blue-fg']
+        : found ? [`Found ${plural(found, 'problem')}`, 'text-tone-red-fg']
+          : (last.steps ?? last.checks ?? []).every((part) => part.status === 'pass') ? ['All checks passed', 'text-tone-green-fg'] : []
+  return text ? <p className={cn('text-[13px] leading-5 font-medium', tone)}>{text}</p> : null
+}
+
 function Info({ name, children }: { name: string; children: ReactNode }) {
   return <div className="flex flex-wrap justify-between gap-x-4 gap-y-1"><dt className="text-muted-foreground">{name}</dt><dd className="wrap-anywhere">{children}</dd></div>
 }
@@ -204,7 +230,7 @@ function Info({ name, children }: { name: string; children: ReactNode }) {
 function Visit({ task, runs, round }: { task: Task; runs: Run[]; round: boolean }) {
   const { projectName } = useStore()
   const step = task.steps.find((item) => item.id === runs[0].step)
-  const Icon = stepIcon(runs[0].kind)
+  const Icon = stepIcon({ id: runs[0].step, kind: runs[0].kind })
   const log = (run: Run) => run.startedAt && !run.childId && <Log run={run} />
   return (
     <li className="flex items-start gap-3 px-5 py-3">
@@ -231,7 +257,7 @@ function Log({ run }: { run: Run }) {
   const { data } = useRead<{ at: string; text: string }[]>(open ? `/runs/${run.id}/log` : '', run.activity)
   return (
     <>
-      <Button variant="ghost" size="sm" className="-mr-3 text-muted-foreground" onClick={() => setOpen(true)}><ListIcon /><span className="max-sm:sr-only">What Claude did</span></Button>
+      <Button variant="ghost" size="sm" className="-mr-3 text-muted-foreground" onClick={() => setOpen(true)}><ListIcon /><span className="max-sm:sr-only">What happened</span></Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="flex max-h-[85svh] flex-col sm:max-w-3xl">
           <DialogTitle>{run.title}</DialogTitle>
@@ -246,13 +272,13 @@ function Log({ run }: { run: Run }) {
   )
 }
 
-function Plan({ task }: { task: FullTask }) {
+function Plan({ task, name }: { task: FullTask; name: string }) {
   const agreed = task.runs.flatMap((run) => (run.kind === 'plan' ? run.answers : [])).at(-1)
   const waiting = task.runs.some((run) => run.question?.kind === 'plan')
   return (
     <Section>
       <div className="flex flex-col gap-5 p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">The plan</h2>{waiting ? <Chip tone="amber" dot>Waiting for your OK</Chip> : agreed && <Chip tone="green" dot>You agreed at {clock(agreed.at)}</Chip>}</div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">{name}</h2>{waiting ? <Chip tone="amber" dot>Waiting for your OK</Chip> : agreed && <Chip tone="green" dot>You agreed at {clock(agreed.at)}</Chip>}</div>
         <div className="max-w-[68ch]"><Markdown text={task.plan} /></div>
         <div className="flex flex-wrap gap-2">
           {waiting && <Button asChild><a href={`#/tasks/${task.id}/work`}>Answer</a></Button>}

@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { HOME, SPACES, claudeDir, readServer, saveServer } from './home.mjs'
-import { EFFORTS, LEVELS, MODELS, MORE_STEPS, accountOf, accountsInUse, cleanFactory, cleanTags, factoryFor, firstLevel, getConfig, getTask, line, listTasks, load, newId, overrideFactory, readLog, saveConfig, savedChanges } from './store.mjs'
+import { EFFORTS, LEVELS, MODELS, MORE_STEPS, OWN, PROVIDERS, WORK_STEPS, accountOf, accountsInUse, cleanFactory, cleanTags, factoryFor, firstLevel, getConfig, getTask, line, listTasks, load, newId, overrideFactory, readLog, saveConfig, savedChanges } from './store.mjs'
 import { knownFolders, pickFolder, projectContext, readContextFile, userAgents, watchProject } from './project.mjs'
 import { addSchedule, changeSchedule, getCloud, getSchedules, removeSchedule, runDue, syncCloud } from './schedules.mjs'
 import { artifactPage, listArtifacts, scanArtifacts } from './artifacts.mjs'
@@ -14,14 +14,17 @@ import { listNotes, machine, noteFolders, notesFolder, notify, obsidianVaults } 
 import { createFactory } from './factory.mjs'
 import { createChats } from './chats.mjs'
 import { linkCopy, openLink } from './links.mjs'
+import { showFile } from './reading.mjs'
+import { openFile } from './run.mjs'
 import { STANDARD_KINDS, addStandards, changeStandard, getStandards, readStandards, removeStandard } from './standards.mjs'
 import { cleanDesign, getDesigns, readDesign, moveDesign, removeDesign, saveDesign, syncDesigns } from './designs.mjs'
 import { clearRows, lookForSpace, openTrash, storage, trashName } from './storage.mjs'
 import { chooseJira, finishJira, jiraAccount, jiraProjects, jiraSites, jiraSync, signInToJira, signOutOfJira, syncJira } from './jira.mjs'
 import { toAsk } from './next.mjs'
-import { claudeAccount, runClaude, signIn, signOut, signingIn, stopSignIn } from './claude.mjs'
+import { AI, runAI } from './providers.mjs'
 import { keepLogin, setStartAtLogin, startsAtLogin } from './login.mjs'
 import { joinsChats, setJoinChats } from './hooks.mjs'
+import { answerMcp } from './mcp.mjs'
 
 const DIST = path.join(import.meta.dirname, 'dist')
 const { version } = JSON.parse(fs.readFileSync(new URL('package.json', import.meta.url)))
@@ -42,10 +45,10 @@ function changed() {
 }
 
 const factory = createFactory({
-  runClaude, changed, notify,
+  runAI, changed, notify,
   drawArtifacts: () => syncArtifacts(changed).catch((error) => console.error(new Date().toISOString(), error.message)).finally(changed),
 })
-const chats = createChats({ runClaude, factory, notify })
+const chats = createChats({ runAI, factory, notify })
 
 const watchers = new Map()
 const filesAt = new Map() // when a file that the Context page shows last changed, per folder
@@ -76,11 +79,23 @@ const spaceNamed = (id) => {
   if (!SPACES.includes(id)) throw new Error('Choose Work or Personal.')
   return id
 }
-// The settings of one side, with the Claude account it works with.
-async function spaceOf(config, id) {
-  const account = accountOf(config, id)
-  return { ...config.spaces[id], folder: claudeDir(id), agents: userAgents(account), signingIn: signingIn(id), claude: await claudeAccount(account), jira: jiraAccount(id), asking: toAsk(config, id)?.id ?? '' }
+const providerNamed = (id = 'claude') => {
+  if (!PROVIDERS.includes(id)) throw new Error('Choose Claude, OpenAI or Google.')
+  return id
 }
+// The first look at an account can take a while. The page does not wait long for it, it gets the answer as soon as that is there.
+function soon(check) {
+  const { promise, resolve } = Promise.withResolvers()
+  const late = setTimeout(() => (resolve({ installed: true, signedIn: false, plan: '', email: '', checking: true }), check.then(changed)), 2500)
+  check.then((value) => (clearTimeout(late), resolve(value)))
+  return promise
+}
+// The settings of one side, with the accounts it works with.
+async function spaceOf(config, id) {
+  const ai = PROVIDERS.map(async (name) => [name, { ...(await soon(AI[name].account(accountOf(config, id, name)))), own: Boolean(accountOf(config, id, name)), signingIn: AI[name].signingIn(id) }])
+  return { ...config.spaces[id], folder: claudeDir(id), agents: userAgents(accountOf(config, id)), ai: Object.fromEntries(await Promise.all(ai)), jira: jiraAccount(id), asking: toAsk(config, id)?.id ?? '' }
+}
+const checkAccounts = (fresh) => Promise.all(PROVIDERS.flatMap((name) => accountsInUse(getConfig(), name).map((account) => AI[name].account(account, fresh))))
 const syncProject = (id) => syncJira(id, { factory, changed })
 async function syncAllJira() {
   for (const { id, jira, space } of getConfig().projects)
@@ -96,13 +111,13 @@ const routes = {
   'GET /api/state': async () => {
     const config = getConfig()
     return {
-      version, home: HOME, startAtLogin: startsAtLogin(), joinChats: joinsChats(), options: { steps: MORE_STEPS, models: MODELS, efforts: EFFORTS },
+      version, home: HOME, startAtLogin: startsAtLogin(), joinChats: joinsChats(), options: { steps: MORE_STEPS, works: WORK_STEPS, models: MODELS, efforts: EFFORTS },
       spaces: { work: await spaceOf(config, 'work'), personal: await spaceOf(config, 'personal') },
       claudeAi: config.claudeAi, obsidian: { ...config.obsidian, vaults: obsidianVaults() },
       projects: config.projects.map((project) => ({ artifacts: [], ...project, jiraSync: jiraSync(project.id), factory: factoryFor(config, project), busy: factory.busyIn(project.id), filesAt: filesAt.get(project.path) ?? 0, missing: !fs.existsSync(project.path) })),
       // The plan, the flow and the full instructions are only sent with the task itself.
-      tasks: listTasks().filter((task) => config.projects.some((project) => project.id === task.projectId)).map(({ map, plan, subtasks, base, details, found, comments = [], ...task }) => ({
-        ...task, comments: comments.length, hasMap: Boolean(map), hasPlan: Boolean(plan),
+      tasks: listTasks().filter((task) => config.projects.some((project) => project.id === task.projectId)).map(({ map, plan, subtasks, base, details, found, tries = [], comments = [], ...task }) => ({
+        ...task, live: factory.views.state(task.id), trying: tries.some((item) => !item.endedAt), comments: comments.length, hasMap: Boolean(map), hasPlan: Boolean(plan),
         runs: task.runs.map(({ details, next, ...run }) => ({ ...run, activity: factory.activity(run.id) })),
       })),
       schedules: getSchedules(), cloud: getCloud(), artifacts: { ...listArtifacts(), syncing: syncProgress() }, machine: await machine(), storage: storage(), trashName: trashName(),
@@ -112,25 +127,30 @@ const routes = {
   'PATCH /api/spaces/:id': ({ id, body }) =>
     configChange((config) => {
       const space = config.spaces[spaceNamed(id)]
-      if (body.factory) Object.assign(space.factory, cleanFactory(body.factory))
+      const { works, ...factory } = cleanFactory(body.factory ?? {})
+      Object.assign(space.factory, factory)
+      Object.assign(space.factory.works, works)
       if (['none', 'look'].includes(body.relatedStart)) space.relatedStart = body.relatedStart
       if (body.askToStart !== undefined) space.askToStart = Boolean(body.askToStart)
+      if (PROVIDERS.includes(body.provider)) space.provider = body.provider
     }),
-  // The person signs in on Claude's own page in the browser. Until that is done, nothing changes here.
-  'POST /api/spaces/:id/sign-in': async ({ id }) => {
+  // The person signs in on the page of Claude, OpenAI or Google in the browser. Until that is done, nothing changes here.
+  'POST /api/spaces/:id/sign-in': async ({ id, body }) => {
+    const provider = providerNamed(body.provider)
+    const take = () => configChange((config) => void (OWN[provider] && (config.spaces[id][OWN[provider]] = true)))
     // Already done in a terminal: then only take it.
-    if ((await claudeAccount(spaceNamed(id), true)).signedIn) return configChange((config) => void (config.spaces[id].ownAccount = true))
-    signIn(id)
-      .then((done) => done && configChange((config) => void (config.spaces[id].ownAccount = true)))
+    if ((await AI[provider].account(OWN[provider] ? spaceNamed(id) : '', true)).signedIn) return take()
+    AI[provider].signIn(id).then((done) => done && take())
       .catch((error) => console.error(new Date().toISOString(), error.message)).finally(changed)
     changed()
   },
-  'POST /api/spaces/:id/stop-sign-in': ({ id }) => void stopSignIn(spaceNamed(id)),
-  // Back to the account that Claude Code uses on this computer.
-  'POST /api/spaces/:id/sign-out': async ({ id }) => {
-    if (getConfig().projects.some((project) => project.space === spaceNamed(id) && isBusy(project))) throw new Error('Claude is working with this account. Wait until it is done, or stop it first.')
-    await signOut(id)
-    configChange((config) => void (config.spaces[id].ownAccount = false))
+  'POST /api/spaces/:id/stop-sign-in': ({ id, body }) => void AI[providerNamed(body.provider)].stopSignIn(spaceNamed(id)),
+  // Back to the account that the program uses on this computer. Google's has only that one, for both sides.
+  'POST /api/spaces/:id/sign-out': async ({ id, body }) => {
+    const provider = providerNamed(body.provider)
+    if (getConfig().projects.some((project) => (project.space === spaceNamed(id) || !OWN[provider]) && isBusy(project))) throw new Error('Work is going on with this account. Wait until it is done, or stop it first.')
+    await AI[provider].signOut(id)
+    configChange((config) => void (OWN[provider] && (config.spaces[id][OWN[provider]] = false)))
   },
   // Jira: one account for each side. The person signs in on Atlassian's own page, and that comes back to /jira/callback.
   'POST /api/spaces/:id/jira/sign-in': ({ id }) => signInToJira(spaceNamed(id), port),
@@ -152,7 +172,7 @@ const routes = {
       project.autoPlans = (project.autoPlans ?? []).filter((other) => other !== name)
       if (name && body.auto) project.autoPlans.push(name)
     }),
-  'POST /api/claude/check': async () => (await Promise.all(accountsInUse(getConfig()).map((account) => claudeAccount(account, true))), changed()),
+  'POST /api/ai/check': async () => (await checkAccounts(true), changed()),
 
   'GET /api/folders': () => knownFolders(getConfig().projects.map((project) => project.path)),
   'POST /api/folders/pick': async () => ({ path: await pickFolder() }),
@@ -179,6 +199,7 @@ const routes = {
       if (body.tags) project.tags = cleanTags(body.tags)
       if (body.tagsOff) project.tagsOff = cleanTags(body.tagsOff)
       if (body.notes !== undefined) project.notes = noteFolders(config.obsidian.vault).includes(body.notes) ? body.notes : ''
+      if (body.testServers) project.testServers = (project.testServers ?? []).filter((server) => body.testServers.includes(server)) // new ones only come from a question
       if (body.standardsOff) project.standardsOff = cleanTags(body.standardsOff)
       if (body.design !== undefined) project.design = getDesigns().some((item) => item.id === body.design) ? body.design : ''
       if (body.overrides) project.overrides = overrideFactory(config.spaces[project.space].factory, project.overrides, cleanFactory(body.overrides, true))
@@ -261,6 +282,9 @@ const routes = {
     return task
   },
   'GET /api/tasks/:id/changes': async ({ id }) => ({ files: (await factory.changes(id)) ?? savedChanges(id) ?? [] }),
+  // The document that a task made, and the other files.
+  'GET /api/tasks/:id/files/:at': ({ id, at }) => showFile(factory.file(id, at)),
+  'POST /api/tasks/:id/files/:at/open': ({ id, at }) => openFile(factory.file(id, at)),
   'DELETE /api/tasks/:id': ({ id }) => {
     const { jira, projectId } = getTask(id) ?? {}
     factory.remove(id)
@@ -276,6 +300,9 @@ const routes = {
   'POST /api/tasks/:id/stop': ({ id }) => factory.stop(id),
   'POST /api/tasks/:id/answer': ({ id, body }) => factory.answer(id, body.runId, body.text),
   'POST /api/tasks/:id/comment': ({ id, body }) => factory.comment(id, body),
+  // The live view: pause, take over, press, type, open it again.
+  'POST /api/tasks/:id/live': ({ id, body }) => factory.views.act(id, body),
+  'GET /api/tasks/:id/tries/:at/file': ({ id, at }) => factory.views.copy(id, at),
   'POST /api/tasks/:id/remove-worktree': ({ id }) => factory.removeWorktree(id),
   'GET /api/runs/:id/log': ({ id }) => readLog(id),
 
@@ -309,6 +336,7 @@ const table = Object.entries(routes).map(([route, handler]) => {
 
 // ---- http ----------------------------------------------------------------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json' }
+const FILE_TYPES = { '.html': TYPES['.html'], '.htm': TYPES['.html'], '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' }
 const send = (response, status, body, headers = {}) => {
   response.writeHead(status, { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', ...headers })
   response.end(body)
@@ -350,12 +378,15 @@ const server = http.createServer(async (request, response) => {
       'Content-Type': TYPES['.html'], 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'Cache-Control': 'no-store',
     })
   }
+  // An AI that works for Orkovo right now. The end of the address is its key.
+  const token = url.pathname.match(/^\/mcp\/([0-9a-f]{48})$/)?.[1]
+  if (token) return answerMcp(request, response, { views: factory.views, token, body: () => readBody(request, 1e6) })
   const cookie = request.headers.cookie?.match(new RegExp(`(?:^|; )orkovo_${port}=([0-9a-f]+)`))?.[1]
   if (!same(cookie)) return send(response, 401, 'Open the Orkovo app. This browser is not signed in to it.')
   // Other sites, and artifact previews, must not be able to use the page's sign-in.
   const site = request.headers['sec-fetch-site']
   const origin = request.headers.origin
-  if (url.pathname.startsWith('/api/') && ((site && site !== 'same-origin') || (origin && origin !== url.origin))) return send(response, 403, 'Forbidden')
+  if (/^\/(api|live)\//.test(url.pathname) && ((site && site !== 'same-origin') || (origin && origin !== url.origin))) return send(response, 403, 'Forbidden')
 
   try {
     if (url.pathname === '/api/events') {
@@ -381,11 +412,30 @@ const server = http.createServer(async (request, response) => {
         'Content-Security-Policy': "sandbox allow-scripts; default-src 'unsafe-inline' 'unsafe-eval' data: blob: https://cdnjs.cloudflare.com https://fonts.googleapis.com https://fonts.gstatic.com; connect-src 'none'; form-action 'none'",
       })
     }
+    // The live view as pictures: the newest one of what is open, or one that was kept.
+    const [, seen, kind, name] = url.pathname.match(/^\/live\/([\w-]+)\/(picture|\w+)\/([\w-]+)$/) ?? []
+    if (seen) {
+      const type = (data) => ({ 'Content-Type': data[0] === 0x89 ? 'image/png' : 'image/jpeg' })
+      if (kind === 'picture') {
+        const next = await factory.views.picture(seen, name, Number(url.searchParams.get('after')) || 0)
+        return next ? send(response, 200, next.data, { ...type(next.data), 'X-Picture': String(next.n), 'Cache-Control': 'no-store' }) : send(response, 204, '')
+      }
+      const kept = factory.views.shot(seen, kind, name)
+      return kept ? send(response, 200, kept, { ...type(kept), 'Cache-Control': 'private, max-age=31536000, immutable' }) : send(response, 404, 'That picture is gone.')
+    }
     const [, chat, at] = url.pathname.match(/^\/picture\/([\w-]+)\/(.+)$/) ?? []
     if (chat) {
       const picture = chats.picture(chat, decodeURIComponent(at))
       // A line of a chat never changes.
       return picture ? send(response, 200, picture.data, { 'Content-Type': picture.type, 'Cache-Control': 'private, max-age=31536000, immutable' }) : send(response, 404, 'That picture is gone.')
+    }
+    const [, made, which] = url.pathname.match(/^\/file\/([\w-]+)\/(\d+)$/) ?? []
+    if (made) {
+      const file = factory.file(made, which)
+      const type = FILE_TYPES[path.extname(file).toLowerCase()]
+      if (!type) return send(response, 404, 'This kind of file is not shown here.')
+      // An AI wrote it: no scripts, no access to Orkovo, and nothing from the internet.
+      return send(response, 200, fs.readFileSync(file), { 'Content-Type': type, 'Cache-Control': 'no-cache', ...(type.startsWith('text/html') && { 'Content-Security-Policy': "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:" }) })
     }
     const copy = url.pathname.match(/^\/copy\/([\w-]+)$/)?.[1]
     if (copy) {
@@ -432,10 +482,11 @@ server.on('error', (error) => {
 })
 server.on('listening', () => {
   saveServer({ port, key, pid: process.pid })
+  factory.views.base = `http://127.0.0.1:${port}`
   startNextTime()
   watchAll()
   factory.recover()
-  for (const account of accountsInUse(getConfig())) claudeAccount(account)
+  checkAccounts()
 
   const due = () => {
     try {
@@ -443,7 +494,7 @@ server.on('listening', () => {
         remind: (item) => notify('Reminder', item.title),
         startTask: (item) => {
           try {
-            factory.add({ projectId: item.projectId, title: item.title, start: true })
+            factory.add({ projectId: item.projectId, title: item.title, work: item.work, start: true })
           } catch (error) {
             notify('A schedule could not run', `${item.title}: ${error.message}`)
           }

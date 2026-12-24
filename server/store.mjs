@@ -67,6 +67,11 @@ export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 export const MODELS = ['', 'haiku', 'sonnet', 'opus', 'fable']
 export const PERMISSIONS = ['manual', 'acceptEdits', 'auto']
 export const LEVELS = ['none', 'look', 'change']
+// Who can do a step or a chat. One that names nobody is Claude's.
+export const NAMES = { claude: 'Claude', openai: 'OpenAI', google: 'Google' }
+export const PROVIDERS = Object.keys(NAMES)
+// What a task can be about. Each has steps of its own.
+export const WORKS = ['code', 'document', 'research', 'other']
 
 const step = (id, kind, name, about, effort, back = '') => ({ id, kind, name, about, agent: '', model: '', effort, back, max: 3, must: '' })
 const FIRST_STEPS = [
@@ -83,6 +88,26 @@ export const MORE_STEPS = [
   step('security', 'security', 'Security check', 'Looks for ways in and leaked passwords', 'max', 'build'),
   step('docs', 'docs', 'Write the docs', 'Updates the README and the notes', 'medium'),
 ]
+// The first steps for work that is not code.
+export const WORK_STEPS = {
+  document: [
+    step('outline', 'plan', 'Outline', 'Reads what is there and says what goes in it. You agree first', 'xhigh'),
+    step('write', 'build', 'Write', 'Writes it in your project folder', 'high'),
+    step('review', 'review', 'Review', 'Checks the facts against their sources, and how it reads', 'xhigh', 'write'),
+    step('finish', 'ship', 'Finish', 'Asks you where to save it', 'medium'),
+  ],
+  research: [
+    step('questions', 'plan', 'Questions', 'Says what to find out. You agree first', 'xhigh'),
+    step('research', 'build', 'Research', 'Finds the answers and keeps every source', 'high'),
+    step('check', 'review', 'Check', 'Opens every source and sees if it says so', 'xhigh', 'research'),
+    step('report', 'build', 'Report', 'Writes the answer with its sources, in one file in the project folder', 'high'),
+  ],
+  other: [
+    step('plan', 'plan', 'Plan', 'Says what it will do. You agree first', 'high'),
+    step('do', 'build', 'Do', 'Does the work', 'high'),
+    step('check', 'review', 'Check', 'Checks the result against what you asked', 'high', 'do'),
+  ],
+}
 const FACTORY = { steps: FIRST_STEPS, maxSubagents: 3, worktrees: false, approvePlan: true, permissions: 'auto' }
 const START = {
   obsidian: { on: false, vault: '', savePlans: true },
@@ -93,14 +118,20 @@ export function getConfig() {
   // Until 0.1.8 there was one factory for all projects, so both sides start with that one.
   const { factory = FACTORY, relatedStart = 'look', ...config } = { ...structuredClone(START), ...load('config', {}) }
   config.spaces ??= Object.fromEntries(SPACES.map((space) => [space, structuredClone({ factory, relatedStart, ownAccount: false })]))
-  for (const space of SPACES) config.spaces[space].askToStart ??= true
+  for (const space of SPACES) {
+    config.spaces[space].askToStart ??= true
+    config.spaces[space].provider ??= 'claude'
+    config.spaces[space].factory.works = { ...structuredClone(WORK_STEPS), ...config.spaces[space].factory.works }
+  }
   for (const project of config.projects) project.space ??= project.tags.some((tag) => /^personal$/i.test(tag)) ? 'personal' : 'work'
   return config
 }
-/** The Claude account that a side works with. */
-// What belongs to the whole computer has no side, and uses the account Claude Code is signed in with.
-export const accountOf = (config, space) => (config.spaces[space]?.ownAccount ? space : '')
-export const accountsInUse = (config) => [...new Set(SPACES.map((space) => accountOf(config, space)))]
+// What says that a side has an account of its own. Google's program knows only one for the whole computer.
+export const OWN = { claude: 'ownAccount', openai: 'ownOpenai' }
+/** The account that a side works with. */
+// What belongs to the whole computer has no side, and uses the account that the program is signed in with there.
+export const accountOf = (config, space, provider = 'claude') => (config.spaces[space]?.[OWN[provider]] ? space : '')
+export const accountsInUse = (config, provider) => [...new Set(SPACES.map((space) => accountOf(config, space, provider)))]
 
 const shared = (a, b) => a.tags.filter((tag) => b.tags.includes(tag) && !a.tagsOff?.includes(tag) && !b.tagsOff?.includes(tag))
 // Between Work and Personal nothing is open until the person says so.
@@ -120,31 +151,55 @@ export function saveConfig(config) {
 }
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-// A project follows the factory of its side, Work or Personal, until it sets its own value. A step is overridden whole.
-export function factoryFor(config, project) {
-  const { factory } = config.spaces[project.space]
-  const { steps: own = {}, order, ...limits } = project.overrides ?? {}
-  const all = new Map(factory.steps.map((item) => [item.id, item]))
+/** The steps of a factory for one kind of work. */
+export const stepsFor = (factory, work = 'code') => factory.works[work] ?? factory.steps
+
+// The steps of a side with those of a project over them. A step is overridden whole.
+function mixSteps(base, { steps: own = {}, order } = {}) {
+  const all = new Map(base.map((item) => [item.id, item]))
   const ids = order ?? [...all.keys()]
   for (const item of Object.values(own)) all.set(item.id, item)
   const steps = ids.filter((id) => all.has(id)).map((id) => all.get(id))
   // The step it went back to may have been removed since.
   const back = steps.map((item, at) => (steps.slice(0, at).some((other) => other.id === item.back) ? item : { ...item, back: '' }))
-  return { ...factory, ...limits, steps: back.length ? back : factory.steps }
+  return back.length ? back : base
+}
+function ownSteps(base, steps) {
+  const own = steps.filter((item) => !same(item, base.find((other) => other.id === item.id)))
+  const ids = steps.map((item) => item.id)
+  return {
+    ...(own.length && { steps: Object.fromEntries(own.map((item) => [item.id, item])) }),
+    ...(!same(ids, base.map((item) => item.id)) && { order: ids }),
+  }
+}
+
+// A project follows the factory of its side, Work or Personal, until it sets its own value.
+export function factoryFor(config, project) {
+  const { factory } = config.spaces[project.space]
+  const { steps, order, works = {}, ...limits } = project.overrides ?? {}
+  return {
+    ...factory, ...limits, steps: mixSteps(factory.steps, { steps, order }),
+    works: Object.fromEntries(Object.entries(factory.works).map(([work, base]) => [work, mixSteps(base, works[work])])),
+  }
 }
 
 // Saves only what differs from the factory of its side, so the rest keeps following it. null means "follow it again".
 export function overrideFactory(factory, current = {}, patch) {
-  const { steps, ...limits } = patch
+  const { steps, works, ...limits } = patch
   const next = { ...current, ...limits }
   for (const key of Object.keys(next)) if (next[key] === null) delete next[key]
   if (steps !== undefined) {
-    const base = factory.steps
-    const own = (steps ?? []).filter((item) => !same(item, base.find((other) => other.id === item.id)))
     delete next.steps
     delete next.order
-    if (own.length) next.steps = Object.fromEntries(own.map((item) => [item.id, item]))
-    if (steps && !same(steps.map((item) => item.id), base.map((item) => item.id))) next.order = steps.map((item) => item.id)
+    Object.assign(next, steps && ownSteps(factory.steps, steps))
+  }
+  if (works) {
+    next.works = { ...next.works }
+    for (const [work, list] of Object.entries(works)) {
+      next.works[work] = list ? ownSteps(factory.works[work], list) : {}
+      if (!Object.keys(next.works[work]).length) delete next.works[work]
+    }
+    if (!Object.keys(next.works).length) delete next.works
   }
   return next
 }
@@ -157,20 +212,27 @@ const within = (value, low, high) => Math.min(high, Math.max(low, Math.round(Num
 export const line = (value, length) => String(value ?? '').trim().slice(0, length)
 export const cleanTags = (tags) => [...new Set((Array.isArray(tags) ? tags : []).map((tag) => line(tag, 40)).filter(Boolean))].slice(0, 20)
 
+/** The other providers name their own models. The name becomes a command argument, so it can't start with a dash. */
+export const cleanModel = (name) => (/^(?!-)[\w.\-:/]{0,80}$/.test(name ?? '') ? (name ?? '') : '')
+
 function cleanSteps(input) {
   if (!Array.isArray(input) || !input.length || input.length > 15) throw new Error('A factory needs between 1 and 15 steps.')
   const seen = []
   return input.map((item) => {
     if (!/^[\w-]{1,40}$/.test(item?.id ?? '') || seen.includes(item.id)) throw new Error('Two steps have the same id.')
     const kind = oneOf(item.kind, KINDS, 'Step')
+    const provider = oneOf(item.provider ?? 'claude', PROVIDERS, 'Provider')
+    const claude = provider === 'claude'
     const clean = {
       id: item.id, kind, name: line(item.name, 60) || 'Step', about: line(item.about, 2000),
       // An agent name becomes a command argument, so it can't start with a dash.
-      agent: /^(?!-)[\w:.\- ]{0,120}$/.test(item.agent ?? '') ? (item.agent ?? '') : '',
-      model: oneOf(item.model ?? '', MODELS, 'Model'), effort: oneOf(item.effort, EFFORTS, 'Effort'),
+      agent: claude && /^(?!-)[\w:.\- ]{0,120}$/.test(item.agent ?? '') ? (item.agent ?? '') : '',
+      model: claude ? oneOf(item.model ?? '', MODELS, 'Model') : cleanModel(item.model),
+      effort: oneOf(item.effort, provider === 'openai' ? [...EFFORTS, 'ultra'] : EFFORTS, 'Effort'),
       // Work can only go back to a step that comes before this one.
       back: seen.includes(item.back) ? item.back : '',
       max: within(item.max, 2, 9), must: line(item.must, 300),
+      ...(!claude && { provider }),
     }
     seen.push(item.id)
     return clean
@@ -181,6 +243,7 @@ function cleanSteps(input) {
 export function cleanFactory(input, forProject = false) {
   const checks = {
     steps: cleanSteps,
+    works: (value) => Object.fromEntries(Object.entries(value).filter(([work]) => work in WORK_STEPS).map(([work, steps]) => [work, steps === null && forProject ? null : cleanSteps(steps)])),
     maxSubagents: (value) => within(value, 1, 20),
     worktrees: Boolean,
     approvePlan: Boolean,

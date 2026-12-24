@@ -4,7 +4,7 @@ import { useClock } from '@/components/bits'
 import { loopTarget } from '@/components/step-flow'
 import { columnsOf, type Column } from '@/components/task-board'
 import { TaskLink } from '@/components/task-list'
-import type { Project, Step, Task } from '@/lib/api'
+import type { Step, Task } from '@/lib/api'
 import { activityOf, ago, plural, questionsOf, roundOf, statusOf, type Status } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -20,10 +20,9 @@ function look({ id, tasks }: Column): { tone: '' | 'answer' | 'failed' | 'now'; 
 }
 
 /** The factory as a flow: every step is a box with the number of tasks in it, and the tasks hang under it. */
-export function TaskFlow({ project, tasks, onOpen, onStep }: { project: Project; tasks: Task[]; onOpen: (id: string) => void; onStep: (id: string) => void }) {
+export function TaskFlow({ steps, tasks, onOpen, onStep }: { steps: Step[]; tasks: Task[]; onOpen: (id: string) => void; onStep: (id: string) => void }) {
   useClock(tasks.some((task) => task.status === 'active'))
-  const columns = columnsOf(project, tasks)
-  const { steps } = project.factory
+  const columns = columnsOf(steps, tasks)
   const at = (step?: Step) => columns.findIndex((column) => column.step === step)
   const loops = steps
     .flatMap((step) => { const target = loopTarget(steps, step); return target ? [{ step, from: at(target), to: at(step) }] : [] })

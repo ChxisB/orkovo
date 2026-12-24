@@ -5,14 +5,15 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { HOME, WAITING, accountEnv, claudeAccounts, claudeDir, file } from './home.mjs'
 import { joinsChats } from './hooks.mjs'
-import { CHOICE, fences, relatedTo } from './factory.mjs'
+import { CHOICE, fences, forOthers, providerOf, relatedTo } from './factory.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
+import { CHATS, chatFile } from './accounts.mjs'
 import { describe } from './claude.mjs'
 import { notesFolder } from './machine.mjs'
 import { bringChat, sessionsFolder } from './project.mjs'
 import { COMMENTS, TASK_STEP, chatNotes } from './prompts.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
-import { accountOf, accountsInUse, factoryFor, getConfig, listTasks, load, newId, save } from './store.mjs'
+import { NAMES, PROVIDERS, accountOf, accountsInUse, factoryFor, getConfig, listTasks, load, newId, save } from './store.mjs'
 import { FILES, STOPPED, aboutChat, addedFrom, addedPicture, firstLine, firstWords, inside, itemsOf, pageRows, pageStart, pictureAt, readBytes, rowsSince } from './transcript.mjs'
 
 const TREES = path.join(HOME, 'worktrees')
@@ -92,7 +93,7 @@ function about(target, { size, mtimeMs }) {
 
 const same = (a, b) => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim()
 
-export function createChats({ runClaude, factory, notify }) {
+export function createChats({ runAI, factory, notify }) {
   const here = new Map() // chat id -> a chat that Orkovo ran since it started: { running, project, cwd, title, text, question, … }
   const sent = new Map() // chat id -> messages that are not in the saved chat yet
   // Messages that were still waiting when Orkovo closed.
@@ -111,7 +112,7 @@ export function createChats({ runClaude, factory, notify }) {
     const { projects } = config
     const open = openElsewhere()
     const mine = load('chats', {})
-    const runs = new Map(listTasks().flatMap((task) => task.runs.filter((run) => run.sessionId).map((run) => [run.sessionId, { task, run }])))
+    const runs = new Map(listTasks().flatMap((task) => task.runs.filter((run) => run.sessionId).map((run) => [run.chat ?? run.sessionId, { task, run }])))
     const chats = new Map()
 
     const add = (id, project, cwd, account, target, stat, seen) => {
@@ -121,6 +122,7 @@ export function createChats({ runClaude, factory, notify }) {
       const own = here.get(id)
       const away = own?.running ? null : open.get(id)
       const busy = run && ['running', 'waiting'].includes(run.status)
+      const provider = own?.provider ?? (task ? providerOf(task, run.step) : mine[id]?.provider ?? 'claude')
       const title = task ? [task.title, run.title].filter((part, at, both) => part && both.indexOf(part) === at).join(': ') : seen?.title || mine[id]?.title || seen?.first
       if (!title || (!task && title.startsWith(TASK_STEP.slice(0, 40)))) return // empty, or a step of a task that was removed
       if (target) saved.set(id, target)
@@ -130,9 +132,10 @@ export function createChats({ runClaude, factory, notify }) {
         state: own?.running ? (own.question ? 'ask' : 'work') : busy ? (run.question ? 'ask' : 'work') : away?.state ?? 'done',
         at: new Date(stat?.mtimeMs ?? own.at).toISOString(),
         ...(away?.synced && { synced: true }),
+        ...(provider !== 'claude' && { provider }),
         ...(task && { task: { id: task.id, title: task.title } }),
         // Only for this file, the page never gets it.
-        inner: { target, size: stat?.size ?? 0, cwd, project, account, away, run: busy ? run : null, taskId: task?.id, brief: run?.title, copyOf: mine[id]?.copyOf, copiedAt: mine[id]?.at },
+        inner: { provider, thread: mine[id]?.thread ?? run?.sessionId, target, size: stat?.size ?? 0, cwd, project, account, away, run: busy ? run : null, taskId: task?.id, brief: run?.title, copyOf: mine[id]?.copyOf, copiedAt: mine[id]?.at },
       })
     }
 
@@ -155,7 +158,14 @@ export function createChats({ runClaude, factory, notify }) {
         }
       }
     }
-    // Just started, or it never came to a start: Claude has saved nothing yet.
+    // Chats with OpenAI and Google, which Orkovo writes down itself.
+    for (const project of projects)
+      for (const name of names(path.join(CHATS, project.id))) {
+        const target = path.join(CHATS, project.id, name)
+        const stat = fs.statSync(target)
+        add(name.slice(0, -6), project, project.path, undefined, target, stat, about(target, stat))
+      }
+    // Just started, or it never came to a start: nothing is saved yet.
     for (const [id, own] of here) if (!chats.has(id) && projects.some((project) => project.id === own.project.id)) add(id, own.project, own.cwd, own.account)
     return chats
   }
@@ -244,15 +254,15 @@ export function createChats({ runClaude, factory, notify }) {
   }
 
   // ---- Claude's questions -------------------------------------------------------
-  function questionFor({ tool_name: name, input }, cwd) {
+  function questionFor({ tool_name: name, input }, cwd, who) {
     const id = newId()
     if (name === 'AskUserQuestion') return { id, kind: 'claude', input, at: 0, answers: {} }
     const options = [{ label: CHOICE.allow }, { label: CHOICE.refuse }]
-    if (name === 'Bash' || name === 'PowerShell') return { id, kind: 'permission', text: 'Can Claude run this command?', about: input.description, detail: String(input.command), options }
+    if (name === 'Bash' || name === 'PowerShell') return { id, kind: 'permission', text: `Can ${who} run this command?`, about: input.description, detail: String(input.command), options }
     if (name === 'Edit' || name === 'Write')
-      return { id, kind: 'permission', text: 'Can Claude change this file?', change: { file: inside(input.file_path, cwd), before: input.old_string ?? '', after: input.new_string ?? input.content ?? '' }, options }
+      return { id, kind: 'permission', text: `Can ${who} change this file?`, change: { file: inside(input.file_path, cwd), before: input.old_string ?? '', after: input.new_string ?? input.content ?? '' }, options }
     if (name === 'ExitPlanMode') return { id, kind: 'plan', text: 'The plan is ready. Can Claude start on it?', detail: input.plan, options }
-    return { id, kind: 'permission', text: 'Can Claude do this?', about: describe(name, input), detail: JSON.stringify(input, null, 2), options }
+    return { id, kind: 'permission', text: `Can ${who} do this?`, about: describe(name, input), detail: JSON.stringify(input, null, 2), options }
   }
   function shownQuestion({ question }) {
     if (question.kind !== 'claude') return question
@@ -313,6 +323,7 @@ export function createChats({ runClaude, factory, notify }) {
     if (!own.say(message.whole ?? message.text)) own.late.push(message.whole ?? message.text) // Claude is closing: this starts it again
   }
 
+  const know = (id, more) => save('chats', { ...load('chats', {}), [id]: { ...load('chats', {})[id], ...more } })
   function notesFor(config, project, related) {
     const design = designFor(project)
     fs.mkdirSync(file('briefs'), { recursive: true, mode: 0o700 })
@@ -321,21 +332,25 @@ export function createChats({ runClaude, factory, notify }) {
     return target
   }
 
-  function launch(id, { project, cwd, account: from, title, prompt, resume }) {
-    if (!cwd || !fs.existsSync(cwd)) throw new Error('The folder this chat worked in is gone, so Claude cannot carry on with it.')
+  function launch(id, { provider = 'claude', thread, project, cwd, account: from, title, prompt, resume }) {
+    if (!cwd || !fs.existsSync(cwd)) throw new Error('The folder this chat worked in is gone, so it cannot go on.')
     const config = getConfig()
     // A chat stays with the account it was started with, so it is still one chat in an editor too. Unless the person signed out of that one.
-    const account = from !== undefined && ['', ...accountsInUse(config)].includes(from) ? from : accountOf(config, project.space)
-    if (resume) bringChat(resume, cwd, account)
+    const account = from !== undefined && ['', ...accountsInUse(config, provider)].includes(from) ? from : accountOf(config, project.space, provider)
+    const claudes = provider === 'claude'
+    if (resume && claudes) bringChat(resume, cwd, account)
     const related = relatedTo(config, project)
     const notes = notesFolder(config.obsidian, project)
     fs.mkdirSync(FILES_DIR, { recursive: true, mode: 0o700 })
-    const own = { running: true, project, cwd, account, title, at: Date.now(), text: '', question: null, late: [] }
+    const brief = notesFor(config, project, related)
+    const own = { running: true, provider, project, cwd, account, title, at: Date.now(), text: '', question: null, late: [] }
     here.set(id, own)
     let asking = Promise.resolve() // one question at a time, even when Claude asks for several things at once
-    const { done, say, stop, interrupt } = runClaude({
-      cwd, prompt, resume, fork: Boolean(resume && resume !== id), session: resume === id ? undefined : id,
-      notes: notesFor(config, project, related),
+    const { done, say, stop, interrupt } = runAI({
+      provider, cwd, prompt,
+      ...(claudes ? { resume, fork: Boolean(resume && resume !== id), session: resume === id ? undefined : id, notes: brief }
+        // These give a chat a name of their own, so Orkovo keeps that with it.
+        : { ...forOthers(config, project, related), account, resume: load('chats', {})[id]?.thread ?? thread, brief: fs.readFileSync(brief, 'utf8'), record: () => chatFile(project.id, id), onSession: (thread) => know(id, { thread }) }),
       permissionMode: factoryFor(config, project).permissions,
       deny: fences(config, project, related),
       addDirs: [FILES_DIR, ...related.map((item) => item.path), ...(notes ? [notes] : [])],
@@ -343,7 +358,7 @@ export function createChats({ runClaude, factory, notify }) {
       onText: (text) => (own.text = text),
       onAsk: (request) => (asking = asking.then(() => new Promise((resolve) => {
         if (own.stopped || !own.running) return resolve(false)
-        Object.assign(own, { question: questionFor(request, cwd), reply: resolve })
+        Object.assign(own, { question: questionFor(request, cwd, NAMES[provider]), reply: resolve })
         notify('Your answer is needed', title)
       }))),
     })
@@ -355,7 +370,7 @@ export function createChats({ runClaude, factory, notify }) {
     }).finally(() => {
       Object.assign(own, { running: false, question: null })
       if (!own.late.length || own.stopped) return
-      launch(id, { project, cwd, account, title, prompt: own.late.join('\n\n'), resume: id })
+      launch(id, { provider, thread, project, cwd, account, title, prompt: own.late.join('\n\n'), resume: id })
     })
   }
 
@@ -385,8 +400,9 @@ export function createChats({ runClaude, factory, notify }) {
       const message = messageFrom(body)
       const id = randomUUID()
       const title = firstLine(message.text, 60)
-      launch(id, { project, cwd: project.path, title, prompt: message.whole })
-      save('chats', { ...load('chats', {}), [id]: { title } })
+      const provider = PROVIDERS.includes(body.provider) ? body.provider : getConfig().spaces[project.space].provider
+      launch(id, { provider, project, cwd: project.path, title, prompt: message.whole })
+      know(id, { title, ...(provider !== 'claude' && { provider }) })
       remember(id, message)
       return { id }
     },
@@ -395,7 +411,7 @@ export function createChats({ runClaude, factory, notify }) {
     send(id, body) {
       const chat = must(id)
       const own = here.get(id)
-      const { away, run, taskId, project, cwd, account } = chat.inner
+      const { provider, thread, away, run, taskId, project, cwd, account } = chat.inner
       const question = own?.running ? own.question && shownQuestion(own) : run?.question && { id: run.id }
       if (body.question && body.question !== question?.id) throw new Error('That question has already been answered.')
       const message = body.lost ? lostOf(id) : messageFrom(body)
@@ -421,8 +437,8 @@ export function createChats({ runClaude, factory, notify }) {
       } else {
         // Two programs in one chat would mix up its history. So a chat that is open somewhere else, without message.mjs, goes on in a copy.
         if (away) next = randomUUID()
-        launch(next, { project, cwd, account, title: chat.title, prompt: message.whole, resume: id })
-        save('chats', { ...load('chats', {}), [next]: { title: chat.title, ...(away && { copyOf: away.where, at: Date.now() }) } })
+        launch(next, { provider, thread, project, cwd, account, title: chat.title, prompt: message.whole, resume: id })
+        know(next, { title: chat.title, ...(away && { copyOf: away.where, at: Date.now() }) })
         remember(next, message)
       }
       if (body.lost) engine.forget(id)

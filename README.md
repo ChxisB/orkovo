@@ -8,8 +8,8 @@
 <h1 align="center">Orkovo</h1>
 
 <p align="center">
-  <b>A desktop app that turns Claude Code into a software factory.</b><br>
-  See what Claude is doing in every project, and answer it in one place.
+  <b>A desktop app that turns Claude Code into a factory for your work.</b><br>
+  Code, documents and research, with every step in view and every question in one place.
 </p>
 
 <p align="center">
@@ -23,7 +23,9 @@
 <p align="center">
   <a href="#get-started"><b>Get started</b></a> ·
   <a href="#the-factory"><b>The factory</b></a> ·
+  <a href="#live-view"><b>Live view</b></a> ·
   <a href="#tasks"><b>Tasks</b></a> ·
+  <a href="#claude-openai-and-google"><b>Claude, OpenAI and Google</b></a> ·
   <a href="#work-and-personal"><b>Work and Personal</b></a> ·
   <a href="#flow-maps"><b>Flow maps</b></a> ·
   <a href="#look-around"><b>Look around</b></a> ·
@@ -40,7 +42,7 @@
 </p>
 
 You add your project folders and give Claude a task. Claude plans it, builds it,
-reviews its own work and tests it, and you follow along in one window. When
+reviews its own work and tries it out, and you follow along in one window. When
 Claude needs you, the question waits on one page.
 
 ## At a glance
@@ -48,9 +50,12 @@ Claude needs you, the question waits on one page.
 | Question | Answer |
 | --- | --- |
 | What is it? | A desktop app that works with the Claude Code on your own computer |
-| What does it cost? | Work counts towards [your own Claude plan](#how-it-works). No API key is asked for or used |
+| Is it only for code? | No. Also for [documents, research and any other job](#kinds-of-work) you want split into steps |
+| What does it cost? | Work counts towards [your own plan](#how-it-works). No API key is asked for or used |
 | Where is my data? | On your computer, in [`~/.orkovo`](#how-it-works) |
 | Can I change how Claude works? | Yes. [Add, change and repeat steps](#the-factory), for every project or for one |
+| Is it only for Claude? | No. Each step can be done by [Claude, OpenAI or Google](#claude-openai-and-google) |
+| Can I watch it try out the work? | Yes. The [live view](#live-view) shows the website, phone app, API or document while it is checked, and you can take over |
 | Can I use two Claude accounts? | Yes. [One for work and one for personal projects](#work-and-personal), each with its own settings |
 | Can I see a change before it is built? | Yes. A [flow map](#flow-maps) shows how it works now and how it will work |
 | Can I see and steer my chats? | Yes. Every Claude Code chat in your projects is [in one list](#chats) |
@@ -64,6 +69,16 @@ Claude needs you, the question waits on one page.
 
 You need [Claude Code](https://code.claude.com/docs/en/setup), installed and
 signed in, and [Node](https://nodejs.org) 22.13 or newer.
+
+Two things are only needed for some parts:
+
+- [Codex](https://github.com/openai/codex) or
+  [Antigravity](https://antigravity.google/), to use
+  [OpenAI or Google](#claude-openai-and-google) next to Claude.
+- Chrome, Edge, Brave or Chromium, to see a website in the
+  [live view](#live-view).
+
+Then:
 
 1. Download Orkovo from the
    [releases page](https://github.com/ChxisB/orkovo/releases). If there is no
@@ -102,13 +117,13 @@ work back, so it is fixed and checked again.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/factory-dark.webp">
-    <img src=".github/readme/factory-light.webp" alt="The factory of a project: Plan, Build, Review, Security check, Test and Ship, with arrows from Review, Security check and Test back to Build" width="100%">
+    <img src=".github/readme/factory-light.webp" alt="The factory of a project: Plan, Build, Review, Security check, Test and Ship, with who does each one, and arrows from Review, Security check and Test back to Build" width="100%">
   </picture>
 </p>
 
-These are the steps you start with:
+These are the steps for code you start with:
 
-| Step | What Claude does | Effort | If it finds a problem |
+| Step | What happens | Effort | If it finds a problem |
 | --- | --- | --- | --- |
 | **Plan** | Reads the code, writes the plan and draws the flow | Extra high | |
 | **Build** | Makes the changes, split between subagents | High | |
@@ -118,12 +133,27 @@ These are the steps you start with:
 
 - **Your own steps.** Add a second review, a security check, a step that writes
   the docs, or one you describe yourself.
-- **Each step has its own settings:** the agent, the model, the effort from low
+- **Each step has its own settings:** who does it, the model, the effort from low
   to max, and a command that must pass.
 - **Rounds have a limit.** A step checks the work in up to 3 rounds, or any
   number from 2 to 9. After that Claude stops and asks you.
 - **Work and Personal each have a factory.** A project follows the one of
   [its side](#work-and-personal), until you change a step for that project.
+
+### Kinds of work
+
+When you write a new task, Orkovo picks the kind of work from your words. You can
+choose another one. Each kind has its own steps, and you can change those too.
+
+| Kind | Good for | Steps |
+| --- | --- | --- |
+| **Code** | An app, website or API | Plan, Build, Review, Test, Ship |
+| **Document** | A letter, a policy, slides | Outline, Write, Review, Finish |
+| **Research** | Finding out and comparing | Questions, Research, Check, Report |
+| **Something else** | Any other job | Plan, Do, Check |
+
+A document is checked against its sources, and you see for each fact where it
+came from. In research, every source is opened again to see if it really says so.
 
 <details>
 <summary><b>Limits and safety</b></summary>
@@ -139,6 +169,57 @@ These are the steps you start with:
 
 Whatever you already allow in your own Claude settings stays allowed. If you
 allow every command there, Orkovo will not ask about commands either.
+
+</details>
+
+## Live view
+
+When Claude tries out the work, you see it happen inside the task. The list next
+to it shows what is checked, what passed and what went wrong.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/live-dark.webp">
+    <img src=".github/readme/live-light.webp" alt="The live view of a booking website: two checks passed, and a red mark on the page where two hours still cost the price of one" width="100%">
+  </picture>
+</p>
+
+| What it is | What you see |
+| --- | --- |
+| **Website** | The real page in a browser, at the size of a computer or a phone |
+| **Phone app** | The app on an Android phone, an iPhone, or both next to each other |
+| **API** | The calls as a flow, such as signing in, loading a team, and being refused without permission |
+| **Document** | The pages, with a mark at each place that was checked |
+
+- **Take over.** Click and type in the website or app yourself. Claude waits until
+  you give it back.
+- **Point at a problem.** Click the spot and write what is wrong. Claude gets it
+  with a picture.
+- **Look back.** Go through the checks one by one, or play them again. After a
+  problem is fixed there is a new round, and you can compare the two.
+- **Try it yourself** when Claude is done, before you agree to ship it.
+
+<details>
+<summary><b>What you need for phone apps, and what does not work</b></summary>
+
+<br>
+
+- **Android:** the emulator that comes with Android Studio, and one phone made in
+  its Device Manager. Orkovo makes a test phone of its own from the same image, and
+  leaves your own phones there alone.
+- **iPhone:** only on a Mac, with the simulator that comes with Xcode. Touching the
+  app works for Flutter apps, because Claude builds them with a small start file
+  from Orkovo. Other iPhone apps can only be looked at. Switching off the internet
+  does not work there.
+- **Room:** each test phone takes about 2 GB, in `~/.orkovo/phones`. If you delete
+  that folder while Orkovo is closed, the phones are made again when needed.
+- **Websites:** they open in an empty browser where nobody is signed in.
+- **Only this computer.** Claude tries things out on servers on your computer. For
+  any other address it asks you first. What you allowed is in the Settings of the
+  project, and you can remove it there.
+- **When the step is over**, the server that Claude started stops. Start your
+  website or API yourself if you want to try it later.
+- **Links to online documents**, such as Google Docs, open in your browser.
 
 </details>
 
@@ -192,6 +273,33 @@ become a plan.
 - If signing in does not work, your company may have switched off this way of
   connecting. An Atlassian admin can allow it.
 
+## Claude, OpenAI and Google
+
+You always have Claude. You can sign in to OpenAI and Google as well, and choose
+for each step of the factory who does it. One can build, and another can review.
+
+| | Claude | OpenAI | Google |
+| --- | --- | --- | --- |
+| Works through | Claude Code | [Codex](https://github.com/openai/codex) | [Antigravity](https://antigravity.google/) |
+| Plan, build, review and test | Yes | Yes | Yes |
+| Chat in Orkovo | Yes | Yes | Yes |
+| Asks when it needs a yes | While it works | While it works | Skips that part, then tells you |
+| Reads your message while it works | Yes | Yes | When it is done |
+| Same chat in VS Code | Yes | No | No |
+| Claude agents, and artifacts on claude.ai | Yes | No | No |
+
+Install the program, open Settings and press **Sign in** under **AI accounts**.
+You sign in on the page of that company, and Orkovo never sees your password or
+key. All work counts towards your own plan there. Under the accounts you choose
+which one new chats and new steps start with.
+
+- **Google has one account for both sides**, because Antigravity keeps one sign-in
+  on a computer.
+- **OpenAI can read more.** Codex only writes in the folders you allow, but Orkovo
+  cannot stop it from reading other folders. It is told not to.
+- **Always Claude:** reading in your standards and design systems, cleaning up
+  storage, and everything from claude.ai.
+
 ## Work and Personal
 
 Every project is on one of two sides, **Work** or **Personal**. You are always in
@@ -199,11 +307,11 @@ one of them and switch with the menu at the top left. Overview, Tasks, Chats and
 the list of projects then show only that side. If something on the other side
 needs you, the menu says so.
 
-Each side has its own settings, with its own factory, limits and Claude account.
-At first both use the account that Claude Code uses on your computer. To give one
-side its own account, switch to it, open Settings and press **Use another
-account**. A page of Claude opens in your browser, and you sign in there. Orkovo
-never sees your password.
+Each side has its own settings, with its own factory, limits and
+[AI accounts](#claude-openai-and-google). At first both use the Claude account that
+Claude Code uses on your computer. To give one side its own account, switch to it,
+open Settings and press **Use another account**. A page of Claude opens in your
+browser, and you sign in there. Orkovo never sees your password.
 
 - **Move a project** to the other side with the Work or Personal button at the top
   of its page.
@@ -253,7 +361,8 @@ press a box to see its code.
 
 Every Claude Code chat in your projects is in one list, with the live ones on
 top. Open one to read along, tell Claude something while it works, or carry on
-with an old one.
+with an old one. Chats with OpenAI and Google that you start in Orkovo are in the
+same list.
 
 | Where the chat is | Read along | Send a message | Stop |
 | --- | --- | --- | --- |
@@ -420,7 +529,8 @@ in Settings.
 ## How it works
 
 The Orkovo window talks to a small server on your computer. That server starts the
-Claude Code you already have, in the folder of your project.
+Claude Code you already have, in the folder of your project. Codex and Antigravity
+work the same way.
 
 ```mermaid
 flowchart LR
@@ -441,9 +551,9 @@ flowchart LR
     style computer fill:none,stroke:#8b949e
 ```
 
-- **Your Claude plan.** Work runs through the Claude Code on your computer, with
-  your own sign-in, and counts towards your own plan. With
-  [two accounts](#work-and-personal), each side counts towards its own.
+- **Your own plan.** Work runs through the Claude Code, Codex or Antigravity on
+  your computer, with your own sign-in, and counts towards your own plan there.
+  With [two accounts](#work-and-personal), each side counts towards its own.
 - **Your data.** Settings, tasks and history are in `~/.orkovo`, in an SQLite
   database named `orkovo.db`.
 - **Worktrees.** When they are on, the copies Claude works in are in
@@ -466,9 +576,13 @@ flowchart LR
 | Desktop app | Yes | Yes | Yes, needs WebKitGTK 4.1 |
 | Import .doc files | Yes | No, save as .docx | No, save as .docx |
 | Clean up storage | macOS 15 or newer | Yes | Yes |
+| Live view of a website, API or document | Yes | Yes | Yes |
+| Live view of an Android app | Yes | Yes | Yes |
+| Live view of an iPhone app | Yes, with Xcode | No | No |
 
-- **Tried so far:** macOS. The Windows and Linux parts are built and have
-  automatic tests, but have not been used on a real computer yet.
+- **Tried so far:** macOS, with Claude. The Windows and Linux parts are built and
+  have automatic tests, but have not been used on a real computer yet. OpenAI and
+  Google have only been tried with pretend programs, not with a real account.
 - **Screen size:** Orkovo is made for a desktop or laptop screen. There is no
   phone version.
 - **Windows:** a small black window can show for a moment when you log in.

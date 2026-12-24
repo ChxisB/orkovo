@@ -5,7 +5,8 @@ import path from 'node:path'
 import readline from 'node:readline'
 import { spawn } from 'node:child_process'
 import { accountEnv, claudeDir } from './home.mjs'
-import { WINDOWS, endAll, run } from './run.mjs'
+import { WINDOWS, endAll, remembered, run } from './run.mjs'
+import { line } from './store.mjs'
 
 export function findClaude(windows = WINDOWS) {
   const local = path.join(os.homedir(), '.local/bin', windows ? 'claude.exe' : 'claude')
@@ -23,26 +24,16 @@ function ownPlan() {
   return { ...env, ...accountEnv(), ORKOVO_CHILD: '1' }
 }
 
-const known = new Map() // account -> what the last check found
-const checking = new Map()
-// Whether Claude is installed and signed in, on which plan, and as whom. The email tells two accounts apart. It is never saved.
-async function checkAccount(account) {
+/** Whether Claude is installed and signed in, on which plan, and as whom. The email tells two accounts apart. It is never saved. */
+export const claudeAccount = remembered(async (account) => {
   const { stdout, code } = await run(BIN, ['auth', 'status'], { env: { ...ownPlan(), ...accountEnv(account) }, timeout: 15_000 }).catch((error) => error)
   let value = { installed: code !== 'ENOENT', signedIn: false, plan: '', email: '' }
   try {
     const { loggedIn, authMethod, subscriptionType, email } = JSON.parse(stdout)
     value = { installed: true, signedIn: loggedIn === true, plan: authMethod === 'claude.ai' ? String(subscriptionType ?? '') : '', email: String(email ?? '') }
   } catch {}
-  known.set(account, { at: Date.now(), value })
   return value
-}
-// The check takes a second or two, so an old answer is given at once while a new one is fetched for the next time.
-export async function claudeAccount(account = '', fresh = false) {
-  const last = known.get(account)
-  if (last && !fresh && Date.now() - last.at < 5 * 60_000) return last.value
-  if (!checking.has(account)) checking.set(account, checkAccount(account).finally(() => checking.delete(account)))
-  return last && !fresh ? last.value : checking.get(account)
-}
+})
 
 const signIns = new Map() // account -> the program that waits until the person has signed in
 export const signingIn = (account) => signIns.has(account)
@@ -61,7 +52,18 @@ export async function signIn(account) {
 export const stopSignIn = (account) => signIns.has(account) && endAll(signIns.get(account))
 export async function signOut(account) {
   await run(BIN, ['auth', 'logout'], { env: { ...ownPlan(), ...accountEnv(account) }, timeout: 15_000 })
-  known.delete(account)
+  claudeAccount.forget(account)
+}
+
+// The live view's own tools.
+function liveActivity(name, input = {}) {
+  if (name === 'plan_checks') return 'Deciding what to check'
+  if (name === 'open') return `Opening ${input.address ?? (input.phone === 'iphone' ? 'the app on an iPhone' : 'the app on an Android phone')}`
+  if (name === 'look') return 'Looking at the live view'
+  if (name === 'check') return input.result === 'problem' ? `Found a problem: ${line(input.note, 200)}` : 'Finished a check'
+  if (name === 'api') return `Trying out ${line(input.name, 80) || 'the API'}`
+  if (name === 'fact') return 'Looked up a fact'
+  return { tap: 'Pressing something', type: 'Typing', key: `Pressing ${line(input.key, 20)}`, scroll: 'Scrolling', back: 'Going back', reload: 'Loading it again', size: `Trying it as a ${line(input.text, 20)}`, large_text: 'Trying large text', offline: 'Trying it without internet' }[input.action] ?? 'Trying it out'
 }
 
 const base = (value) => path.basename(String(value ?? ''))
@@ -70,8 +72,11 @@ export function describe(name, input = {}) {
   if (name === 'Edit' || name === 'Write' || name === 'NotebookEdit') return `Editing ${base(input.file_path ?? input.notebook_path)}`
   if (name === 'Bash') return input.description || `Running ${String(input.command).split('\n')[0]}`
   if (name === 'Grep' || name === 'Glob') return `Searching for ${input.pattern}`
+  if (name === 'WebSearch') return input.query ? `Searching the web for ${input.query}` : 'Searching the web'
+  if (name === 'WebFetch') return `Reading ${input.url}`
   if (name === 'Skill') return `Using the ${input.skill} skill`
   if (name === 'StructuredOutput') return 'Writing up the result'
+  if (name.startsWith('mcp__live__')) return liveActivity(name.slice(11), input)
   return `Using ${name.replace(/^mcp__/, '').replaceAll('__', ': ')}`
 }
 
@@ -79,7 +84,7 @@ export function describe(name, input = {}) {
 // With `onResult`, what it gives back is the next message in the same session. That saves starting Claude again.
 // With `onAsk`, Claude waits for the person when it needs permission. Without it, whatever needs permission is refused.
 // With `onText`, what Claude writes comes in while it is still writing.
-export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, agent, model, effort, schema, permissionMode, tools, allow, deny, addDirs, env, onSession, onActivity, onToolResult, onResult, onAsk }) {
+export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, agent, model, effort, schema, permissionMode, service, tools, allow = [], deny, addDirs, env, onSession, onActivity, onToolResult, onResult, onAsk }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--permission-mode', permissionMode]
   args.push('--permission-prompts', ...(onAsk ? ['host', '--permission-prompt-tool', 'stdio'] : ['none']))
   if (resume) args.push('--resume', resume)
@@ -93,14 +98,17 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
   if (schema) args.push('--json-schema', JSON.stringify(schema))
   if (tools !== undefined) args.push('--tools', tools)
   if (tools === '') args.push('--strict-mcp-config')
-  if (allow) args.push('--allowedTools', allow.join(','))
+  // One of Orkovo's own, for this run only.
+  if (service) args.push('--mcp-config', JSON.stringify({ mcpServers: { [service.name]: { type: 'http', url: service.url } } }))
+  const free = [...allow, ...(service ? [`mcp__${service.name}`] : [])]
+  if (free.length) args.push('--allowedTools', free.join(','))
   // As JSON, because a folder name can hold a comma or a space.
   if (deny) args.push('--settings', JSON.stringify({ permissions: { deny } }))
   for (const dir of addDirs ?? []) args.push('--add-dir', dir)
 
   const child = spawn(BIN, args, {
     cwd,
-    env: { ...ownPlan(), ...env },
+    env: { ...ownPlan(), ...(service && { MCP_TOOL_TIMEOUT: '900000' }), ...env }, // a person can take over for a while
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   })
