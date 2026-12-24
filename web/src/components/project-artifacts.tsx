@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
-import { artifactsOf, go, useStore, type Artifact, type Project } from '@/lib/api'
+import { accountOf, artifactsOf, go, useStore, type Artifact, type Project } from '@/lib/api'
 import { ago, plural } from '@/lib/format'
 
 // One found in the Claude history of this computer, which claude.ai's list doesn't have, counts as yours.
@@ -38,7 +38,7 @@ export function ProjectArtifacts({ project }: { project: Project }) {
         </>
       ) : (
         <Section title="No artifacts yet" about="Link the designs, docs and slides from claude.ai that belong to this project. What Claude makes there for this project is added by itself." action={link}>
-          {!state.claudeAi && <Nothing><a className="underline underline-offset-4" href="#/settings">Connect claude.ai in Settings</a> first.</Nothing>}
+          {!state.claudeAi && <Nothing><a className="underline underline-offset-4" href="#/settings/computer">Connect claude.ai in Settings</a> first.</Nothing>}
         </Section>
       )}
       {now && <Details item={now} project={project} onClose={() => setPicked('')} />}
@@ -89,7 +89,9 @@ export function LinkArtifacts({ project, onClose, onLink }: { project: Project; 
   const [owner, setOwner] = useState('all')
   const [filter, setFilter] = useState('')
   const [search, setSearch] = useState('')
-  const { items, scannedAt, syncing } = state.artifacts
+  const { scannedAt, syncing } = state.artifacts
+  // Claude can only open what the account of this project can see.
+  const items = state.artifacts.items.filter((item) => (item.account ?? '') === accountOf(state, project.space) || project.artifacts.includes(item.url))
   const found = items.filter((item) => item.title.toLowerCase().includes(search.trim().toLowerCase()))
   const { has: owned } = OWNERS.find(({ id }) => id === owner)!
   const listed = found.filter(owned)

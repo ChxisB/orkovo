@@ -168,7 +168,7 @@
   .markdown ul { @apply list-disc pl-5; }
   .markdown ol { @apply list-decimal pl-5; }
   .markdown li { @apply mt-1; }
-  .markdown a { @apply underline underline-offset-4; }
+  .markdown a { @apply font-medium text-tone-blue-fg underline underline-offset-4; }
   .markdown blockquote { @apply border-l-2 pl-4 text-muted-foreground; }
   .markdown code { @apply rounded bg-muted px-1 py-0.5 font-mono text-[0.85em] break-words; }
   .markdown table { @apply w-full wrap-anywhere; }
@@ -195,6 +195,39 @@
     .flow > * { grid-column: 1 !important; grid-row: auto !important; flex-direction: row !important; }
     .flow .step-line, .flow .loop, .flow-pic { display: none !important; }
   }
+
+  /* The tasks of a project as a flow, on a dotted canvas. */
+  .canvas { background: var(--sidebar) radial-gradient(var(--input) 1px, transparent 1.2px) 0 0 / 20px 20px; }
+  .nodes { --gap: 36px; --col: clamp(168px, calc((100cqw - 64px - (var(--count) - 1) * var(--gap)) / var(--count)), 236px); display: grid; grid-template-columns: repeat(var(--count), var(--col)); column-gap: var(--gap); justify-content: center; width: max-content; min-width: 100%; padding: 28px 32px 32px; }
+  .node { position: relative; display: flex; align-items: center; gap: 10px; min-height: 72px; padding: 12px; border: 1.5px solid var(--input); border-radius: 16px; background: var(--card); box-shadow: 0 1px 2px rgb(0 0 0 / .05); text-align: left; outline: none; }
+  .node:hover, .node:focus-visible { border-color: var(--foreground); }
+  .node:focus-visible { box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
+  .node-icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 11px; background: var(--muted); }
+  .node-text { color: var(--muted-foreground); }
+  .node-count { position: absolute; top: -10px; right: -8px; min-width: 24px; height: 24px; padding: 0 7px; border: 2px solid var(--sidebar); border-radius: 99px; background: var(--foreground); color: var(--background); font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; }
+  .node.now { border-color: var(--blue); } .node.now .node-icon { background: var(--blue-bg); color: var(--blue-fg); } .node.now .node-text { color: var(--blue-fg); }
+  .node.answer { border-color: var(--amber); } .node.answer .node-icon { background: var(--amber-bg); color: var(--amber-fg); } .node.answer .node-text { color: var(--amber-fg); }
+  .node.failed { border-color: var(--red); } .node.failed .node-icon { background: var(--red-bg); color: var(--red-fg); } .node.failed .node-text { color: var(--red-fg); }
+  .node-line { position: absolute; top: calc(50% - 1px); left: calc(100% + 2px); width: calc(var(--gap) - 8px); height: 2px; background: var(--ring); }
+  .node-line::after { content: ""; position: absolute; top: -4px; right: -5px; border: 5px solid transparent; border-left: 7px solid var(--ring); border-right: 0; }
+  .node-line.on { background: repeating-linear-gradient(90deg, var(--blue) 0 6px, transparent 6px 10px) 0 0 / 10px 2px; }
+  .node-line.on::after { border-left-color: var(--blue); }
+  .node-loop { margin: 10px calc(-1 * var(--gap) - var(--col) / 2) 6px calc(var(--col) / 2); border-style: dashed; }
+  .node-loop::after { left: -5.75px; }
+  .node-loop > span { background: var(--sidebar); }
+  .node-tasks { display: flex; flex-direction: column; }
+  .node-tasks > li { position: relative; margin-top: 18px; }
+  .node-tasks > li::before { content: ""; position: absolute; bottom: 100%; left: 50%; height: 18px; border-left: 1.5px dashed var(--ring); }
+  .node-task { padding: 9px 12px; border: 1px solid var(--input); border-radius: 12px; background: var(--card); }
+  li.node-task:hover { border-color: var(--foreground); }
+  li.node-task.working { border-color: var(--blue-line); background: var(--blue-bg); } li.node-task.working .node-text { color: var(--blue-fg); }
+  li.node-task.answer { border-color: var(--amber-line); background: var(--amber-bg); } li.node-task.answer .node-text { color: var(--amber-fg); }
+  li.node-task.failed { border-color: var(--red-line); background: var(--red-bg); } li.node-task.failed .node-text { color: var(--red-fg); }
+  @media (prefers-reduced-motion: no-preference) { .node-line.on { animation: along .7s linear infinite; } }
+  @keyframes along { to { background-position: 10px 0; } }
+  /* The bar to scroll to the side stays in view, also where the system hides scrollbars. */
+  .side-scroll::-webkit-scrollbar { width: 12px; height: 12px; }
+  .side-scroll::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 99px; background: var(--ring) padding-box; }
 
   .seg { flex: 1; height: 6px; border-radius: 99px; background: var(--track); }
   .seg.done { background: var(--foreground); }

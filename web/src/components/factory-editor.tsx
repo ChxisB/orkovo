@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react'
-import { ArrowDownIcon, ArrowUpIcon, CheckIcon, FolderIcon, GlobeIcon, PlusIcon, RepeatIcon, Trash2Icon, Undo2Icon } from 'lucide-react'
+import { ArrowDownIcon, ArrowUpIcon, CheckIcon, FolderIcon, PlusIcon, RepeatIcon, Trash2Icon, Undo2Icon } from 'lucide-react'
 import { Chip, Label, Pick, Section, Stepper, Tile } from '@/components/bits'
 import { loopTarget, StepFlow } from '@/components/step-flow'
 import { Button } from '@/components/ui/button'
@@ -7,8 +7,8 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { useStore, type Step } from '@/lib/api'
-import { agentName, EFFORT, modelName, stepIcon, stepSetup } from '@/lib/format'
+import { useStore, type SpaceId, type Step } from '@/lib/api'
+import { agentName, EFFORT, modelName, SPACE, stepIcon, stepSetup } from '@/lib/format'
 
 const ORDER = ['plan', 'build', 'review', 'second', 'security', 'test', 'docs', 'ship']
 /** A step nobody listed goes just before Ship. */
@@ -26,8 +26,10 @@ function Picker({ label, value, options, onChange }: { label: string; value: str
   )
 }
 
-export function FactoryEditor({ title, about, action, steps, global, agents, onChange }: { title: string; about: ReactNode; action?: ReactNode; steps: Step[]; /** The global steps, when these belong to one project. */ global?: Step[]; agents: string[]; onChange: (steps: Step[]) => void }) {
+export function FactoryEditor({ title, about, action, steps, follows, agents, onChange }: { title: string; about: ReactNode; action?: ReactNode; steps: Step[]; /** The side whose steps a project follows, when these are the steps of one project. */ follows?: SpaceId; agents: string[]; onChange: (steps: Step[]) => void }) {
   const { state } = useStore()
+  const theirs = follows && state.spaces[follows].factory.steps
+  const { name: side, icon: SideIcon } = SPACE[follows ?? 'work']
   const [open, setOpen] = useState('')
   const add = (step: Step) => {
     const at = steps.findIndex((item) => rank(item.id) > rank(step.id))
@@ -46,8 +48,8 @@ export function FactoryEditor({ title, about, action, steps, global, agents, onC
       <ol className="lined border-t">
         {steps.map((step, at) => {
           const back = loopTarget(steps, step)
-          const base = global?.find((item) => item.id === step.id)
-          const mine = global && !same(step, base)
+          const base = theirs?.find((item) => item.id === step.id)
+          const mine = follows && !same(step, base)
           const isOpen = open === step.id
           return (
             <li key={step.id}>
@@ -61,7 +63,7 @@ export function FactoryEditor({ title, about, action, steps, global, agents, onC
                   <p>{stepSetup(step)}</p>
                   {back && <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground"><RepeatIcon aria-hidden className="size-3.5 shrink-0" />Back to {back.name} if it finds problems, up to {step.max} rounds</p>}
                 </div>
-                {global && (mine ? <Chip tone="blue" className="min-w-24 justify-center"><FolderIcon />Only here</Chip> : <Chip className="min-w-24 justify-center text-muted-foreground"><GlobeIcon />Global</Chip>)}
+                {follows && (mine ? <Chip tone="blue" className="min-w-24 justify-center"><FolderIcon />Only here</Chip> : <Chip className="min-w-24 justify-center text-muted-foreground"><SideIcon />{side}</Chip>)}
                 <Button variant="outline" size="sm" aria-expanded={isOpen} aria-label={`${isOpen ? 'Close' : 'Change'} ${step.name}`} onClick={() => setOpen(isOpen ? '' : step.id)}>{isOpen ? 'Close' : 'Change'}</Button>
               </div>
               {isOpen && (
@@ -74,7 +76,7 @@ export function FactoryEditor({ title, about, action, steps, global, agents, onC
                   <Button variant="outline" size="sm" disabled={!at} onClick={() => onChange(steps.with(at, steps[at - 1]).with(at - 1, step))}><ArrowUpIcon />Move up</Button>
                   <Button variant="outline" size="sm" disabled={at === steps.length - 1} onClick={() => onChange(steps.with(at, steps[at + 1]).with(at + 1, step))}><ArrowDownIcon />Move down</Button>
                   <Button variant="outline" size="sm" disabled={steps.length === 1} onClick={() => (onChange(steps.toSpliced(at, 1)), setOpen(''))}><Trash2Icon />Remove step</Button>
-                  {mine && base && <Button variant="outline" size="sm" onClick={() => onChange(steps.with(at, base))}><Undo2Icon />Use global</Button>}
+                  {mine && base && <Button variant="outline" size="sm" onClick={() => onChange(steps.with(at, base))}><Undo2Icon />Use the {side} step</Button>}
                   <Button size="sm" className="ml-auto" onClick={() => setOpen('')}><CheckIcon />Done</Button>
                 </StepForm>
               )}
@@ -85,7 +87,7 @@ export function FactoryEditor({ title, about, action, steps, global, agents, onC
       {steps.length < 15 && (
         <div className="flex flex-wrap items-center gap-2 border-t bg-muted/55 px-5 py-3.5">
           <span className="mr-1.5 font-medium">Add a step</span>
-          {[...(global ?? []), ...state.options.steps].filter((step, at, all) => all.findIndex((item) => item.id === step.id) === at && !steps.some((item) => item.id === step.id)).map((step) => (
+          {[...(theirs ?? []), ...state.options.steps].filter((step, at, all) => all.findIndex((item) => item.id === step.id) === at && !steps.some((item) => item.id === step.id)).map((step) => (
             <Button key={step.id} variant="outline" size="sm" onClick={() => add(step)}><PlusIcon />{step.name}</Button>
           ))}
           <Button variant="outline" size="sm" onClick={() => add(own())}><PlusIcon />My own step</Button>

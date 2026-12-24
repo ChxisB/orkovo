@@ -8,13 +8,13 @@
 <h1 align="center">Orkovo</h1>
 
 <p align="center">
-  <b>A software factory for Claude Code, in your browser.</b><br>
+  <b>A desktop app that turns Claude Code into a software factory.</b><br>
   See what Claude is doing in every project, and answer it in one place.
 </p>
 
 <p align="center">
-  <a href="plugin/.claude-plugin/plugin.json"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FChxisB%2Forkovo%2Fmain%2Fplugin%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&color=2563eb" alt="Version"></a>
-  <a href="#get-started"><img src="https://img.shields.io/badge/Claude%20Code-plugin-2563eb" alt="Claude Code plugin"></a>
+  <a href="server/package.json"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FChxisB%2Forkovo%2Fmain%2Fserver%2Fpackage.json&query=%24.version&label=version&color=2563eb" alt="Version"></a>
+  <a href="#get-started"><img src="https://img.shields.io/badge/needs-Claude%20Code-2563eb" alt="Needs Claude Code"></a>
   <a href="#get-started"><img src="https://img.shields.io/badge/Node-22.13%2B-2563eb" alt="Node 22.13 or newer"></a>
   <a href="#which-computers"><img src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-2563eb" alt="macOS, Windows and Linux"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb" alt="License: MIT"></a>
@@ -23,6 +23,8 @@
 <p align="center">
   <a href="#get-started"><b>Get started</b></a> ·
   <a href="#the-factory"><b>The factory</b></a> ·
+  <a href="#tasks"><b>Tasks</b></a> ·
+  <a href="#work-and-personal"><b>Work and Personal</b></a> ·
   <a href="#flow-maps"><b>Flow maps</b></a> ·
   <a href="#look-around"><b>Look around</b></a> ·
   <a href="#how-it-works"><b>How it works</b></a> ·
@@ -38,72 +40,56 @@
 </p>
 
 You add your project folders and give Claude a task. Claude plans it, builds it,
-reviews its own work and tests it, and you follow along in your browser. When
+reviews its own work and tests it, and you follow along in one window. When
 Claude needs you, the question waits on one page.
 
 ## At a glance
 
 | Question | Answer |
 | --- | --- |
-| What is it? | A Claude Code plugin with a dashboard that runs on your own computer |
+| What is it? | A desktop app that works with the Claude Code on your own computer |
 | What does it cost? | Work counts towards [your own Claude plan](#how-it-works). No API key is asked for or used |
 | Where is my data? | On your computer, in [`~/.orkovo`](#how-it-works) |
 | Can I change how Claude works? | Yes. [Add, change and repeat steps](#the-factory), for every project or for one |
+| Can I use two Claude accounts? | Yes. [One for work and one for personal projects](#work-and-personal), each with its own settings |
 | Can I see a change before it is built? | Yes. A [flow map](#flow-maps) shows how it works now and how it will work |
 | Can I see and steer my chats? | Yes. Every Claude Code chat in your projects is [in one list](#chats) |
+| Can it work through a list by itself? | Yes. Put tasks in [a plan](#plans) and let the plan run |
+| Can it use my Jira issues? | Yes. They [come in as tasks](#jira), and nothing changes in Jira |
+| Can I say something about a task? | Yes. Write a [comment](#tasks), and Claude reads it while it works |
 | Can Claude work across projects? | Yes. You choose per project: [look only, or look and change](#look-around) |
 | Where does it run? | macOS, Windows and Linux. [So far it has only been tried on macOS](#which-computers) |
 
 ## Get started
 
-You need Claude Code, installed and signed in, and Node 22.13 or newer.
+You need [Claude Code](https://code.claude.com/docs/en/setup), installed and
+signed in, and [Node](https://nodejs.org) 22.13 or newer.
 
-1. In Claude Code, add the plugin:
+1. Download Orkovo from the
+   [releases page](https://github.com/ChxisB/orkovo/releases). If there is no
+   file for your computer yet, [build the app yourself](#change-the-code).
+2. Open it, press **Add a project** and choose its folder.
+3. Press **New task** and say what you want.
 
-   ```
-   /plugin marketplace add ChxisB/orkovo
-   /plugin install orkovo@orkovo
-   ```
-
-2. Start a new Claude session and open the dashboard:
-
-   ```
-   /orkovo:dashboard
-   ```
-
-3. Press **Add a project** and choose its folder.
-4. Bookmark the page. From then on Orkovo starts by itself when you log in to
-   your computer, so you only open the bookmark.
-
-To stop it starting by itself, switch off **Start when I log in** in
-**Settings**.
+The files are not signed with a paid certificate, so macOS and Windows warn you
+the first time you open one you downloaded.
 
 <details>
-<summary><b>Try it for one session, without installing</b></summary>
+<summary><b>Closing Orkovo, and starting when you log in</b></summary>
 
 <br>
 
-```bash
-git clone https://github.com/ChxisB/orkovo.git
-claude --plugin-dir orkovo/plugin
-```
-
-Then type `/orkovo:dashboard`. Orkovo does not start at login this way.
-
-</details>
-
-<details>
-<summary><b>More about starting when you log in</b></summary>
-
-<br>
-
-- Orkovo runs in the background, so reminders and schedules run too.
+- Claude goes on working when you close the window. Open Orkovo again to see how
+  far it is.
+- After you open the app for the first time, Orkovo also starts in the background
+  when you log in, so reminders and schedules run without the window. Switch off
+  **Start when I log in** in **Settings**, **This computer** if you do not want
+  that. It then stays off, also after an update.
 - macOS may tell you that a background item was added.
-- Each browser needs `/orkovo:dashboard` once. After that the bookmark is
-  enough.
-- If you switch it off, it stays off, also after an update.
-- If you remove the plugin, it clears itself up the next time you log in.
-- If Orkovo is not there after you log in, look in `~/.orkovo/login.log` and
+- The app does not update itself. Download the new version and open it.
+- If you delete the app, the background part clears itself up the next time you
+  log in. Your tasks and history stay in `~/.orkovo`.
+- If something does not start, look in `~/.orkovo/login.log` and
   `~/.orkovo/server.log`.
 
 </details>
@@ -136,8 +122,8 @@ These are the steps you start with:
   to max, and a command that must pass.
 - **Rounds have a limit.** A step checks the work in up to 3 rounds, or any
   number from 2 to 9. After that Claude stops and asks you.
-- **One factory, with exceptions.** Settings has the global factory. A project
-  follows it until you change a step there.
+- **Work and Personal each have a factory.** A project follows the one of
+  [its side](#work-and-personal), until you change a step for that project.
 
 <details>
 <summary><b>Limits and safety</b></summary>
@@ -153,6 +139,100 @@ These are the steps you start with:
 
 Whatever you already allow in your own Claude settings stays allowed. If you
 allow every command there, Orkovo will not ask about commands either.
+
+</details>
+
+## Tasks
+
+The Tasks tab of a project shows the same tasks in three ways.
+
+| View | Good for |
+| --- | --- |
+| **Board** | Seeing every step at once, with the tasks in it as cards |
+| **List** | Finding a task, with search and filters |
+| **Flow** | Seeing how many tasks are in each step, and where one waits for you |
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/board-dark.webp">
+    <img src=".github/readme/board-light.webp" alt="A task board with a column for each step, and cards that show progress, questions and comments" width="100%">
+  </picture>
+</p>
+
+Press a task to open it on the side. There you answer its question, or write a
+comment about the task or one step. If Claude is working on it, Claude reads the
+comment at its next step and answers below it. If the work was already done,
+Claude looks at it again.
+
+When a task waits and its project is free, Orkovo asks **Can I start this
+task?** Say yes, not now, or that it is no longer needed. You can switch the
+question off in Settings.
+
+A task you do not need any more goes away with **No longer needed**. It is kept
+under **Dismissed** in the list, and you can bring it back.
+
+### Plans
+
+A plan is a group of tasks that belong together. Every task shows the plan it is
+part of, and you can look at one plan at a time. Switch on **Run this plan by
+itself**, and Claude starts the next task when one is done. It still asks you its
+questions.
+
+### Jira
+
+In the Settings of a project, press **Sign in to Jira**. You sign in on
+Atlassian's own page. Choose a Jira project, and its open issues come in as
+tasks: only the ones assigned to you, or all of them. Issues of the same epic
+become a plan.
+
+- Orkovo looks for changes every five minutes while it runs.
+- Orkovo only reads, so nothing changes in Jira.
+- An issue that is finished in Jira goes to Dismissed, unless Claude had already
+  started on it.
+- If signing in does not work, your company may have switched off this way of
+  connecting. An Atlassian admin can allow it.
+
+## Work and Personal
+
+Every project is on one of two sides, **Work** or **Personal**. You are always in
+one of them and switch with the menu at the top left. Overview, Tasks, Chats and
+the list of projects then show only that side. If something on the other side
+needs you, the menu says so.
+
+Each side has its own settings, with its own factory, limits and Claude account.
+At first both use the account that Claude Code uses on your computer. To give one
+side its own account, switch to it, open Settings and press **Use another
+account**. A page of Claude opens in your browser, and you sign in there. Orkovo
+never sees your password.
+
+- **Move a project** to the other side with the Work or Personal button at the top
+  of its page.
+- **Nothing is shared by itself.** Projects on different sides start with no
+  access to each other, also when they have the same tag.
+- **Chats stay where they began.** An old chat goes on with the account it was
+  started with. When a task goes on with the other account, its chat is copied
+  there.
+- **Standards, design systems, Obsidian and claude.ai** count for both sides.
+
+<details>
+<summary><b>Using the second account in VS Code or a terminal</b></summary>
+
+<br>
+
+An account of its own is a second Claude Code setup, in
+`~/.orkovo/accounts/personal` or `~/.orkovo/accounts/work`. It has its own
+settings, skills, agents and plugins. To use it in a terminal on macOS or Linux:
+
+```bash
+CLAUDE_CONFIG_DIR=~/.orkovo/accounts/personal claude
+```
+
+If no page opens when you sign in, press **Cancel**, run this, and then press
+**Use another account** again:
+
+```bash
+CLAUDE_CONFIG_DIR=~/.orkovo/accounts/personal claude auth login
+```
 
 </details>
 
@@ -178,12 +258,26 @@ with an old one.
 | Where the chat is | Read along | Send a message | Stop |
 | --- | --- | --- | --- |
 | Started in Orkovo | Yes | Yes, Claude reads it at its next step | Yes |
-| Working in VS Code or a terminal | Yes | Yes, Claude reads it at its next step | Stop it there |
-| Open there, but not working | Yes | Carries on in a copy, so the two don't mix | |
+| Working in VS Code or a terminal | Yes | With the switch on, Claude reads it at its next step | Stop it there |
+| Open there, but not working | Yes | With the switch on, Claude answers in the same chat | |
 | Finished | Yes | Carries on with the same chat | |
 
-Sending to a chat in VS Code or a terminal works for chats you start after
-installing Orkovo.
+Orkovo can write in chats that are open in VS Code or a terminal after you switch
+on **Write in chats that are open in VS Code or a terminal** in **Settings**,
+**This computer**. It then stays one chat: what you send from Orkovo shows up
+there too. This works for chats you open from then on.
+
+For this, Orkovo adds itself to the hooks in Claude Code's own settings, and
+takes itself out when you switch it off. Without it, Orkovo waits until Claude is
+done there, and then carries on in a copy.
+
+Screenshots and other pictures show in the chat. Click one to see it large and
+go through the others of that part of the chat. Links open the same way, on top
+of the chat, with Back and Next. When a site does not let other pages show it,
+you see a simple copy, or a button that opens it in your browser.
+
+A code change shows as a split diff, with the old code on the left and the new
+code on the right. Switch **Split** off to see it as one column.
 
 <details>
 <summary><b>Questions and old chats</b></summary>
@@ -325,7 +419,7 @@ in Settings.
 
 ## How it works
 
-The dashboard talks to a small server on your computer. That server starts the
+The Orkovo window talks to a small server on your computer. That server starts the
 Claude Code you already have, in the folder of your project.
 
 ```mermaid
@@ -335,12 +429,12 @@ flowchart LR
         direction LR
         claude["Claude Code<br>your own sign-in"]
         server["Orkovo server<br>127.0.0.1"]
-        browser["Dashboard<br>in your browser"]
+        window["Orkovo window"]
         projects["Your project folders"]
         data[("~/.orkovo<br>SQLite")]
         claude <--> server
         claude <--> projects
-        server <--> browser
+        server <--> window
         server <--> data
     end
     cloud <--> claude
@@ -348,14 +442,15 @@ flowchart LR
 ```
 
 - **Your Claude plan.** Work runs through the Claude Code on your computer, with
-  your own sign-in, and counts towards your own plan.
+  your own sign-in, and counts towards your own plan. With
+  [two accounts](#work-and-personal), each side counts towards its own.
 - **Your data.** Settings, tasks and history are in `~/.orkovo`, in an SQLite
   database named `orkovo.db`.
 - **Worktrees.** When they are on, the copies Claude works in are in
   `~/.orkovo/worktrees`. Do not remove that folder while a task is unfinished:
   changes that are not committed yet would be lost.
 - **Local only.** The server listens on `127.0.0.1` and only answers with the
-  key that `/orkovo:dashboard` gives your browser.
+  key that the app gives its own window.
 - **Look only is a rule, not a lock.** Claude Code refuses to change a related
   project that is set to **Look only**. A script that Claude runs could still
   write there.
@@ -368,6 +463,7 @@ flowchart LR
 | Starts when you log in | Yes | Yes | Yes, on a desktop such as GNOME or KDE |
 | Window to choose a folder | Yes | Yes | Needs `zenity` or `kdialog`. Without them, type the folder |
 | Notifications | Yes | Yes | Needs `notify-send` |
+| Desktop app | Yes | Yes | Yes, needs WebKitGTK 4.1 |
 | Import .doc files | Yes | No, save as .docx | No, save as .docx |
 | Clean up storage | macOS 15 or newer | Yes | Yes |
 
@@ -375,26 +471,40 @@ flowchart LR
   automatic tests, but have not been used on a real computer yet.
 - **Screen size:** Orkovo is made for a desktop or laptop screen. There is no
   phone version.
-- **Windows:** a small window can show for a moment when you log in.
+- **Windows:** a small black window can show for a moment when you log in.
 - **Linux inside Windows (WSL):** Orkovo can't start by itself or clean up
-  storage there. Use `/orkovo:dashboard`.
+  storage there.
 
 ## Change the code
 
 The server is plain Node without packages. The web app is React, Tailwind and
-shadcn/ui.
+shadcn/ui. The desktop app is Rust with Tauri.
+
+To try it from the code, in your browser:
 
 ```bash
-node --test plugin/server/server.test.mjs   # server tests
-
-cd web
-npm install
-npm run build                               # builds into plugin/dist
-npm run lint
+git clone https://github.com/ChxisB/orkovo.git
+cd orkovo/web
+npm ci
+npm run build                     # builds the web app into server/dist
+node ../server/start.mjs --open
 ```
 
-Commit `plugin/dist` too. People who install the plugin do not build it
-themselves.
+To build the desktop app, install
+[what Tauri needs](https://v2.tauri.app/start/prerequisites/), run `npm ci` in
+`web/`, and then:
+
+```bash
+cd app
+npx @tauri-apps/cli@2.13.1 build
+```
+
+To check a change:
+
+```bash
+node --test server/server.test.mjs
+cd web && npm run build && npm run lint
+```
 
 <details>
 <summary><b>Folders and test settings</b></summary>
@@ -403,8 +513,8 @@ themselves.
 
 | Folder | What is in it |
 | --- | --- |
-| `plugin/` | The plugin: commands, start hook, server, and the built web app in `dist/` |
-| `plugin/server/` | The server |
+| `app/` | The desktop app, a window around the server and the web app |
+| `server/` | The server. The version of Orkovo is in its `package.json` |
 | `web/` | The web app |
 
 | Setting | What it does |

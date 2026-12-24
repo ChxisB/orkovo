@@ -11,7 +11,8 @@ function Pre({ children }: { children?: ReactNode }) {
 /** Text from files and from Claude. react-markdown leaves out raw HTML, so it can't run anything. */
 export const Markdown = ({ text }: { text: string }) => (
   <div className="markdown text-sm leading-6 wrap-break-word">
-    <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>, img: () => null, pre: Pre }}>
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ // A link to a file or a heading leads nowhere from here.
+      a: ({ href, children }) => (/^(https?|mailto):/.test(href ?? '') ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : <span>{children}</span>), img: () => null, pre: Pre }}>
       {text.replace(/^---\n[\s\S]*?\n---\n/, '')}
     </ReactMarkdown>
   </div>

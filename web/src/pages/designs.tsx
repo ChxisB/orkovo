@@ -6,16 +6,16 @@ import { Confirm } from '@/components/confirm'
 import { Block, fontStyle, hasFont, headingFont, inkOn, mainColour, Pairs, Rules, Sample, SourceChip, Strip, textFont } from '@/components/design'
 import { DropFiles, useReading } from '@/components/drop-files'
 import { Page } from '@/components/page'
-import { SettingsTabs } from '@/components/settings-tabs'
+import { SettingsTabs, SideChoice, useSettings } from '@/components/settings-tabs'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { go, request, useStore, type Design, type DesignParts } from '@/lib/api'
+import { go, request, useStore, type Design, type DesignParts, type Side } from '@/lib/api'
 import { ago, plural } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const TYPES = ['.json', '.md', '.html', '.css', '.txt']
-const TRAIL: [string, string][] = [['Settings', '/settings'], ['Design systems', '/settings/design']]
+const LIST: [string, string] = ['Design systems', '/settings/design']
 const names = (list: string[]) => new Intl.ListFormat('en-GB').format(list)
 const corner = (px: number) => (px >= 999 ? 'round' : `${px} px`)
 
@@ -35,11 +35,12 @@ function useSync(id?: string) {
 const SyncButton = ({ syncing, onClick, ...props }: { syncing: boolean; onClick: () => void; size?: 'sm' }) => <Button variant="outline" disabled={syncing} onClick={onClick} {...props}><RefreshCwIcon className={cn(syncing && 'motion-safe:animate-spin')} />{syncing ? 'Syncing' : 'Sync now'}</Button>
 
 export function DesignsPage() {
-  const { state, send } = useStore()
-  const { designs, designsSynced, claudeAi } = state
+  const { state, designs, send } = useStore()
+  const { designsSynced, claudeAi } = state
+  const { title, trail } = useSettings()
   const { syncing, sync } = useSync()
   return (
-    <Page title="Settings" crumb="Design systems" trail={[TRAIL[0]]} about="The colours, fonts and components Claude uses when it builds screens. Each project picks one.">
+    <Page title={title} crumb="Design systems" trail={trail} about="The colours, fonts and components Claude uses when it builds screens. Each project picks one.">
       <SettingsTabs value="/design" />
       <Section aria-label="claude.ai">
         <div className="flex flex-wrap items-center gap-3 px-5 py-3.5">
@@ -84,7 +85,7 @@ function DesignCard({ design }: { design: Design }) {
         <span className="mb-1.5 flex items-start justify-between gap-2"><span className="text-base leading-[22px] font-medium text-foreground wrap-anywhere">{design.name}</span><SourceChip design={design} /></span>
         <span>{plural(design.colours.length, 'colour')}, {plural(design.fonts.length, 'font')}, {plural(design.components.length, 'component')}</span>
         <span className="wrap-anywhere">{users.length ? `Used by ${names(users)}` : 'No project uses it yet'}</span>
-        <span>{cameIn(design)}</span>
+        <span>{cameIn(design)}{!design.space && '. For Work and Personal'}</span>
       </span>
     </a>
   )
@@ -94,9 +95,10 @@ const FEW = 12
 
 export function DesignPage({ id, part = '' }: { id: string; part?: string }) {
   const { state, send } = useStore()
+  const trail = [...useSettings().trail, LIST]
   const { syncing, sync } = useSync(id)
   const design = state.designs.find((item) => item.id === id)
-  if (!design) return <Page title="This design system is gone" crumb="Design system" trail={TRAIL} about="It was removed here or on claude.ai."><div><Button asChild variant="outline"><a href="#/settings/design">See all design systems</a></Button></div></Page>
+  if (!design) return <Page title="This design system is gone" crumb="Design system" trail={trail} about="It was removed here or on claude.ai."><div><Button asChild variant="outline"><a href="#/settings/design">See all design systems</a></Button></div></Page>
   const { colours, fonts, sizes, spacing, corners, components, rules, pairs } = design
   const { back, ink } = mainColour(design)
   const [heading, plain] = [headingFont(design), textFont(design)]
@@ -171,7 +173,7 @@ export function DesignPage({ id, part = '' }: { id: string; part?: string }) {
   return (
     <Page
       title={design.name}
-      trail={TRAIL}
+      trail={trail}
       icon={<span aria-hidden className="grid size-[52px] shrink-0 place-items-center rounded-[12px] text-2xl font-medium" style={{ background: back, color: ink, ...(heading && fontStyle(heading.name)) }}>Aa</span>}
       about={
         <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -181,6 +183,7 @@ export function DesignPage({ id, part = '' }: { id: string; part?: string }) {
       }
       actions={
         <>
+          <Label htmlFor="side">Counts for</Label><span><SideChoice id="side" value={design.space ?? ''} onChange={(space) => send('PATCH', `/designs/${id}`, { space })} /></span>
           {!fromFiles && state.claudeAi && <SyncButton syncing={syncing} onClick={sync} />}
           {design.url && <Button asChild variant="outline"><a href={design.url} target="_blank" rel="noreferrer">Open on claude.ai<ExternalLinkIcon /></a></Button>}
           {(fromFiles || !state.claudeAi) && (
@@ -210,7 +213,9 @@ type Found = { name: string; found: object; files: { name: string; holds: string
 const NO_PROJECT = 'No project yet'
 
 export function ImportDesignPage() {
-  const { state, send } = useStore()
+  const { designs, here, space, send } = useStore()
+  const trail = [...useSettings().trail, LIST]
+  const [side, setSide] = useState<Side>(space)
   const [result, setResult] = useState<Found>()
   const [answers, setAnswers] = useState<string[]>([])
   const [name, setName] = useState('')
@@ -230,17 +235,17 @@ export function ImportDesignPage() {
   }
   const save = async () => {
     setSaving(true)
-    const saved = await send<{ id: string }>('POST', '/designs', { name, found: result!.found, answers, files, project })
+    const saved = await send<{ id: string }>('POST', '/designs', { name, found: result!.found, answers, files, project, space: side })
     setSaving(false)
     if (saved) go(`/settings/design/${saved.id}`)
   }
   const design = result?.design
   const empty = design && ![design.colours, design.fonts, design.components, design.rules].some((list) => list.length)
   const open = design?.questions.some((_, at) => !answers[at])
-  const replaces = state.designs.some((item) => item.source === 'files' && item.name.toLowerCase() === name.trim().toLowerCase())
+  const replaces = designs.some((item) => item.source === 'files' && item.name.toLowerCase() === name.trim().toLowerCase())
 
   return (
-    <Page title="Import a design system" crumb="Import files" trail={TRAIL} about="Claude reads your files and sorts what it finds into colours, fonts and the rest. You check it before it is saved.">
+    <Page title="Import a design system" crumb="Import files" trail={trail} about="Claude reads your files and sorts what it finds into colours, fonts and the rest. You check it before it is saved.">
       <DropFiles types={TYPES} files={files} reading={reading} onFiles={read} found={(file) => result?.files.find((item) => item.name === file)?.holds ?? ''} />
       {empty && <Section title="Claude found no design in these files"><Nothing>There are no colours, fonts, components or rules in them. Try other files.</Nothing></Section>}
       {design && !empty && (
@@ -273,8 +278,9 @@ export function ImportDesignPage() {
                 <Label htmlFor="project" className="text-foreground">Used by</Label>
                 <Select value={project || NO_PROJECT} onValueChange={(next) => setProject(next === NO_PROJECT ? '' : next)}>
                   <SelectTrigger id="project" className="w-44 bg-background text-foreground"><SelectValue /></SelectTrigger>
-                  <SelectContent><SelectItem value={NO_PROJECT}>{NO_PROJECT}</SelectItem>{state.projects.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent>
+                  <SelectContent><SelectItem value={NO_PROJECT}>{NO_PROJECT}</SelectItem>{here.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent>
                 </Select>
+                <Label htmlFor="side" className="text-foreground">Counts for</Label><span><SideChoice id="side" value={side} onChange={setSide} /></span>
                 <Button type="submit" disabled={open || saving || reading.length > 0}>Save design system</Button>
               </form>
             }

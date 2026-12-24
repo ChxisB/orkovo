@@ -5,7 +5,7 @@ import { Page } from '@/components/page'
 import { QuestionForm } from '@/components/question'
 import { Button } from '@/components/ui/button'
 import { useStore } from '@/lib/api'
-import { activityOf, busyRuns, duration, gigabytes, nearlyFull, plural, questionsOf, since, statusOf, stepName, stepNow, when, workedMs } from '@/lib/format'
+import { activityOf, busyRuns, duration, gigabytes, nearlyFull, plural, questionsOf, since, SPACE, statusOf, stepName, stepNow, when, workedMs } from '@/lib/format'
 
 function monday() {
   const day = new Date()
@@ -15,7 +15,7 @@ function monday() {
 }
 
 export default function OverviewPage() {
-  const { state, tasks, projects, projectName, tag } = useStore()
+  const { state, tasks, projects, projectName, space, tag } = useStore()
   const [picked, setPicked] = useState('')
   useClock()
 
@@ -32,11 +32,17 @@ export default function OverviewPage() {
   const { memory, disk, room, worktrees } = state.machine
   const low = nearlyFull(disk)
 
+  if (state.projects.length && !projects.length)
+    return (
+      <Page title={`No ${space} projects yet`} crumb="Overview" about={`Add a project folder here, or open a project of the other side and set it to ${SPACE[space].name}.`} top={<span />}>
+        <div><Button asChild size="lg"><a href="#/add"><PlusIcon />Add a project</a></Button></div>
+      </Page>
+    )
   if (!state.projects.length)
     return (
       <Page title="Welcome to Orkovo" crumb="Overview" about="Choose a project folder first. Orkovo reads the rest from there, and Claude can start on your first task." top={<span />}>
         <div><Button asChild size="lg"><a href="#/add"><PlusIcon />Add a project</a></Button></div>
-        {state.startAtLogin && <p className="text-[13px] leading-5 text-muted-foreground">Orkovo starts by itself when you log in, so you can bookmark this page. You can switch that off in <a className="underline underline-offset-4" href="#/settings">Settings</a>.</p>}
+        {state.startAtLogin && <p className="text-[13px] leading-5 text-muted-foreground">Orkovo starts by itself when you log in, so tasks and schedules go on. You can switch that off in <a className="underline underline-offset-4" href="#/settings/computer">Settings</a>.</p>}
       </Page>
     )
 
@@ -99,7 +105,7 @@ export default function OverviewPage() {
                   </a>
                 ))}
               </Rows>
-            ) : <Nothing>{tag ? 'Nothing is running for this tag.' : 'Nothing is running.'}</Nothing>}
+            ) : <Nothing>{`Nothing is running for your ${tag || space} projects.`}</Nothing>}
           </Section>
         </div>
 

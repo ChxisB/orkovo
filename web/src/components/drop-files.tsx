@@ -3,7 +3,7 @@ import { CircleCheckIcon, FileTextIcon, FileUpIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Rows, Section } from '@/components/bits'
 import { Spinner } from '@/components/ui/spinner'
-import { request } from '@/lib/api'
+import { request, useStore } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 export const MOST_BYTES = 10e6
@@ -18,6 +18,7 @@ export const toBase64 = (file: File) =>
 
 /** Sends files to Claude and keeps track of which ones it is reading. With `together`, new files are read again with the ones before them. */
 export function useReading<T>(path: string, onFound: (found: T, files: string[]) => void, together = false) {
+  const { space } = useStore()
   const [files, setFiles] = useState<File[]>([])
   const [reading, setReading] = useState<string[]>([])
   const read = async (chosen: File[]) => {
@@ -29,7 +30,7 @@ export function useReading<T>(path: string, onFound: (found: T, files: string[])
     setReading(names)
     try {
       if (now.reduce((sum, { size }) => sum + size, 0) > MOST_BYTES) throw new Error('These files are too big together. Choose less than 10 MB.')
-      onFound(await request<T>('POST', path, { files: await Promise.all(now.map(async (file) => ({ name: file.name, data: await toBase64(file) }))) }), names)
+      onFound(await request<T>('POST', path, { space, files: await Promise.all(now.map(async (file) => ({ name: file.name, data: await toBase64(file) }))) }), names)
     } catch (error) {
       toast.error((error as Error).message)
       setFiles(files)

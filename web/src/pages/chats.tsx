@@ -11,14 +11,14 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
-import { go, request, useStore, type Chat, type ChatItem, type ChatQuestion, type ChatState, type OpenChat } from '@/lib/api'
+import { Links, Pictures, Viewer, WithLinks, thingsAt, type Shown } from '@/components/viewer'
+import { go, request, useStore, type Chat, type ChatItem, type ChatPicture, type ChatQuestion, type ChatState, type OpenChat } from '@/lib/api'
 import { clock, plural, type Tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const STATE: Record<ChatState, [string, Tone]> = { ask: ['Needs you', 'amber'], work: ['Working', 'blue'], open: ['Nothing running', 'plain'], stop: ['Stopped', 'plain'], done: ['Finished', 'green'] }
 /** Keeps the conversation and the message box in line, with or without a scroll bar. */
 const EDGES = 'px-6 [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]'
-const NEXT_STEP = 'Claude reads this at its next step'
 /** In a sentence. */
 const place = (where: string) => (where === 'Terminal' ? 'a terminal' : where)
 
@@ -73,7 +73,7 @@ function timeOf({ state, at }: Chat) {
 }
 
 export default function ChatsPage({ id = '', projectId }: { id?: string; projectId?: string }) {
-  const { projects, tag } = useStore()
+  const { state, projects, space, setSpace, tag } = useStore()
   const fresh = id === 'new'
   const { chats, chat, again } = useChats(fresh ? '' : id)
   const [search, setSearch] = useState('')
@@ -83,6 +83,12 @@ export default function ChatsPage({ id = '', projectId }: { id?: string; project
   const filter = projects.some((project) => project.id === only) ? only : 'all'
   const shown = mine?.filter((item) => (filter === 'all' || item.projectId === filter) && `${item.title} ${item.project}`.toLowerCase().includes(search.trim().toLowerCase()))
   const first = mine && (mine[0]?.id ?? 'new')
+  // Opening a chat of the other side takes you there.
+  const projectOf = id && chats?.find((item) => item.id === id)?.projectId
+  const side = state.projects.find((project) => project.id === projectOf)?.space
+  useEffect(() => {
+    if (side) setSpace(side)
+  }, [id, side, setSpace])
   useEffect(() => {
     if (!id && first) location.replace(`#/chats/${first}`)
   }, [id, first])
@@ -106,7 +112,7 @@ export default function ChatsPage({ id = '', projectId }: { id?: string; project
                 <ul className="mt-0.5 flex flex-col gap-0.5">{items.map((item) => <li key={item.id}><ChatRow chat={item} on={item.id === id} /></li>)}</ul>
               </div>
             ))}
-            {shown?.length === 0 && <p className="px-3 py-2 text-sm text-muted-foreground">{mine?.length ? 'No chats match. Try another word or project.' : tag ? `No chats in projects tagged ${tag} yet.` : 'No chats yet.'}</p>}
+            {shown?.length === 0 && <p className="px-3 py-2 text-sm text-muted-foreground">{mine?.length ? 'No chats match. Try another word or project.' : `No chats in your ${tag || space} projects yet.`}</p>}
           </div>
         </section>
         <section aria-label={fresh ? 'New chat' : chat?.title ?? 'Chat'} className="flex min-w-0 flex-1 flex-col">
@@ -148,16 +154,16 @@ function Middle({ title, about, children }: { title?: string; about?: string; ch
 }
 
 function NewChat({ wanted }: { wanted?: string }) {
-  const { state, projects } = useStore()
+  const { here, projects } = useStore()
   const [chosen, setChosen] = useState('')
-  const project = [chosen, wanted, projects[0]?.id].map((id) => state.projects.find((item) => item.id === id)).find(Boolean)
+  const project = [chosen, wanted, projects[0]?.id].map((id) => here.find((item) => item.id === id)).find(Boolean)
   if (!project) return <Middle title="Add a project first" about="Claude works in the folder of a project."><Button asChild><a href="#/add"><PlusIcon />Add a project</a></Button></Middle>
   return (
     <>
       <Middle title="What should Claude do?" about="Claude works in the project folder and already knows its context, standards and design system.">
         <Select value={project.id} onValueChange={setChosen}>
           <SelectTrigger aria-label="Project for the new chat" className="w-60"><SelectValue /></SelectTrigger>
-          <SelectContent>{state.projects.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent>
+          <SelectContent>{here.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent>
         </Select>
       </Middle>
       <MessageBox
@@ -172,8 +178,10 @@ function NewChat({ wanted }: { wanted?: string }) {
 }
 
 function Conversation({ chat, again }: { chat: OpenChat; again: () => Promise<void> }) {
+  const { state } = useStore()
   const [older, setOlder] = useState<{ from: number; items: ChatItem[] }>()
   const [busy, setBusy] = useState(false)
+  const [shown, setShown] = useState<Shown | null>(null)
   const log = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
   // The newest message stays in view, until the person scrolls up to read.
@@ -236,17 +244,23 @@ function Conversation({ chat, again }: { chat: OpenChat; again: () => Promise<vo
         ref={log} role="log" aria-label="Conversation" tabIndex={0} onScroll={measure}
         // Opening something in here must not make the page jump to the end.
         onClickCapture={() => { atEnd.current = false; setTimeout(measure, 100) }}
-        className={cn(EDGES, 'relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto pt-5 pb-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset')}
+        onClick={(event) => {
+          const things = thingsAt(event)
+          if (!things) return
+          event.preventDefault()
+          setShown(things)
+        }}
+        className={cn(EDGES, '@container/chat relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto pt-5 pb-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset')}
       >
         <div ref={inner} className="mx-auto flex max-w-[780px] flex-col gap-3.5">
           {from > 0 && <Button variant="ghost" size="sm" disabled={busy} className="self-center text-muted-foreground" onClick={() => press(showEarlier)}>Show earlier messages</Button>}
           {older?.items.map((item, at) => <Item key={`${at - older.items.length}`} item={item} />)}
           {chat.items.map((item, at) => <Item key={at} item={item} />)}
           {chat.text && <div aria-live="off"><Markdown text={chat.text} /></div>}
-          {chat.waiting.map((message, at) => <Mine key={at} text={message.text} files={message.files} under={message.lost ? undefined : chat.items.length ? NEXT_STEP : ''} />)}
+          {chat.waiting.map((message, at) => <Mine key={at} {...message} under={message.lost || !chat.items.length ? '' : chat.state === 'open' ? 'On its way' : 'Claude reads this at its next step'} />)}
           {chat.waiting.some((message) => message.lost) && (
             <div className="flex flex-wrap items-center justify-end gap-2 text-[13px] text-muted-foreground">
-              <p className="min-w-0 flex-1 basis-72 text-right">{!away || !(live || chat.state === 'open') ? 'Claude stopped before it read this.' : live ? `Claude did not get this. The chat was already open in ${where} before Orkovo’s plugin was there. When Claude is done, you can carry on in a copy.` : `Claude did not get this. The chat was already open in ${where} before Orkovo’s plugin was there.`}</p>
+              <p className="min-w-0 flex-1 basis-72 text-right">{!away || !(live || chat.state === 'open') ? 'Claude stopped before it read this.' : live ? `Claude did not get this. The chat was already open in ${where} before you let Orkovo write there. When Claude is done, you can carry on in a copy.` : `Claude did not get this. The chat was already open in ${where} before you let Orkovo write there.`}</p>
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => press(() => post('forget'))}>Remove</Button>
               {!(away && live) && <Button variant="outline" size="sm" disabled={busy} onClick={() => press(() => post('send', { lost: true }))}>{chat.state === 'open' ? 'Carry on in a copy' : 'Send again'}</Button>}
             </div>
@@ -258,10 +272,13 @@ function Conversation({ chat, again }: { chat: OpenChat; again: () => Promise<vo
         </div>
       </div>
 
+      <Viewer shown={shown} onChange={setShown} />
       <MessageBox
         id={chat.id}
         placeholder={chat.question ? 'Type your own answer, or tell Claude something else' : 'Message Claude'}
-        hint={live ? `${away ? `Open in ${where}. ` : ''}Claude reads your message at its next step.` : chat.state === 'open' ? `Open in ${where}. Sending from here carries on in a copy, so the two do not mix.` : chat.state === 'stop' ? 'Stopped. Send a message to carry on.' : 'Send a message to carry on with this chat.'}
+        hint={(live || chat.state === 'open') && away && !chat.synced && !state.joinChats
+          ? <>{live ? `Claude is working in ${where}. When it is done, you can carry on here in a copy.` : `Open in ${where}, so sending from here carries on in a copy.`} <a href="#/settings/computer" className="underline underline-offset-4 hover:text-foreground">Keep one chat instead</a></>
+          : live ? `${away ? `Open in ${where}. ` : ''}Claude reads your message at its next step.` : chat.state === 'open' ? (chat.synced ? `Open in ${where}. Your message goes into the same chat.` : `Open in ${where} since before you let Orkovo write there, so sending from here carries on in a copy. Reopen it there to keep one chat.`) : chat.state === 'stop' ? 'Stopped. Send a message to carry on.' : 'Send a message to carry on with this chat.'}
         onSend={(message) => post('send', { ...message, question: chat.question?.id })}
       />
     </>
@@ -269,19 +286,21 @@ function Conversation({ chat, again }: { chat: OpenChat; again: () => Promise<vo
 }
 
 const Item = memo(function Item({ item }: { item: ChatItem }) {
-  if (item.kind === 'me') return <Mine text={item.text} files={item.files} under={item.read ? 'Read by Claude' : ''} />
+  if (item.kind === 'me') return <Mine {...item} under={item.read ? 'Read by Claude' : ''} />
   if (item.kind === 'claude') return <div><span className="sr-only">Claude: </span><Markdown text={item.text} /></div>
   if (item.kind === 'note') return <p className={cn('self-center text-center text-[13px] wrap-anywhere', item.bad ? 'text-tone-red-fg' : 'text-muted-foreground')}>{item.text}</p>
   return <Steps item={item} />
 })
 
 const LONG = 1500
-function Mine({ text, files, under }: { text: string; files?: string[]; under?: string }) {
+function Mine({ text, files, pictures, under }: { text: string; files?: string[]; pictures?: ChatPicture[]; under?: string }) {
   const [all, setAll] = useState(text.length <= LONG)
   return (
-    <div className="flex flex-col items-end gap-1">
-      <div className="max-w-[78%] rounded-[14px] rounded-br-[4px] bg-muted px-3.5 py-2 text-sm leading-6">
-        <p className="wrap-anywhere whitespace-pre-wrap"><span className="sr-only">You: </span>{all ? text : `${text.slice(0, LONG).trimEnd()}…`}</p>
+    // The pictures and links from here to the next one of these belong together.
+    <div data-mine className="flex flex-col items-end gap-1">
+      {pictures && <Pictures items={pictures} className={pictures.length > 1 ? 'max-w-[78%]' : 'max-w-[78%] justify-end'} />}
+      <div hidden={!text && !files} className="max-w-[78%] rounded-[14px] rounded-br-[4px] bg-muted px-3.5 py-2 text-sm leading-6">
+        <p className="wrap-anywhere whitespace-pre-wrap"><span className="sr-only">You: </span><WithLinks text={all ? text : `${text.slice(0, LONG).trimEnd()}…`} /></p>
         {!all && <button type="button" className="mt-1 text-[13px] font-medium underline underline-offset-4" onClick={() => setAll(true)}>Show all of it</button>}
         {files?.map((name, at) => <p key={at} className="mt-1 flex items-center gap-1.5 text-[13px]"><FileIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" /><span className="wrap-anywhere">{name}</span></p>)}
       </div>
@@ -312,7 +331,9 @@ function Steps({ item }: { item: Extract<ChatItem, { kind: 'steps' }> }) {
         {nav}
         {open && <ul className="ml-1.5 flex w-full flex-col gap-1 border-l pl-4 text-[13px] text-muted-foreground">{item.list.map((step, row) => <li key={row} className={cn('wrap-anywhere', step.failed && 'text-tone-red-fg')}>{step.text}</li>)}</ul>}
       </div>
-      {change && <CodeBox key={at} file={change.file} lines={change.lines} nav={nav} className="shrink-0 [&_[role=region]]:max-h-72" />}
+      {item.links && <Links items={item.links} />}
+      {item.pictures && <Pictures items={item.pictures} />}
+      {change && <CodeBox key={at} file={change.file} lines={change.lines} nav={nav} className="shrink-0 @min-[1000px]/chat:data-split:-mx-28 @min-[1240px]/chat:data-split:-mx-52 [&_[role=region]]:max-h-72" />}
     </>
   )
 }
@@ -335,7 +356,7 @@ function Question({ question, busy, onAnswer }: { question: ChatQuestion; busy: 
   const yesNo = kind === 'permission' || kind === 'plan'
   return (
     <Card title={question.text} about={question.about}>
-      {change && <CodeBox file={change.file} lines={difference(change.before, change.after).map((line) => ({ ...line, line: undefined }))} className="[&_[role=region]]:max-h-72" />}
+      {change && <CodeBox file={change.file} lines={difference(change.before, change.after).map(({ text, kind }) => ({ text, kind }))} className="[&_[role=region]]:max-h-72" />}
       {detail && (kind === 'permission'
         ? <div className="flex max-h-60 gap-2.5 overflow-y-auto rounded-xl border bg-muted/55 px-3 py-2.5 font-mono text-[13px] leading-6" tabIndex={0} role="region" aria-label="What Claude wants to run"><TerminalIcon aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 wrap-anywhere whitespace-pre-wrap">{detail}</span></div>
         : <div className="max-h-96 overflow-y-auto rounded-xl border px-4 py-3" tabIndex={0} role="region" aria-label="More about this"><Markdown text={detail} /></div>)}
@@ -357,7 +378,7 @@ function Question({ question, busy, onAnswer }: { question: ChatQuestion; busy: 
 
 const drafts = new Map<string, string>() // what was typed and not sent, while the page is open
 
-function MessageBox({ id, hint, placeholder, onSend }: { id: string; hint: string; placeholder: string; onSend: (message: { text: string; files: { name: string; data: string }[] }) => Promise<void> }) {
+function MessageBox({ id, hint, placeholder, onSend }: { id: string; hint: ReactNode; placeholder: string; onSend: (message: { text: string; files: { name: string; data: string }[] }) => Promise<void> }) {
   const [text, setText] = useState(drafts.get(id) ?? '')
   const [files, setFiles] = useState<File[]>([])
   const [busy, setBusy] = useState(false)

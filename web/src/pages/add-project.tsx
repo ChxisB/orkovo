@@ -1,16 +1,19 @@
 import { useState } from 'react'
 import { CheckIcon, CircleCheckIcon, FolderIcon, FolderOpenIcon, PlusIcon, SearchIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import { Chip, Label, Nothing, Pick, Row, Rows, Section, Tile } from '@/components/bits'
+import { Chip, Choice, Label, Nothing, Pick, Row, Rows, Section, Tile } from '@/components/bits'
 import { Page } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
-import { request, useRead, useStore, type Context, type Project } from '@/lib/api'
-import { folderName, plural } from '@/lib/format'
+import { request, useRead, useStore, type Context, type Project, type SpaceId } from '@/lib/api'
+import { folderName, plural, SPACE } from '@/lib/format'
 
 export default function AddProjectPage() {
-  const { state, tags, send } = useStore()
+  const { state, space: here, setSpace: goTo, tags, send } = useStore()
+  // Until you choose here, it follows the side you are on.
+  const [picked, setSpace] = useState<SpaceId>()
+  const space = picked ?? here
   const { data: folders } = useRead<{ path: string; name: string }[]>('/folders', state.projects.length)
   const [search, setSearch] = useState('')
   const [picking, setPicking] = useState(false)
@@ -38,7 +41,9 @@ export default function AddProjectPage() {
   }
   const start = () => { setChosen(undefined); setAdded(undefined); setMine([]) }
   const shown = folders?.filter((folder) => folder.path.toLowerCase().includes(search.trim().toLowerCase()))
-  const joins = mine.map((tag) => ({ tag, names: state.projects.filter((project) => project.id !== added?.id && project.tags.includes(tag)).map((project) => project.name) })).filter(({ names }) => names.length)
+  const joins = mine.map((tag) => ({ tag, names: state.projects.filter((project) => project.id !== added?.id && project.space === space && project.tags.includes(tag)).map((project) => project.name) })).filter(({ names }) => names.length)
+  const { name: side, settings } = SPACE[space]
+  const { claude, relatedStart } = state.spaces[space]
   const and = new Intl.ListFormat('en-GB')
 
   return (
@@ -49,23 +54,27 @@ export default function AddProjectPage() {
             <div className="flex items-center gap-3.5"><Tile icon={FolderIcon} /><span className="min-w-0 flex-1"><span className="block text-base font-medium wrap-anywhere">{folderName(chosen.path)}</span><span className="block font-mono text-[13px] text-muted-foreground wrap-anywhere">{chosen.path}</span></span>{!added && <Button variant="ghost" size="sm" onClick={start}>Change</Button>}</div>
             <div className="flex flex-col gap-2"><Label>Found in this folder</Label><Found context={chosen.context} /></div>
             <div className="flex flex-col gap-2">
+              <Label>Work or Personal</Label>
+              {added ? <p>{side}</p> : <Choice label="Work or Personal" value={space} onChange={setSpace} options={(Object.keys(SPACE) as SpaceId[]).map((id) => { const { name, icon: Icon } = SPACE[id]; return [id, <><Icon />{name}</>] })} />}
+              <p className="text-[13px] text-muted-foreground">Claude works on it with {claude.email || `the account of your ${side} settings`}, and your <a className="underline underline-offset-4" href={settings}>{side} settings</a> and standards count for it. You can change any step for this project later.</p>
+            </div>
+            <div className="flex flex-col gap-2">
               <Label>Tags</Label>
               <div role="group" aria-label="Tags" className="flex flex-wrap items-center gap-2">
-                {[...new Set([...tags, ...(tags.length ? [] : ['Work', 'Personal']), ...extra])].map((tag) => <Pick key={tag} on={mine.includes(tag)} disabled={Boolean(added)} onClick={() => setMine(mine.includes(tag) ? mine.filter((other) => other !== tag) : [...mine, tag])}>{tag}</Pick>)}
+                {[...new Set([...tags, ...extra])].map((tag) => <Pick key={tag} on={mine.includes(tag)} disabled={Boolean(added)} onClick={() => setMine(mine.includes(tag) ? mine.filter((other) => other !== tag) : [...mine, tag])}>{tag}</Pick>)}
                 {!added && (
                   <form className="flex gap-1.5" onSubmit={(event) => { event.preventDefault(); const form = event.currentTarget; const tag = String(new FormData(form).get('tag')).trim(); if (tag) { setExtra([...extra, tag]); setMine([...new Set([...mine, tag])]); form.reset() } }}>
                     <Input name="tag" aria-label="New tag" placeholder="New tag" className="h-8 w-28 text-[13px]" /><Button type="submit" variant="ghost" size="icon-sm" aria-label="Add this tag"><PlusIcon /></Button>
                   </form>
                 )}
               </div>
-              <div role="status" className="text-[13px] text-muted-foreground">{joins.map(({ tag, names }) => <p key={tag}>{tag} makes it related to {and.format(names)}. {state.relatedStart === 'look' ? 'Claude may look from one to the other, but change nothing until you allow it.' : 'Claude may not look from one to the other until you allow it.'}</p>)}</div>
+              <div role="status" className="text-[13px] text-muted-foreground">{joins.map(({ tag, names }) => <p key={tag}>{tag} makes it related to {and.format(names)}. {relatedStart === 'look' ? 'Claude may look from one to the other, but change nothing until you allow it.' : 'Claude may not look from one to the other until you allow it.'}</p>)}</div>
             </div>
-            <p className="text-[13px] text-muted-foreground">It starts with your global factory and your standards. You can change both for this project later.</p>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-muted/55 px-5 py-3.5">
             {added ? (
               <><span role="status" className="flex flex-1 items-center gap-2"><CircleCheckIcon aria-hidden className="size-4 text-tone-green-fg" />Added.</span><Button variant="outline" onClick={start}>Add another</Button><Button asChild><a href={`#/projects/${added.id}/context`}>Open project</a></Button></>
-            ) : <Button onClick={async () => setAdded(await send<Project>('POST', '/projects', { path: chosen.path, tags: mine }))}>Add project</Button>}
+            ) : <Button onClick={async () => { const project = await send<Project>('POST', '/projects', { path: chosen.path, tags: mine, space }); setAdded(project); if (project) goTo(space) }}>Add project</Button>}
           </div>
         </Section>
       ) : (

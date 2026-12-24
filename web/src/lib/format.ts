@@ -1,5 +1,10 @@
-import { BookOpenIcon, FlaskConicalIcon, HammerIcon, NotebookPenIcon, RocketIcon, ScanEyeIcon, ShieldCheckIcon, SparklesIcon, type LucideIcon } from 'lucide-react'
-import type { Run, Step, Task } from './api'
+import { BookOpenIcon, BriefcaseIcon, FlaskConicalIcon, HammerIcon, HouseIcon, NotebookPenIcon, RocketIcon, ScanEyeIcon, ShieldCheckIcon, SparklesIcon, type LucideIcon } from 'lucide-react'
+import type { Run, SpaceId, Step, Task } from './api'
+
+export const SPACE: Record<SpaceId, { name: string; icon: LucideIcon; settings: string }> = {
+  work: { name: 'Work', icon: BriefcaseIcon, settings: '#/settings/work' },
+  personal: { name: 'Personal', icon: HouseIcon, settings: '#/settings/personal' },
+}
 
 const ICONS: Record<string, LucideIcon> = { plan: NotebookPenIcon, build: HammerIcon, review: ScanEyeIcon, test: FlaskConicalIcon, ship: RocketIcon, security: ShieldCheckIcon, docs: BookOpenIcon }
 export const stepIcon = (kind: string) => ICONS[kind] ?? SparklesIcon
@@ -12,7 +17,7 @@ export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).
 export const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`
 
 export type Tone = 'plain' | 'amber' | 'blue' | 'green' | 'red'
-export type Status = 'answer' | 'working' | 'held' | 'upcoming' | 'stopped' | 'failed' | 'done'
+export type Status = 'answer' | 'working' | 'held' | 'upcoming' | 'stopped' | 'failed' | 'done' | 'dismissed'
 export const STATUS: Record<Status, { label: string; tone: Tone }> = {
   answer: { label: 'Needs your answer', tone: 'amber' },
   working: { label: 'Working', tone: 'blue' },
@@ -21,6 +26,7 @@ export const STATUS: Record<Status, { label: string; tone: Tone }> = {
   stopped: { label: 'Stopped', tone: 'plain' },
   failed: { label: 'Needs a look', tone: 'red' },
   done: { label: 'Done', tone: 'green' },
+  dismissed: { label: 'Dismissed', tone: 'plain' },
 }
 /** A related task asks through its own page, so the run that only waits for it has no question here. */
 export const questionsOf = (task: Task) => (task.status === 'active' ? task.runs.filter((run) => run.status === 'waiting' && run.question) : [])
@@ -32,6 +38,8 @@ export function statusOf(task: Task): Status {
 export const busyRuns = (task: Task) => task.runs.filter((run) => run.status === 'running')
 /** The newest thing Claude said it was doing. */
 export const activityOf = (task: Task) => busyRuns(task).at(-1)?.activity ?? ''
+/** The chat that Claude works in now, or else the last one. */
+export const chatOf = (task: Task) => (busyRuns(task).findLast((run) => run.sessionId) ?? task.runs.findLast((run) => run.sessionId))?.sessionId
 export const stepNow = (task: Task) => task.steps.find((step) => step.id === task.step)
 export const stepName = (task: Task, id: string) => task.steps.find((step) => step.id === id)?.name ?? id
 
@@ -40,18 +48,19 @@ export function stepState(task: Task, step: Step): StepState {
   if (task.status === 'done') return 'done'
   const at = task.steps.indexOf(step) - task.steps.findIndex((item) => item.id === task.step)
   if (at < 0) return 'done'
-  if (at > 0 || task.status === 'upcoming') return 'later'
+  if (at > 0 || ['upcoming', 'dismissed'].includes(task.status)) return 'later'
   if (task.status === 'failed') return 'failed'
   return statusOf(task) === 'answer' ? 'answer' : 'now'
 }
 /** The step that sent the work back to where it is now, and which round this is. */
 export function roundOf(task: Task) {
   const step = task.steps.find((item, at) => item.back && task.loops[item.id] && at >= task.steps.findIndex((other) => other.id === task.step))
-  return step && task.status !== 'done' ? { step, round: task.loops[step.id] + 1, max: step.max } : undefined
+  return step && !['done', 'dismissed'].includes(task.status) ? { step, round: task.loops[step.id] + 1, max: step.max } : undefined
 }
 export function progressText(task: Task) {
   if (task.status === 'upcoming') return 'Not started'
   if (task.status === 'done') return 'All steps done'
+  if (task.status === 'dismissed') return task.gone ? 'Closed or given to someone else in Jira' : 'No longer needed'
   const round = roundOf(task)
   return `${stepNow(task)?.name ?? ''}${round ? `, round ${round.round} of ${round.max}` : ''}`
 }

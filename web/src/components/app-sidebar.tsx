@@ -1,9 +1,9 @@
-import { CalendarClockIcon, CheckIcon, ChevronsUpDownIcon, FolderIcon, LayoutDashboardIcon, ListChecksIcon, MessageSquareIcon, MoonIcon, PlusIcon, SettingsIcon, SunIcon, TagIcon, WorkflowIcon } from 'lucide-react'
+import { CalendarClockIcon, ChevronsUpDownIcon, FolderIcon, LayoutDashboardIcon, ListChecksIcon, MessageSquareIcon, MoonIcon, PlusIcon, SettingsIcon, SunIcon, TagIcon } from 'lucide-react'
 import { useTheme } from 'next-themes'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar'
-import { useStore } from '@/lib/api'
-import { statusOf } from '@/lib/format'
+import { useStore, type SpaceId, type Task } from '@/lib/api'
+import { plural, SPACE, statusOf } from '@/lib/format'
 
 const PAGES = [
   { to: '/', name: 'Overview', icon: LayoutDashboardIcon },
@@ -12,12 +12,25 @@ const PAGES = [
   { to: '/schedules', name: 'Schedules', icon: CalendarClockIcon },
 ]
 
-export function AppSidebar({ path }: { path: string }) {
-  const { state, projects, tags, tasks, tag, setTag } = useStore()
+const waits = (tasks: Task[]) => tasks.filter((task) => ['answer', 'failed'].includes(statusOf(task))).length
+const needs = (count: number) => `${count} ${count === 1 ? 'needs' : 'need'} you`
+
+/** You are always in Work or in Personal. The menu at the top changes sides. */
+export function AppSidebar({ path, onSwap }: { path: string; onSwap: (space: SpaceId) => void }) {
+  const { state, here, projects, tasks, space, tag, setTag } = useStore()
   const { resolvedTheme, setTheme } = useTheme()
-  const needYou = tasks.filter((task) => ['answer', 'failed'].includes(statusOf(task))).length
+  const needYou = waits(tasks)
   const isOn = (to: string) => (to === '/' ? path === '/' : path.startsWith(to))
-  const count = (name: string) => state.projects.filter((project) => !name || project.tags.includes(name)).length
+  const { name: side, icon: Side } = SPACE[space]
+  const sides = (Object.keys(SPACE) as SpaceId[]).map((id) => {
+    const ids = state.projects.filter((project) => project.space === id).map((project) => project.id)
+    return { id, ...SPACE[id], count: ids.length, waiting: id === space ? 0 : waits(state.tasks.filter((task) => task.kind === 'task' && ids.includes(task.projectId))) }
+  })
+  const other = sides.find((item) => item.waiting)
+  const { claude } = state.spaces[space]
+  const ready = claude.installed && claude.signedIn
+  // Before there were two sides, people used tags with these names.
+  const tags = [...new Set(here.flatMap((project) => project.tags))].filter((name) => !(name.toLowerCase() in SPACE)).sort((a, b) => a.localeCompare(b))
 
   return (
     <Sidebar variant="inset">
@@ -27,25 +40,33 @@ export function AppSidebar({ path }: { path: string }) {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <SidebarMenuButton size="lg">
-                  <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground"><WorkflowIcon className="size-4" /></span>
+                  <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                    <Side className="size-4" />
+                    {other && <span className="absolute -top-1 -right-1 size-3 rounded-full border-2 border-sidebar bg-tone-amber" />}
+                  </span>
                   <span className="grid flex-1 text-left leading-tight">
-                    <span className="truncate text-sm font-medium">Orkovo</span>
-                    <span className="truncate text-xs text-muted-foreground">{tag || 'All projects'}</span>
-                    <span className="sr-only">, choose which projects to show</span>
+                    <span className="truncate text-sm font-medium">{side}</span>
+                    {tag && <span className="truncate text-xs text-muted-foreground">{tag}</span>}
+                    {!tag && (other ? <span className="truncate text-xs text-tone-amber-fg">{needs(other.waiting)} in {other.name}</span> : <span className="truncate text-xs text-muted-foreground">Orkovo</span>)}
+                    <span className="sr-only">, switch between Work and Personal</span>
                   </span>
                   <ChevronsUpDownIcon className="text-muted-foreground" />
                 </SidebarMenuButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-60">
-                <DropdownMenuLabel className="text-xs text-muted-foreground">Show projects tagged</DropdownMenuLabel>
-                {['', ...tags].map((name) => (
-                  <DropdownMenuItem key={name} onSelect={() => setTag(name)}>
-                    {name ? <TagIcon /> : <FolderIcon />}
-                    {name || 'All projects'}
-                    <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">{tag === name && <CheckIcon className="size-4 text-foreground" />}{count(name)}</span>
-                  </DropdownMenuItem>
-                ))}
-                {!tags.length && <><DropdownMenuSeparator /><p className="px-2 py-1.5 text-xs text-muted-foreground">Add tags like Work or Personal on a project’s page.</p></>}
+                <DropdownMenuRadioGroup aria-label="Work or Personal" value={space} onValueChange={(id) => onSwap(id as SpaceId)}>
+                  {sides.map(({ id, name, icon: Icon, count, waiting }) => (
+                    <DropdownMenuRadioItem key={id} value={id} className="gap-2.5 py-1.5">
+                      <span className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-background"><Icon className="size-3.5" /></span>
+                      <span className="grid leading-tight">
+                        <span className="font-medium">{name}</span>
+                        <span className="text-xs text-muted-foreground">{plural(count, 'project')}{waiting > 0 && <span className="text-tone-amber-fg"> · {needs(waiting)}</span>}</span>
+                      </span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+                {tags.length > 0 && <><DropdownMenuSeparator /><DropdownMenuLabel className="text-xs text-muted-foreground">Only with the tag</DropdownMenuLabel></>}
+                {tags.map((name) => <DropdownMenuCheckboxItem key={name} checked={tag === name} onCheckedChange={(on) => setTag(on ? name : '')} className="gap-2.5"><TagIcon className="mx-1.5 text-muted-foreground" />{name}</DropdownMenuCheckboxItem>)}
               </DropdownMenuContent>
             </DropdownMenu>
           </SidebarMenuItem>
@@ -61,7 +82,7 @@ export function AppSidebar({ path }: { path: string }) {
                   <SidebarMenuButton asChild isActive={isOn(page.to)}>
                     <a href={`#${page.to}`}><page.icon />{page.name}</a>
                   </SidebarMenuButton>
-                  {page.to === '/tasks' && needYou > 0 && <SidebarMenuBadge className="border border-tone-amber-line bg-tone-amber-bg text-tone-amber-fg!" aria-label={`${needYou} ${needYou === 1 ? 'needs' : 'need'} you`}>{needYou}</SidebarMenuBadge>}
+                  {page.to === '/tasks' && needYou > 0 && <SidebarMenuBadge className="border border-tone-amber-line bg-tone-amber-bg text-tone-amber-fg!" aria-label={needs(needYou)}>{needYou}</SidebarMenuBadge>}
                 </SidebarMenuItem>
               ))}
             </SidebarMenu>
@@ -88,7 +109,7 @@ export function AppSidebar({ path }: { path: string }) {
                   </SidebarMenuItem>
                 )
               })}
-              {!state.projects.length && (
+              {!projects.length && (
                 <SidebarMenuItem>
                   <SidebarMenuButton asChild className="text-muted-foreground"><a href="#/add"><PlusIcon />Add a project</a></SidebarMenuButton>
                 </SidebarMenuItem>
@@ -101,7 +122,15 @@ export function AppSidebar({ path }: { path: string }) {
       <SidebarFooter>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild isActive={path.startsWith('/settings')}><a href="#/settings"><SettingsIcon />Settings</a></SidebarMenuButton>
+            <SidebarMenuButton asChild size="lg" isActive={path.startsWith('/settings')}>
+              <a href="#/settings">
+                <SettingsIcon />
+                <span className="grid flex-1 text-left leading-tight">
+                  <span className="truncate">{side} settings</span>
+                  <span title="The Claude account of this side" className={`truncate text-xs ${ready ? 'text-muted-foreground' : 'text-tone-amber-fg'}`}>{ready ? claude.email || 'Signed in to Claude' : claude.installed ? 'Not signed in to Claude' : 'Claude Code not found'}</span>
+                </span>
+              </a>
+            </SidebarMenuButton>
           </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}>

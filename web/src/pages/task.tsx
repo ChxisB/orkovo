@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowLeftIcon, ArrowRightIcon, BotIcon, FolderIcon, GitBranchIcon, ListIcon, MessageSquareIcon, PlayIcon, RotateCcwIcon, SquareIcon, Trash2Icon, WorkflowIcon } from 'lucide-react'
+import { ArrowLeftIcon, ArrowRightIcon, BotIcon, FolderIcon, GitBranchIcon, ListIcon, MessageSquareIcon, PlayIcon, RotateCcwIcon, SquareIcon, Trash2Icon, Undo2Icon, WorkflowIcon } from 'lucide-react'
 import { ArtifactCard, Gallery } from '@/components/artifact-card'
 import { Chip, Nothing, PageTabs, Row, Rows, Section, StatusChip, Tile, useClock, Worked } from '@/components/bits'
 import { CodeBox } from '@/components/code'
+import { CommentBox, Thread } from '@/components/comments'
 import { Confirm } from '@/components/confirm'
 import { FlowMap } from '@/components/flow-map'
 import { Markdown } from '@/components/markdown'
@@ -10,13 +11,13 @@ import { Page } from '@/components/page'
 import { QuestionForm } from '@/components/question'
 import { LEVEL } from '@/components/related'
 import { StepFlow } from '@/components/step-flow'
+import { Dismiss, PlanOf, TaskTags } from '@/components/task-extras'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
-import { Textarea } from '@/components/ui/textarea'
 import { go, useRead, useStore, withSteps, type ChangedFile, type FullTask, type Run, type Task } from '@/lib/api'
-import { ago, busyRuns, clock, duration, plural, questionsOf, roundOf, stepIcon, stepSetup, stepState, workedMs } from '@/lib/format'
+import { ago, busyRuns, chatOf, clock, duration, plural, questionsOf, roundOf, stepIcon, stepSetup, stepState, workedMs } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 export default function TaskPage({ id, tab = '' }: { id: string; tab?: string }) {
@@ -37,7 +38,7 @@ export default function TaskPage({ id, tab = '' }: { id: string; tab?: string })
     ...(task.artifacts.length ? [{ id: 'artifacts', name: 'Artifacts', count: task.artifacts.length }] : []),
   ]
   const at = tabs.some((item) => item.id === tab) ? tab : task.kind === 'map' && task.hasMap ? 'map' : 'work'
-  const chat = (busyRuns(task).findLast((run) => run.sessionId) ?? task.runs.findLast((run) => run.sessionId))?.sessionId
+  const chat = chatOf(task)
   const act = (what: string) => send('POST', `/tasks/${id}/${what}`, {})
 
   return (
@@ -50,11 +51,15 @@ export default function TaskPage({ id, tab = '' }: { id: string; tab?: string })
           <a href={`#/projects/${task.projectId}`} className="inline-flex items-center gap-1.5 hover:text-foreground"><FolderIcon aria-hidden className="size-4" />{projectName(task.projectId)}</a>
           {task.branch && <span className="inline-flex min-w-0 items-center gap-1.5"><GitBranchIcon aria-hidden className="size-4 shrink-0" /><span className="font-mono text-[13px] wrap-anywhere">{task.branch}</span></span>}
           <span>{task.status === 'done' ? `Finished ${ago(task.doneAt)}` : task.startedAt ? `Started ${ago(task.startedAt)}` : `Added ${ago(task.createdAt)}`}</span>
+          <TaskTags task={task} />
         </span>
       }
       actions={
         <>
           {chat && <Button asChild variant="outline"><a href={`#/chats/${chat}`}><MessageSquareIcon />Open chat</a></Button>}
+          {task.kind === 'task' && task.status !== 'dismissed' && <PlanOf task={task} />}
+          <Dismiss task={task} />
+          {task.status === 'dismissed' && <Button onClick={() => act('restore')}><Undo2Icon />Bring back</Button>}
           {task.status === 'active' && <Button variant="outline" onClick={() => act('stop')}><SquareIcon />Stop</Button>}
           {task.status === 'upcoming' && <Button onClick={() => act('start')}><PlayIcon />Start now</Button>}
           {['stopped', 'failed'].includes(task.status) && <Button onClick={() => act('start')}><RotateCcwIcon />Start again</Button>}
@@ -80,7 +85,6 @@ const Loading = () => <Section><div className="flex items-center gap-2 p-5 text-
 
 function Work({ task, full, files }: { task: Task; full?: FullTask; files?: ChangedFile[] }) {
   const { state, send } = useStore()
-  const [change, setChange] = useState('')
   const project = state.projects.find((item) => item.id === task.projectId)
   const questions = questionsOf(task)
   const busy = busyRuns(task)
@@ -143,15 +147,15 @@ function Work({ task, full, files }: { task: Task; full?: FullTask; files?: Chan
           {(visits.size > 0 || !task.runs.length) && <Section title="What happened so far" foot={active && round && <span>After round {round.max}, Claude stops and asks you what to do.</span>}>
             {visits.size ? (
               <ol className="lined border-t">{[...visits].reverse().map(([key, runs]) => <Visit key={key} task={task} runs={runs} round={looped.has(runs[0].step) || runs[0].round > 0} />)}</ol>
-            ) : <Nothing>{task.status === 'upcoming' ? 'Not started yet. Press Start now when you are ready.' : 'Claude is getting ready.'}</Nothing>}
+            ) : <Nothing>{task.status === 'upcoming' ? 'Not started yet. Press Start now when you are ready.' : task.status === 'dismissed' ? 'It was dismissed before it started.' : 'Claude is getting ready.'}</Nothing>}
           </Section>}
 
-          {task.status === 'done' && task.kind === 'task' && (
-            <Section title="Something not right yet?" about="Say what should be different. The task goes back to Build and through the steps again.">
-              <form className="flex flex-col items-start gap-3 border-t p-5" onSubmit={async (event) => { event.preventDefault(); if (change.trim() && (await send('POST', `/tasks/${task.id}/change`, { text: change }))) setChange('') }}>
-                <Textarea aria-label="What should be different" value={change} onChange={(event) => setChange(event.target.value)} placeholder="For example: make the message shorter" />
-                <Button type="submit" variant="outline" disabled={!change.trim()}>Send it back</Button>
-              </form>
+          {task.kind === 'task' && full && (
+            <Section title="Comments" about={task.status === 'done' ? 'Something not right yet? Say what should be different.' : 'Tell Claude what to change or watch out for. It answers here.'}>
+              <div className="flex flex-col gap-5 border-t p-5">
+                {full.comments && <Thread task={task} items={full.comments} />}
+                {task.status !== 'dismissed' && <CommentBox task={task} />}
+              </div>
             </Section>
           )}
         </div>

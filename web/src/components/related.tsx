@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
 import { useStore, type Level, type Link, type Project } from '@/lib/api'
+import { SPACE } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 export const LEVEL: Record<Level, string> = { none: 'No access', look: 'Look only', change: 'Look and change' }
@@ -73,7 +74,7 @@ export function RelatedProjects({ project }: { project: Project }) {
         )}
       </Section>
 
-      <Section title="Related by tag" about="Projects with the same tag become related by themselves." foot={<span>New related projects start with {LEVEL[state.relatedStart]}. <a className="underline underline-offset-4 hover:text-foreground" href="#/settings">Change in Settings</a></span>}>
+      <Section title="Related by tag" about="Projects with the same tag become related by themselves." foot={<span>New related projects start with {LEVEL[state.spaces[project.space].relatedStart]}. <a className="underline underline-offset-4 hover:text-foreground" href={SPACE[project.space].settings}>Change in Settings</a>. Between Work and Personal they always start with no access.</span>}>
         {project.tags.length ? (
           <ul className="lined border-t">
             {project.tags.map((tag) => {

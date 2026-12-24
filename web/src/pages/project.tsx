@@ -1,43 +1,55 @@
-import { useState, type ReactNode } from 'react'
-import { BotIcon, BookOpenIcon, FileTextIcon, FolderIcon, FolderSyncIcon, GitForkIcon, GlobeIcon, ListTodoIcon, PlusIcon, RefreshCwIcon, RepeatIcon, TagIcon, Trash2Icon, Undo2Icon, WorkflowIcon, XIcon } from 'lucide-react'
-import { Chip, Nothing, PageTabs, Row, Rows, Section, Setting, StatusChip, Stepper, Tile, useClock } from '@/components/bits'
+import { useState } from 'react'
+import { BotIcon, BookOpenIcon, CheckIcon, ChevronDownIcon, FileTextIcon, FolderIcon, FolderSyncIcon, GitForkIcon, ListIcon, PlusIcon, RefreshCwIcon, SquareKanbanIcon, TagIcon, Trash2Icon, Undo2Icon, WorkflowIcon, XIcon } from 'lucide-react'
+import { Chip, Nothing, PageTabs, Row, Rows, Section, Setting, StatusChip, Stepper, Tile } from '@/components/bits'
 import { Confirm } from '@/components/confirm'
 import { Strip } from '@/components/design'
 import { FactoryEditor } from '@/components/factory-editor'
+import { JiraSection, JiraTrouble } from '@/components/jira'
 import { Markdown } from '@/components/markdown'
 import { Page } from '@/components/page'
 import { ProjectArtifacts } from '@/components/project-artifacts'
 import { RelatedProjects } from '@/components/related'
+import { columnsOf, TaskBoard } from '@/components/task-board'
+import { PlanBar } from '@/components/task-extras'
+import { TaskFlow } from '@/components/task-flow'
+import { TaskList } from '@/components/task-list'
+import { TaskPanel } from '@/components/task-panel'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
-import { artifactsOf, go, useRead, useStore, withSteps, type Context, type Project, type Task } from '@/lib/api'
-import { activityOf, ago, duration, plural, questionsOf, roundOf, since, statusOf, stepIcon, stepSetup, workedMs, busyRuns } from '@/lib/format'
+import { artifactsOf, go, useRead, useStore, withSteps, type Context, type Project, type SpaceId } from '@/lib/api'
+import { ago, plural, SPACE } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-const TABS = [{ id: 'tasks', name: 'Tasks' }, { id: 'artifacts', name: 'Artifacts' }, { id: 'context', name: 'Context' }, { id: 'related', name: 'Related' }, { id: 'factory', name: 'Factory' }]
+const TABS = [{ id: 'tasks', name: 'Tasks' }, { id: 'artifacts', name: 'Artifacts' }, { id: 'context', name: 'Context' }, { id: 'related', name: 'Related' }, { id: 'factory', name: 'Settings' }]
 
 export default function ProjectPage({ id, tab = 'tasks' }: { id: string; tab?: string }) {
   const { state, send } = useStore()
   const [adding, setAdding] = useState(false)
+  const [view, setView] = useState(savedView)
+  const [first, setFirst] = useState('all')
   const project = state.projects.find((item) => item.id === id)
   if (!project) return <Page title="This project is gone" crumb="Project" about="It was removed from Orkovo. Its folder is still on your computer."><div><Button asChild variant="outline"><a href="#/">Go to the overview</a></Button></div></Page>
   const save = (change: object) => send('PATCH', `/projects/${id}`, change)
   const at = TABS.some((item) => item.id === tab) ? tab : 'tasks'
+  const show = (next: string, from = 'all') => { localStorage.setItem('orkovo-view', next); setView(next); setFirst(from) }
 
   return (
     <Page
       title={project.name}
       crumb={at === 'tasks' ? undefined : TABS.find((item) => item.id === at)!.name}
       trail={at === 'tasks' ? [] : [[project.name, `/projects/${id}`]]}
+      className={at === 'tasks' && view !== 'list' ? 'min-h-0 max-w-none' : undefined}
       icon={<Tile icon={FolderIcon} />}
       about={<span className="font-mono text-[13px] wrap-anywhere">{project.path}</span>}
       actions={
         <div className="flex flex-wrap items-center gap-1.5">
+          <Side project={project} />
           {project.tags.map((tag) => <Chip key={tag} className="h-7 pr-1">{tag}<button type="button" aria-label={`Remove tag ${tag}`} className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => save({ tags: project.tags.filter((other) => other !== tag) })}><XIcon className="size-3" /></button></Chip>)}
           {adding ? (
             <form className="flex items-center gap-1.5" onSubmit={async (event) => { event.preventDefault(); const tag = String(new FormData(event.currentTarget).get('tag')).trim(); if (!tag || (await save({ tags: [...project.tags, tag] }))) setAdding(false) }}>
@@ -52,9 +64,19 @@ export default function ProjectPage({ id, tab = 'tasks' }: { id: string; tab?: s
         </div>
       }
     >
-      <PageTabs label="Parts of this project" value={at} tabs={TABS.map((item) => (item.id === 'artifacts' ? { ...item, count: artifactsOf(state, project).length || undefined } : item))} onChange={(next) => go(`/projects/${id}/${next}`)} />
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <PageTabs label="Parts of this project" value={at} tabs={TABS.map((item) => (item.id === 'artifacts' ? { ...item, count: artifactsOf(state, project).length || undefined } : item))} onChange={(next) => go(`/projects/${id}/${next}`)} />
+        {at === 'tasks' && (
+          <div className="ml-auto flex flex-wrap items-center gap-4">
+            <span className="flex items-center gap-1.5 text-[13px] text-muted-foreground" title={project.busy >= project.factory.maxSubagents ? 'The next one starts when one is free' : undefined}><BotIcon aria-hidden className="size-4" />{project.busy} of {project.factory.maxSubagents} subagents busy</span>
+            <div role="group" aria-label="How to show the tasks" className="flex rounded-lg border p-0.5">
+              {VIEWS.map(({ id: name, name: label, icon: Icon }) => <Button key={name} variant="ghost" size="sm" aria-pressed={view === name} className={cn('h-7 text-muted-foreground', view === name && 'bg-muted text-foreground')} onClick={() => show(name)}><Icon />{label}</Button>)}
+            </div>
+          </div>
+        )}
+      </div>
       {project.missing && <Alert variant="destructive"><AlertTitle>The folder is not there any more</AlertTitle><AlertDescription>Orkovo looked in {project.path}. Put the folder back, or remove this project and add it again from its new place.</AlertDescription></Alert>}
-      {at === 'tasks' && <Board project={project} />}
+      {at === 'tasks' && <Tasks project={project} view={view} first={first} onAll={() => show('list', 'done')} />}
       {at === 'artifacts' && <ProjectArtifacts project={project} />}
       {at === 'context' && <ContextTab project={project} />}
       {at === 'related' && <RelatedProjects project={project} />}
@@ -63,63 +85,53 @@ export default function ProjectPage({ id, tab = 'tasks' }: { id: string; tab?: s
   )
 }
 
-function Board({ project }: { project: Project }) {
-  const { state } = useStore()
-  const tasks = state.tasks.filter((task) => task.projectId === project.id && task.kind === 'task').map((task) => withSteps(state, task))
-  useClock(tasks.some((task) => task.status === 'active'))
-  const open = tasks.filter((task) => task.status !== 'done')
-  const next = open.filter((task) => task.status === 'upcoming')
-  const steps = project.factory.steps
-  // A running task keeps the steps it started with, so its step may be gone from the factory.
-  const gone = open.filter((task) => task.status !== 'upcoming' && !steps.some((step) => step.id === task.step))
-  const columns: { id: string; name: string; about: string; icon: ReactNode; tasks: Task[] }[] = [
-    { id: '', name: 'Up next', about: 'Waiting its turn', icon: <ListTodoIcon />, tasks: next },
-    ...steps.map((step) => {
-      const Icon = stepIcon(step.kind)
-      return { id: step.id, name: step.name, about: stepSetup(step), icon: <Icon />, tasks: open.filter((task) => task.status !== 'upcoming' && task.step === step.id) }
-    }),
-    ...(gone.length ? [{ id: 'gone', name: 'Old steps', about: 'No longer in the factory', icon: <WorkflowIcon />, tasks: gone }] : []),
-  ]
+/** Work or Personal: which settings and which Claude account this project uses. */
+function Side({ project }: { project: Project }) {
+  const { state, send } = useStore()
+  const { name, icon: Icon } = SPACE[project.space]
   return (
-    <>
-      <section aria-label="Tasks in each step" tabIndex={0} className="-mx-1 overflow-x-auto px-1 pb-2">
-        <div className="grid gap-2.5 max-md:!grid-cols-1 md:min-w-[1000px]" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(${columns.length > 7 ? '150px' : '0'}, 1fr))` }}>
-          {columns.map((column) => (
-            <div key={column.id} className="flex flex-col gap-3 rounded-[14px] bg-muted/60 px-2.5 pt-3 pb-2.5 md:min-h-[420px]">
-              <div className="px-1">
-                <h2 className="flex items-center gap-2 text-sm font-medium [&_svg]:size-[15px] [&_svg]:shrink-0">{column.icon}<span className="min-w-0 flex-1 wrap-anywhere">{column.name}</span><span className="text-xs font-normal text-muted-foreground tabular-nums">{column.tasks.length}</span></h2>
-                <p className="mt-0.5 text-xs text-muted-foreground">{column.about}</p>
-              </div>
-              {column.tasks.length ? <ul className="flex flex-col gap-2">{column.tasks.map((task) => <li key={task.id}><BoardCard task={task} /></li>)}</ul> : <p className="px-1.5 py-3 text-[13px] text-muted-foreground max-md:py-0">Nothing here now</p>}
-            </div>
-          ))}
-        </div>
-      </section>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-muted-foreground">
-        <span className="flex items-center gap-2"><BotIcon aria-hidden className="size-[15px]" />{project.busy} of {project.factory.maxSubagents} subagents busy.{project.busy >= project.factory.maxSubagents && ' The next one starts when one is free.'}</span>
-        <a className="underline underline-offset-4 hover:text-foreground" href="#/tasks">See finished tasks</a>
-      </div>
-    </>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild><Button variant="outline" size="sm" className="h-7 rounded-full" aria-label={`${name} project, change`}><Icon />{name}<ChevronDownIcon className="text-muted-foreground" /></Button></DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-72">
+        {(Object.keys(SPACE) as SpaceId[]).map((space) => {
+          const { name: label, icon: Each } = SPACE[space]
+          return (
+            <DropdownMenuItem key={space} onSelect={() => space !== project.space && send('PATCH', `/projects/${project.id}`, { space })}>
+              <Each />
+              <span className="min-w-0 flex-1">{label}<span className="block truncate text-xs text-muted-foreground">{state.spaces[space].claude.email || 'Not signed in'}</span></span>
+              {space === project.space && <CheckIcon />}
+            </DropdownMenuItem>
+          )
+        })}
+        <DropdownMenuSeparator />
+        <p className="px-2 py-1.5 text-xs text-muted-foreground">This decides which settings and Claude account it uses. If you change it, projects on the other side lose access to it.</p>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
-function BoardCard({ task }: { task: Task }) {
-  const questions = questionsOf(task)
-  const busy = busyRuns(task)
-  const round = roundOf(task)
-  const status = statusOf(task)
-  const note = questions[0]?.question?.text ?? (task.heldBy ? `After ${task.heldBy}` : busy.length > 1 ? `${plural(busy.length, 'subagent')} at work` : activityOf(task) || (task.status === 'upcoming' ? `Added ${ago(task.createdAt)}` : task.runs.at(-1)?.error || ''))
+const VIEWS = [{ id: 'board', name: 'Board', icon: SquareKanbanIcon }, { id: 'list', name: 'List', icon: ListIcon }, { id: 'flow', name: 'Flow', icon: WorkflowIcon }]
+/** The view you chose last, for every project. */
+const savedView = () => { const view = localStorage.getItem('orkovo-view'); return VIEWS.some((item) => item.id === view) ? view! : 'board' }
+
+function Tasks({ project, view, first, onAll }: { project: Project; view: string; first: string; onAll: () => void }) {
+  const { state } = useStore()
+  const [open, setOpen] = useState('')
+  const [step, setStep] = useState('')
+  const [chosen, setPlan] = useState('')
+  const all = state.tasks.filter((task) => task.projectId === project.id && task.kind === 'task').map((task) => withSteps(state, task))
+  const plan = all.some((task) => task.group === chosen && task.status !== 'dismissed') ? chosen : ''
+  const tasks = plan ? all.filter((task) => task.group === plan) : all
+  const column = columnsOf(project, tasks).find((item) => item.id === step)
   return (
-    <a href={`#/tasks/${task.id}`} className="flex flex-col gap-2 rounded-[11px] border bg-card p-3 hover:border-ring">
-      <span className="text-sm leading-[1.35] font-medium wrap-anywhere">{task.title}</span>
-      {note && <span className="line-clamp-2 text-xs leading-[1.35] text-muted-foreground wrap-anywhere">{note}</span>}
-      {task.status !== 'upcoming' && (
-        <span className="flex flex-wrap gap-1.5">
-          {status === 'answer' ? <Chip tone="amber" dot>Needs you · {since(questions[0].askedAt)}</Chip> : status === 'working' ? <Chip tone="blue" dot>Working · {duration(workedMs(busy))}</Chip> : <StatusChip task={task} />}
-          {round && <Chip><RepeatIcon />Round {round.round} of {round.max}</Chip>}
-        </span>
-      )}
-    </a>
+    <>
+      <JiraTrouble project={project} />
+      <PlanBar project={project} tasks={all} value={plan} onChange={setPlan} />
+      {view === 'board' && <TaskBoard project={project} tasks={tasks} plan={plan} onOpen={setOpen} onAll={onAll} />}
+      {view === 'list' && <TaskList key={first} project={project} tasks={tasks} first={first} onOpen={setOpen} />}
+      {view === 'flow' && <TaskFlow project={project} tasks={tasks} onOpen={setOpen} onStep={setStep} />}
+      <TaskPanel id={open} step={column && { name: column.name, setup: column.step, tasks: column.tasks }} onClose={() => (setOpen(''), setStep(''))} />
+    </>
   )
 }
 
@@ -197,7 +209,7 @@ function ContextTab({ project }: { project: Project }) {
                     {[...new Set([context.notes, ...context.noteFolders])].filter(Boolean).map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
                   </SelectContent>
                 </Select>
-              ) : <p className="flex items-start gap-2 text-[13px] text-muted-foreground"><BookOpenIcon aria-hidden className="mt-0.5 size-4 shrink-0" /><span>Not connected. <a className="underline underline-offset-4" href="#/settings">Connect Obsidian</a> to give {projectName(project.id)} your notes.</span></p>}
+              ) : <p className="flex items-start gap-2 text-[13px] text-muted-foreground"><BookOpenIcon aria-hidden className="mt-0.5 size-4 shrink-0" /><span>Not connected. <a className="underline underline-offset-4" href="#/settings/computer">Connect Obsidian</a> to give {projectName(project.id)} your notes.</span></p>}
             </div>
           </Section>
         </div>
@@ -208,13 +220,13 @@ function ContextTab({ project }: { project: Project }) {
 
 /** Which kinds of standards count in this project. */
 function StandardsCard({ project }: { project: Project }) {
-  const { state, send } = useStore()
+  const { state, standards, send } = useStore()
   const off = project.standardsOff ?? []
-  const mine = state.standards.filter((item) => !item.readBy || project.tags.includes(item.readBy))
+  const mine = standards.filter((item) => !item.readBy || project.tags.includes(item.readBy))
   const kinds = [...new Set([...state.standardKinds, ...mine.map((item) => item.kind)])].filter((kind) => mine.some((item) => item.kind === kind))
   const count = mine.filter((item) => !off.includes(item.kind)).length
   return (
-    <Section title="Standards" about={mine.length ? `${count} of your ${plural(state.standards.length, 'standard')} ${count === 1 ? 'counts' : 'count'} here. Build follows them and Review checks them.` : undefined} action={mine.length > 0 && <a className="text-[13px] leading-6 underline underline-offset-4" href="#/settings/standards">See all</a>}>
+    <Section title="Standards" about={mine.length ? `${count} of your ${plural(standards.length, 'standard')} ${count === 1 ? 'counts' : 'count'} here. Build follows them and Review checks them.` : undefined} action={mine.length > 0 && <a className="text-[13px] leading-6 underline underline-offset-4" href="#/settings/standards">See all</a>}>
       {kinds.length ? (
         <Rows>
           {kinds.map((kind) => (
@@ -225,22 +237,22 @@ function StandardsCard({ project }: { project: Project }) {
             </Row>
           ))}
         </Rows>
-      ) : <p className="px-5 pb-5 text-[13px] text-muted-foreground">{state.standards.length ? 'None of your standards are for this project.' : 'No standards yet.'} <a className="underline underline-offset-4" href="#/settings/standards">{state.standards.length ? 'See standards' : 'Add them in Settings'}</a></p>}
+      ) : <p className="px-5 pb-5 text-[13px] text-muted-foreground">{standards.length ? 'None of your standards are for this project.' : 'No standards yet.'} <a className="underline underline-offset-4" href="#/settings/standards">{standards.length ? 'See standards' : 'Add them in Settings'}</a></p>}
     </Section>
   )
 }
 
 function DesignCard({ project }: { project: Project }) {
-  const { state, send } = useStore()
+  const { state, designs, send } = useStore()
   const design = state.designs.find((item) => item.id === project.design)
   return (
     <Section title="Design system" action={design && <a className="text-[13px] leading-6 underline underline-offset-4" href={`#/settings/design/${design.id}`}>Open</a>}>
       <div className="flex flex-col gap-3 px-5 pb-5 text-[13px] text-muted-foreground">
-        {state.designs.length ? (
+        {designs.length || design ? (
           <>
             <Select value={design?.id ?? '-'} onValueChange={(next) => send('PATCH', `/projects/${project.id}`, { design: next === '-' ? '' : next })}>
               <SelectTrigger aria-label="Design system" className="w-full text-foreground"><SelectValue /></SelectTrigger>
-              <SelectContent><SelectItem value="-">None</SelectItem>{state.designs.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent>
+              <SelectContent><SelectItem value="-">None</SelectItem>{[...new Set([...designs, ...(design ? [design] : [])])].map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent>
             </Select>
             {design ? <><Strip design={design} className="h-8 rounded-lg border" /><p className="wrap-anywhere">{[...new Set(design.fonts.map((font) => font.name))].join(', ')}</p></> : <p>Claude follows the look that is already in the code.</p>}
           </>
@@ -275,24 +287,26 @@ function FactoryTab({ project }: { project: Project }) {
   const { state, send } = useStore()
   const { data: context } = useRead<Context>(`/projects/${project.id}/context`)
   const { overrides, factory } = project
+  const space = state.spaces[project.space]
+  const { name: side, icon: SideIcon, settings } = SPACE[project.space]
   const own = Object.keys(overrides.steps ?? {}).length
   const changed = own > 0 || overrides.order !== undefined
   const save = (change: object) => send('PATCH', `/projects/${project.id}`, { overrides: change })
-  const from = (name: 'maxSubagents' | 'worktrees') => overrides[name] === undefined ? <Chip><GlobeIcon />Global</Chip> : <Button variant="ghost" size="sm" onClick={() => save({ [name]: null })}><Undo2Icon />Use global</Button>
+  const from = (name: 'maxSubagents' | 'worktrees') => overrides[name] === undefined ? <Chip><SideIcon />{side}</Chip> : <Button variant="ghost" size="sm" onClick={() => save({ [name]: null })}><Undo2Icon />Use the {side} setting</Button>
   return (
     <>
       <FactoryEditor
         title="How Claude works on this project"
-        about={<>Follows your global factory. Change, add or remove a step here and it counts for {project.name} only. {own ? `${plural(own, 'step is', 'steps are')} set just for ${project.name}.` : changed ? `The order or number of steps is set just for ${project.name}.` : 'Every step follows your global factory.'}</>}
+        about={<>Follows your {side} settings. Change, add or remove a step here and it counts for {project.name} only. {own ? `${plural(own, 'step is', 'steps are')} set just for ${project.name}.` : changed ? `The order or number of steps is set just for ${project.name}.` : `Every step follows your ${side} settings.`}</>}
         action={
           <span className="flex flex-wrap gap-2">
-            {changed && <Button variant="outline" size="sm" onClick={() => save({ steps: null })}><Undo2Icon />Use global for all</Button>}
-            <Button asChild variant="ghost" size="sm"><a href="#/settings"><GlobeIcon />Global factory</a></Button>
+            {changed && <Button variant="outline" size="sm" onClick={() => save({ steps: null })}><Undo2Icon />Use {side} for all</Button>}
+            <Button asChild variant="ghost" size="sm"><a href={settings}><SideIcon />{side} settings</a></Button>
           </span>
         }
         steps={factory.steps}
-        global={state.factory.steps}
-        agents={context?.agents ?? state.agents}
+        follows={project.space}
+        agents={[...new Set([...(context?.agents ?? []), ...space.agents])]}
         onChange={(steps) => save({ steps })}
       />
       <Section aria-label="Limits for this project">
@@ -301,6 +315,7 @@ function FactoryTab({ project }: { project: Project }) {
           <Setting icon={GitForkIcon} title="Worktrees" htmlFor="worktrees" about="Each task gets its own copy of the code, so tasks do not get in each other's way.">{from('worktrees')}<Switch id="worktrees" checked={factory.worktrees} onCheckedChange={(worktrees) => save({ worktrees })} /></Setting>
         </Rows>
       </Section>
+      <JiraSection project={project} />
     </>
   )
 }

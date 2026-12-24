@@ -6,12 +6,26 @@ export type Permissions = 'manual' | 'acceptEdits' | 'auto'
 export type Factory = { steps: Step[]; maxSubagents: number; worktrees: boolean; approvePlan: boolean; permissions: Permissions }
 export type Level = 'none' | 'look' | 'change'
 export type Link = { level: Level; ask: boolean; hand: boolean; tags: string[] }
+/** Every project is on one side. Each side has its own settings, and can have its own Claude account. */
+export type SpaceId = 'work' | 'personal'
+export type Space = {
+  factory: Factory; relatedStart: 'none' | 'look'; agents: string[]
+  /** Its own account, or the one that Claude Code uses on this computer. */ ownAccount: boolean; signingIn: boolean; folder: string
+  claude: { installed: boolean; signedIn: boolean; plan: string; email: string }
+  /** Asks before it starts one of the waiting tasks by itself. */ askToStart: boolean
+  /** The task it asks about now, or empty. */ asking: string
+  /** Who is signed in to Jira. `ended`: they have to sign in again. */ jira: { email: string; name: string; ended: boolean } | null
+}
+/** A Jira project whose issues come in as tasks. `mine`: only the ones assigned to the person. */
+export type JiraLink = { site: string; url: string; key: string; name: string; mine: boolean }
 export type Project = {
-  id: string; name: string; path: string; tags: string[]; tagsOff: string[]
+  id: string; name: string; path: string; space: SpaceId; tags: string[]; tagsOff: string[]
   overrides: { steps?: Record<string, unknown>; order?: string[]; maxSubagents?: number; worktrees?: boolean }
   /** Kinds of standards that do not count here. */ standardsOff?: string[]; design?: string
   /** Links to claude.ai. */ artifacts: string[]
   links: Record<string, Link>; notes: string; factory: Factory; busy: number; filesAt: number; missing: boolean
+  /** Plans whose tasks start one after the other, without asking. */ autoPlans?: string[]
+  jira?: JiraLink; jiraSync: { busy?: boolean; at?: string; error?: string } | null
 }
 
 export type Question = { kind: 'claude' | 'plan' | 'ship' | 'problem' | 'permission' | 'other'; text: string; options: string[]; detail?: string }
@@ -27,33 +41,42 @@ export type MapNode = { id: string; lane: string; label: string; detail?: string
 export type FlowMap = { lanes: string[]; nodes: MapNode[]; edges: { from: string; to: string; label?: string; change?: string }[] }
 export type Task = {
   id: string; projectId: string; kind: 'task' | 'map'; title: string; artifacts: { slug: string; title: string; url: string }[]; related?: string[]
-  status: 'upcoming' | 'active' | 'stopped' | 'failed' | 'done'; step: string; steps: Step[]; round: number; loops: Record<string, number>
+  status: 'upcoming' | 'active' | 'stopped' | 'failed' | 'done' | 'dismissed'; step: string; steps: Step[]; round: number; loops: Record<string, number>
   heldBy: string; worktree?: { root: string; path: string; branch: string } | null; branch: string; note?: string
   createdAt: string; updatedAt: string; startedAt: string | null; doneAt: string | null; hasMap: boolean; hasPlan: boolean; runs: Run[]
+  /** The plan this task is a part of, or empty. */ group: string
+  jira?: { id: string; key: string; url: string; status: string }; /** Why it was dismissed without the person. */ gone?: string
+  /** How many there are. */ comments: number
 }
-export type FullTask = Task & { details: string; plan: string; map: FlowMap | null }
+/** From the person, or an answer from Claude. `step` is the later step it is for, or empty for now. `seen`: Claude has it. */
+export type Comment = { id: string; from?: 'claude'; step: string; text: string; at: string; seen?: boolean; answered?: boolean }
+export type FullTask = Omit<Task, 'comments'> & { details: string; plan: string; map: FlowMap | null; comments?: Comment[] }
 
-/** A chat with Claude, wherever it was started. `open`: open in another program, where Claude does nothing now. */
+/** A chat with Claude, wherever it was started. `open`: open in another program, where Claude does nothing now. `synced`: messages from here reach it there. */
 export type ChatState = 'ask' | 'work' | 'open' | 'done' | 'stop'
-export type Chat = { id: string; title: string; projectId: string; project: string; where: string; state: ChatState; at: string; task?: { id: string; title: string } }
+export type Chat = { id: string; title: string; projectId: string; project: string; where: string; state: ChatState; at: string; synced?: boolean; task?: { id: string; title: string } }
+export type ChatPicture = { src: string; name: string }
+export type ChatLink = { url: string; title?: string }
 export type ChatItem =
-  | { kind: 'me'; at: string; text: string; files?: string[]; read?: boolean }
+  | { kind: 'me'; at: string; text: string; files?: string[]; pictures?: ChatPicture[]; read?: boolean }
   | { kind: 'claude'; at: string; text: string }
   | { kind: 'note'; text: string; bad?: boolean }
-  | { kind: 'steps'; at: string; text: string; list: { text: string; failed?: boolean }[]; changes: { file: string; lines: { text: string; line?: number; kind?: 'same' | 'added' | 'removed' | 'gap' }[] }[] }
+  | { kind: 'steps'; at: string; text: string; list: { text: string; failed?: boolean }[]; pictures?: ChatPicture[]; links?: ChatLink[]; changes: { file: string; lines: { text: string; line?: number; kind?: 'same' | 'added' | 'removed' | 'gap' }[] }[] }
 export type ChatQuestion = { id: string; kind: string; text: string; about?: string; detail?: string; change?: { file: string; before: string; after: string }; options: { label: string; about?: string }[]; many?: boolean }
 /** `text` is what Claude is writing now. `waiting` are messages it has not read, and never will when they are `lost`. */
 export type OpenChat = Chat & {
   version: string; from: number; items: ChatItem[]; doing: string; text: string; question: ChatQuestion | null
-  waiting: { text: string; files?: string[]; lost?: boolean }[]; problem: string
+  waiting: { text: string; files?: string[]; pictures?: ChatPicture[]; lost?: boolean }[]; problem: string
 }
 
 export type Schedule = { id: string; title: string; kind: 'remind' | 'task'; projectId: string; on: boolean; repeat: boolean; days?: number[]; time?: string; at?: string; next: string | null; last?: string | null }
-export type CloudSchedule = { id: string; title: string; days?: number[]; time?: string; next: string | null; on: boolean }
-export type Artifact = { slug: string; title: string; url: string; type?: string; mine?: boolean; updatedAt?: string; folder?: string; preview: { w: number; h: number } | null }
+export type CloudSchedule = { id: string; title: string; days?: number[]; time?: string; next: string | null; on: boolean; account?: string }
+export type Artifact = { slug: string; account?: string; title: string; url: string; type?: string; mine?: boolean; updatedAt?: string; folder?: string; preview: { w: number; h: number } | null }
 
+/** For one side only, or empty for both. */
+export type Side = '' | SpaceId
 /** A rule. `readBy` is a tag, or empty when every project reads it. `from` is a file name, or empty when it was added by hand. */
-export type Standard = { id: string; rule: string; why: string; kind: string; tags: string[]; readBy: string; from: string }
+export type Standard = { id: string; rule: string; why: string; kind: string; tags: string[]; readBy: string; from: string; space: Side }
 /** Text and background colours that go together, with how much they stand out (WCAG contrast). */
 export type Pair = { text: string; background: string; use: string; ink: string; back: string; ratio: number }
 export type DesignPart = { name: string; about: string; look: 'button' | 'field' | 'badge' | 'card' | 'message' | 'other'; sample: string; background: string; text: string; border: string; corner: number }
@@ -61,13 +84,12 @@ export type DesignParts = {
   colours: { name: string; value: string; use: string }[]; fonts: { name: string; use: string; weight: number }[]; sizes: { name: string; px: number }[]
   spacing: number[]; corners: { name: string; px: number }[]; components: DesignPart[]; rules: string[]; pairs: Pair[]
 }
-export type Design = DesignParts & { id: string; name: string; source: 'files' | 'claude.ai'; files?: string[]; url?: string; at: string }
+export type Design = DesignParts & { id: string; name: string; source: 'files' | 'claude.ai'; files?: string[]; url?: string; at: string; account?: string; space?: Side }
 
 export type State = {
-  version: string; home: string; startAtLogin: boolean | null
+  version: string; home: string; startAtLogin: boolean | null; joinChats: boolean
   options: { steps: Step[]; models: string[]; efforts: string[] }
-  factory: Factory; relatedStart: 'none' | 'look'; agents: string[]
-  claude: { installed: boolean; signedIn: boolean; plan: string }; claudeAi: boolean
+  spaces: Record<SpaceId, Space>; claudeAi: boolean
   obsidian: { on: boolean; vault: string; savePlans: boolean; vaults: { name: string; path: string }[] }
   projects: Project[]; tasks: Task[]; schedules: Schedule[]
   standards: Standard[]; standardKinds: string[]; designs: Design[]; designsSynced: string | null
@@ -87,7 +109,7 @@ export type Context = {
   files: { kind: string; name: string; path: string; updatedAt: string }[]
   agents: string[]; sessions: { id: string; title: string; updatedAt: string }[]; readAt: string; notes: string; noteFolders: string[]
 }
-export type ChangedFile = { path: string; status: 'added' | 'changed' | 'removed'; added: number; removed: number; binary?: boolean; lines: { kind: 'same' | 'added' | 'removed' | 'gap'; line: number; text: string }[] }
+export type ChangedFile = { path: string; status: 'added' | 'changed' | 'removed'; added: number; removed: number; binary?: boolean; lines: { kind: 'same' | 'added' | 'removed' | 'gap'; line: number; old?: number; text: string }[] }
 
 export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api${path}`, {
@@ -95,7 +117,7 @@ export async function request<T>(method: string, path: string, body?: unknown): 
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   }).catch(() => {
-    throw new Error('Orkovo is not running. Run /orkovo:dashboard in Claude.')
+    throw new Error('Orkovo is not running. Close and open the Orkovo app.')
   })
   const answer = await response.json().catch(() => ({ error: 'Orkovo gave an answer this page could not read.' }))
   if (!response.ok) throw new Error(answer.error)
@@ -122,18 +144,28 @@ export const withSteps = <T extends Task>(state: State, task: T): T => (task.ste
 
 export const artifactsOf = (state: State, project: Project) => state.artifacts.items.filter((item) => project.artifacts.includes(item.url))
 
-type Store = { state: State; tag: string; setTag: (tag: string) => void; refresh: () => Promise<void> }
+/** The Claude account of a side: '' is the one that Claude Code uses on this computer. */
+export const accountOf = (state: State, space: SpaceId) => (state.spaces[space].ownAccount ? space : '')
+
+type Store = { state: State; /** The side you are on. Nothing shows both at once. */ space: SpaceId; setSpace: (space: SpaceId) => void; /** Shows only the projects with this tag, or empty. */ tag: string; setTag: (tag: string) => void; refresh: () => Promise<void> }
 export const StoreContext = createContext<Store | null>(null)
 
 export function useStore() {
   const store = useContext(StoreContext)!
-  const { state, tag, refresh } = store
-  const projects = tag ? state.projects.filter((project) => project.tags.includes(tag)) : state.projects
+  const { state, space, tag, refresh } = store
+  const here = state.projects.filter((project) => project.space === space)
+  const projects = tag ? here.filter((project) => project.tags.includes(tag)) : here
   const ids = new Set(projects.map((project) => project.id))
+  const ours = <T extends { space?: Side }>(list: T[]) => list.filter((item) => !item.space || item.space === space)
   return {
     ...store,
+    /** Every project of this side, whatever the tag. */
+    here,
     projects,
-    tags: [...new Set(state.projects.flatMap((project) => project.tags))].sort((a, b) => a.localeCompare(b)),
+    tags: [...new Set(here.flatMap((project) => project.tags))].sort((a, b) => a.localeCompare(b)),
+    /** Of this side, and those that are for both. */
+    standards: ours(state.standards),
+    designs: ours(state.designs),
     tasks: state.tasks.filter((task) => task.kind === 'task' && ids.has(task.projectId)).map((task) => withSteps(state, task)),
     projectName: (id: string) => state.projects.find((project) => project.id === id)?.name ?? '',
     /** Sends a change, shows any error, and updates the page. Gives undefined if it failed. */

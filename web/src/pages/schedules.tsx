@@ -14,11 +14,11 @@ import { ago, DAYS, repeats, when } from '@/lib/format'
 const says = ({ repeat, days, time, at }: Pick<Schedule, 'repeat' | 'days' | 'time' | 'at'>) => (repeat ? `${repeats(days!)}, ${time}` : `Once, ${when(at)}`)
 
 export default function SchedulesPage() {
-  const { state, tag, projects, projectName, send } = useStore()
+  const { state, space, tag, projects, projectName, send } = useStore()
   const [adding, setAdding] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const ids = new Set(projects.map((project) => project.id))
-  const shown = state.schedules.filter((item) => !tag || ids.has(item.projectId))
+  const shown = state.schedules.filter((item) => !item.projectId || ids.has(item.projectId))
   const { cloud } = state
 
   return (
@@ -48,14 +48,14 @@ export default function SchedulesPage() {
               </tbody>
             </table>
           </div>
-        ) : <Nothing>{state.schedules.length ? 'No schedules for this tag.' : 'No schedules yet. Press New schedule to make one.'}</Nothing>}
+        ) : <Nothing>{state.schedules.length ? `No schedules for your ${tag || space} projects.` : 'No schedules yet. Press New schedule to make one.'}</Nothing>}
       </Section>
       <Section
         title="From claude.ai"
         about="These run in the cloud, also when this computer is off."
         action={state.claudeAi && <span className="flex items-center gap-3"><span role="status" className="text-[13px] text-muted-foreground">{syncing ? 'Asking Claude' : cloud.syncedAt ? `Synced ${ago(cloud.syncedAt)}` : 'Not synced yet'}</span><Button variant="outline" size="sm" disabled={syncing} onClick={async () => { setSyncing(true); await send('POST', '/cloud/sync'); setSyncing(false) }}>{syncing ? <Spinner /> : <RefreshCwIcon />}Sync</Button></span>}
       >
-        {!state.claudeAi ? <Nothing>Not connected. <a className="underline underline-offset-4" href="#/settings">Connect claude.ai in Settings</a> to see them here.</Nothing> : cloud.items.length ? (
+        {!state.claudeAi ? <Nothing>Not connected. <a className="underline underline-offset-4" href="#/settings/computer">Connect claude.ai in Settings</a> to see them here.</Nothing> : cloud.items.length ? (
           <Rows>{cloud.items.map((item) => <div key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3.5"><CloudIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1 basis-56 font-medium wrap-anywhere">{item.title}</span><span className="basis-52">{item.days ? `${repeats(item.days)}, ${item.time}` : ''}</span><span className="basis-28 text-muted-foreground">{item.on ? when(item.next) : 'Off'}</span></div>)}</Rows>
         ) : <Nothing>{cloud.syncedAt ? 'You have no cloud schedules.' : 'Press Sync to bring them in. Claude looks them up with your plan.'}</Nothing>}
       </Section>

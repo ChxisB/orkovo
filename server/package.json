@@ -1,0 +1,11 @@
+{
+  "name": "orkovo",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node start.mjs --open",
+    "test": "node --test"
+  }
+}
