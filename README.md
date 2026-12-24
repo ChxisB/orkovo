@@ -8,13 +8,13 @@
 <h1 align="center">Orkovo</h1>
 
 <p align="center">
-  <b>A desktop app that turns Claude Code into a factory for your work.</b><br>
+  <b>A desktop app that turns Claude, OpenAI and Google into a factory for your work.</b><br>
   Code, documents and research, with every step in view and every question in one place.
 </p>
 
 <p align="center">
   <a href="server/package.json"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FChxisB%2Forkovo%2Fmain%2Fserver%2Fpackage.json&query=%24.version&label=version&color=2563eb" alt="Version"></a>
-  <a href="#get-started"><img src="https://img.shields.io/badge/needs-Claude%20Code-2563eb" alt="Needs Claude Code"></a>
+  <a href="#get-started"><img src="https://img.shields.io/badge/works%20with-Claude%20%C2%B7%20OpenAI%20%C2%B7%20Google-2563eb" alt="Works with Claude, OpenAI and Google"></a>
   <a href="#get-started"><img src="https://img.shields.io/badge/Node-22.13%2B-2563eb" alt="Node 22.13 or newer"></a>
   <a href="#which-computers"><img src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-2563eb" alt="macOS, Windows and Linux"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb" alt="License: MIT"></a>
@@ -37,48 +37,49 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/overview-dark.webp">
-    <img src=".github/readme/overview-light.webp" alt="The Orkovo overview: two questions to answer, the tasks Claude is working on, what is up next, and the memory and storage of this computer" width="100%">
+    <img src=".github/readme/overview-light.webp" alt="The Orkovo overview: two questions to answer, the tasks being worked on, what is up next, and the memory and storage of this computer" width="100%">
   </picture>
 </p>
 
-You add your project folders and give Claude a task. Claude plans it, builds it,
-reviews its own work and tries it out, and you follow along in one window. When
-Claude needs you, the question waits on one page.
+You add your project folders and write down a task. The AI you choose plans it,
+builds it, reviews it and tries it out, and you follow along in one window. One AI
+can do every step, or each step can have another one. When one of them needs you,
+the question waits on one page.
 
 ## At a glance
 
 | Question | Answer |
 | --- | --- |
-| What is it? | A desktop app that works with the Claude Code on your own computer |
+| What is it? | A desktop app that works with Claude Code, Codex and Antigravity on your own computer |
+| Which AI can I use? | [Claude, OpenAI and Google](#claude-openai-and-google). You choose for each step who does it |
 | Is it only for code? | No. Also for [documents, research and any other job](#kinds-of-work) you want split into steps |
 | What does it cost? | Work counts towards [your own plan](#how-it-works). No API key is asked for or used |
 | Where is my data? | On your computer, in [`~/.orkovo`](#how-it-works) |
-| Can I change how Claude works? | Yes. [Add, change and repeat steps](#the-factory), for every project or for one |
-| Is it only for Claude? | No. Each step can be done by [Claude, OpenAI or Google](#claude-openai-and-google) |
+| Can I change how the work is done? | Yes. [Add, change and repeat steps](#the-factory), for every project or for one |
 | Can I watch it try out the work? | Yes. The [live view](#live-view) shows the website, phone app, API or document while it is checked, and you can take over |
-| Can I use two Claude accounts? | Yes. [One for work and one for personal projects](#work-and-personal), each with its own settings |
+| Can I use two accounts? | Yes. [One for work and one for personal projects](#work-and-personal), with Claude and OpenAI |
 | Can I see a change before it is built? | Yes. A [flow map](#flow-maps) shows how it works now and how it will work |
 | Can I see and steer my chats? | Yes. Every Claude Code chat in your projects is [in one list](#chats) |
 | Can it work through a list by itself? | Yes. Put tasks in [a plan](#plans) and let the plan run |
 | Can it use my Jira issues? | Yes. They [come in as tasks](#jira), and nothing changes in Jira |
-| Can I say something about a task? | Yes. Write a [comment](#tasks), and Claude reads it while it works |
-| Can Claude work across projects? | Yes. You choose per project: [look only, or look and change](#look-around) |
+| Can I say something about a task? | Yes. Write a [comment](#tasks), and the AI working on it reads it |
+| Can it work across projects? | Yes. You choose per project: [look only, or look and change](#look-around) |
 | Where does it run? | macOS, Windows and Linux. [So far it has only been tried on macOS](#which-computers) |
 
 ## Get started
 
-You need [Claude Code](https://code.claude.com/docs/en/setup), installed and
-signed in, and [Node](https://nodejs.org) 22.13 or newer.
+You need [Node](https://nodejs.org) 22.13 or newer, and at least one of these,
+installed and signed in:
 
-Two things are only needed for some parts:
+| For | Program |
+| --- | --- |
+| **Claude** | [Claude Code](https://code.claude.com/docs/en/setup) |
+| **OpenAI** | [Codex](https://github.com/openai/codex) |
+| **Google** | [Antigravity](https://antigravity.google/) |
 
-- [Codex](https://github.com/openai/codex) or
-  [Antigravity](https://antigravity.google/), to use
-  [OpenAI or Google](#claude-openai-and-google) next to Claude.
-- Chrome, Edge, Brave or Chromium, to see a website in the
-  [live view](#live-view).
-
-Then:
+At first, Claude does every step. If you do not use Claude, open Settings and
+choose [who does each step](#the-factory) before your first task. To see a website
+in the [live view](#live-view), you also need Chrome, Edge, Brave or Chromium.
 
 1. Download Orkovo from the
    [releases page](https://github.com/ChxisB/orkovo/releases). If there is no
@@ -94,7 +95,7 @@ the first time you open one you downloaded.
 
 <br>
 
-- Claude goes on working when you close the window. Open Orkovo again to see how
+- The work goes on when you close the window. Open Orkovo again to see how
   far it is.
 - After you open the app for the first time, Orkovo also starts in the background
   when you log in, so reminders and schedules run without the window. Switch off
@@ -136,7 +137,7 @@ These are the steps for code you start with:
 - **Each step has its own settings:** who does it, the model, the effort from low
   to max, and a command that must pass.
 - **Rounds have a limit.** A step checks the work in up to 3 rounds, or any
-  number from 2 to 9. After that Claude stops and asks you.
+  number from 2 to 9. After that the task stops and asks you.
 - **Work and Personal each have a factory.** A project follows the one of
   [its side](#work-and-personal), until you change a step for that project.
 
@@ -164,7 +165,7 @@ came from. In research, every source is opened again to see if it really says so
 | --- | --- | --- |
 | Subagents at once | 3 | The most that may work on one project together, from 1 to 20 |
 | Worktrees | Off | Gives each task its own copy of the code, so tasks can run side by side |
-| Wait for my OK after the plan | On | Claude builds nothing until you agree with the plan |
+| Wait for my OK after the plan | On | Nothing is built until you agree with the plan |
 | Permissions | Only ask at Ship | Or ask before risky commands, or before every change |
 
 Whatever you already allow in your own Claude settings stays allowed. If you
@@ -174,7 +175,7 @@ allow every command there, Orkovo will not ask about commands either.
 
 ## Live view
 
-When Claude tries out the work, you see it happen inside the task. The list next
+When the AI tries out the work, you see it happen inside the task. The list next
 to it shows what is checked, what passed and what went wrong.
 
 <p align="center">
@@ -191,13 +192,13 @@ to it shows what is checked, what passed and what went wrong.
 | **API** | The calls as a flow, such as signing in, loading a team, and being refused without permission |
 | **Document** | The pages, with a mark at each place that was checked |
 
-- **Take over.** Click and type in the website or app yourself. Claude waits until
+- **Take over.** Click and type in the website or app yourself. The AI waits until
   you give it back.
-- **Point at a problem.** Click the spot and write what is wrong. Claude gets it
+- **Point at a problem.** Click the spot and write what is wrong. The AI gets it
   with a picture.
 - **Look back.** Go through the checks one by one, or play them again. After a
   problem is fixed there is a new round, and you can compare the two.
-- **Try it yourself** when Claude is done, before you agree to ship it.
+- **Try it yourself** when the AI is done, before you agree to ship it.
 
 <details>
 <summary><b>What you need for phone apps, and what does not work</b></summary>
@@ -208,16 +209,16 @@ to it shows what is checked, what passed and what went wrong.
   its Device Manager. Orkovo makes a test phone of its own from the same image, and
   leaves your own phones there alone.
 - **iPhone:** only on a Mac, with the simulator that comes with Xcode. Touching the
-  app works for Flutter apps, because Claude builds them with a small start file
+  app works for Flutter apps, because the AI builds them with a small start file
   from Orkovo. Other iPhone apps can only be looked at. Switching off the internet
   does not work there.
 - **Room:** each test phone takes about 2 GB, in `~/.orkovo/phones`. If you delete
   that folder while Orkovo is closed, the phones are made again when needed.
 - **Websites:** they open in an empty browser where nobody is signed in.
-- **Only this computer.** Claude tries things out on servers on your computer. For
+- **Only this computer.** The AI tries things out on servers on your computer. For
   any other address it asks you first. What you allowed is in the Settings of the
   project, and you can remove it there.
-- **When the step is over**, the server that Claude started stops. Start your
+- **When the step is over**, the server that the AI started stops. Start your
   website or API yourself if you want to try it later.
 - **Links to online documents**, such as Google Docs, open in your browser.
 
@@ -241,9 +242,9 @@ The Tasks tab of a project shows the same tasks in three ways.
 </p>
 
 Press a task to open it on the side. There you answer its question, or write a
-comment about the task or one step. If Claude is working on it, Claude reads the
-comment at its next step and answers below it. If the work was already done,
-Claude looks at it again.
+comment about the task or one step. If the task is being worked on, the AI reads
+the comment while it works and answers below it. Google reads it when it is done
+with the step. If the work was already finished, the AI looks at it again.
 
 When a task waits and its project is free, Orkovo asks **Can I start this
 task?** Say yes, not now, or that it is no longer needed. You can switch the
@@ -256,8 +257,7 @@ under **Dismissed** in the list, and you can bring it back.
 
 A plan is a group of tasks that belong together. Every task shows the plan it is
 part of, and you can look at one plan at a time. Switch on **Run this plan by
-itself**, and Claude starts the next task when one is done. It still asks you its
-questions.
+itself**, and the next task starts when one is done. You still get the questions.
 
 ### Jira
 
@@ -268,19 +268,19 @@ become a plan.
 
 - Orkovo looks for changes every five minutes while it runs.
 - Orkovo only reads, so nothing changes in Jira.
-- An issue that is finished in Jira goes to Dismissed, unless Claude had already
-  started on it.
+- An issue that is finished in Jira goes to Dismissed, unless work on it had
+  already started.
 - If signing in does not work, your company may have switched off this way of
   connecting. An Atlassian admin can allow it.
 
 ## Claude, OpenAI and Google
 
-You always have Claude. You can sign in to OpenAI and Google as well, and choose
-for each step of the factory who does it. One can build, and another can review.
+Use one of them, or all three. For each step of the factory you choose who does
+it, so one can build and another can review.
 
 | | Claude | OpenAI | Google |
 | --- | --- | --- | --- |
-| Works through | Claude Code | [Codex](https://github.com/openai/codex) | [Antigravity](https://antigravity.google/) |
+| Works through | [Claude Code](https://code.claude.com/docs/en/setup) | [Codex](https://github.com/openai/codex) | [Antigravity](https://antigravity.google/) |
 | Plan, build, review and test | Yes | Yes | Yes |
 | Chat in Orkovo | Yes | Yes | Yes |
 | Asks when it needs a yes | While it works | While it works | Skips that part, then tells you |
@@ -308,10 +308,10 @@ the list of projects then show only that side. If something on the other side
 needs you, the menu says so.
 
 Each side has its own settings, with its own factory, limits and
-[AI accounts](#claude-openai-and-google). At first both use the Claude account that
-Claude Code uses on your computer. To give one side its own account, switch to it,
-open Settings and press **Use another account**. A page of Claude opens in your
-browser, and you sign in there. Orkovo never sees your password.
+[AI accounts](#claude-openai-and-google). At first both use the accounts that
+Claude Code and Codex use on your computer. To give one side its own account,
+switch to it, open Settings and press **Use another account**. The sign-in page of
+Claude or OpenAI opens in your browser. Orkovo never sees your password.
 
 - **Move a project** to the other side with the Work or Personal button at the top
   of its page.
@@ -346,7 +346,7 @@ CLAUDE_CONFIG_DIR=~/.orkovo/accounts/personal claude auth login
 
 ## Flow maps
 
-Claude draws the part of your code that a task touches. Switch between
+In the first step, the AI draws the part of your code that a task touches. Switch between
 **Current** and **Planned** to see what will be new, changed or removed, and
 press a box to see its code.
 
@@ -366,7 +366,7 @@ same list.
 
 | Where the chat is | Read along | Send a message | Stop |
 | --- | --- | --- | --- |
-| Started in Orkovo | Yes | Yes, Claude reads it at its next step | Yes |
+| Started in Orkovo | Yes | Yes, the AI [reads it while it works](#claude-openai-and-google) | Yes |
 | Working in VS Code or a terminal | Yes | With the switch on, Claude reads it at its next step | Stop it there |
 | Open there, but not working | Yes | With the switch on, Claude answers in the same chat | |
 | Finished | Yes | Carries on with the same chat | |
@@ -393,7 +393,7 @@ code on the right. Switch **Split** off to see it as one column.
 
 <br>
 
-When Claude asks something in a chat that runs in Orkovo, or wants to run a
+When the AI asks something in a chat that runs in Orkovo, or wants to run a
 command, you answer in the chat. A question in VS Code or a terminal is answered
 there.
 
@@ -418,10 +418,10 @@ Claude Code settings.
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset=".github/readme/related-dark.webp">
-        <img src=".github/readme/related-light.webp" alt="A project connected to two related projects, with what Claude may do in each" width="100%">
+        <img src=".github/readme/related-light.webp" alt="A project connected to two related projects, with what the AI may do in each" width="100%">
       </picture>
       <br><b>Related projects</b><br>
-      Projects with the same tag are connected. A cog sets what Claude may do.
+      Projects with the same tag are connected. A cog sets what the AI may do there.
     </td>
   </tr>
   <tr>
@@ -529,25 +529,24 @@ in Settings.
 ## How it works
 
 The Orkovo window talks to a small server on your computer. That server starts the
-Claude Code you already have, in the folder of your project. Codex and Antigravity
-work the same way.
+Claude Code, Codex or Antigravity you already have, in the folder of your project.
 
 ```mermaid
 flowchart LR
-    cloud(["Claude<br>your own plan"])
+    cloud(["Claude, OpenAI or Google<br>your own plan"])
     subgraph computer["Your computer"]
         direction LR
-        claude["Claude Code<br>your own sign-in"]
+        ai["Claude Code, Codex or Antigravity<br>your own sign-in"]
         server["Orkovo server<br>127.0.0.1"]
         window["Orkovo window"]
         projects["Your project folders"]
         data[("~/.orkovo<br>SQLite")]
-        claude <--> server
-        claude <--> projects
+        ai <--> server
+        ai <--> projects
         server <--> window
         server <--> data
     end
-    cloud <--> claude
+    cloud <--> ai
     style computer fill:none,stroke:#8b949e
 ```
 
@@ -556,14 +555,14 @@ flowchart LR
   With [two accounts](#work-and-personal), each side counts towards its own.
 - **Your data.** Settings, tasks and history are in `~/.orkovo`, in an SQLite
   database named `orkovo.db`.
-- **Worktrees.** When they are on, the copies Claude works in are in
+- **Worktrees.** When they are on, the copies the AI works in are in
   `~/.orkovo/worktrees`. Do not remove that folder while a task is unfinished:
   changes that are not committed yet would be lost.
 - **Local only.** The server listens on `127.0.0.1` and only answers with the
   key that the app gives its own window.
-- **Look only is a rule, not a lock.** Claude Code refuses to change a related
-  project that is set to **Look only**. A script that Claude runs could still
-  write there.
+- **Look only is a rule, not a lock.** The AI is told not to change a related
+  project that is set to **Look only**, and Claude Code refuses it. A script that
+  the AI runs could still write there.
 
 ## Which computers
 

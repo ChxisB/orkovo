@@ -12,7 +12,7 @@
     "active": true,
     "targets": ["app", "dmg", "nsis", "deb", "appimage"],
     "category": "DeveloperTool",
-    "shortDescription": "A factory for your work with Claude Code",
+    "shortDescription": "A factory for your work with Claude, OpenAI and Google",
     "publisher": "Orkovo",
     "homepage": "https://github.com/ChxisB/orkovo",
     "license": "MIT",
