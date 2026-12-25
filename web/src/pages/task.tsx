@@ -13,7 +13,7 @@ import { Markdown } from '@/components/markdown'
 import { drafts, MessageBox, QuietTrigger } from '@/components/message-box'
 import { Bar, Page } from '@/components/page'
 import { LEVEL } from '@/components/related'
-import { Foot, Log, SideButton, Split, Top, useEnd, useSide, type Panel } from '@/components/story'
+import { Foot, Log, SideButton, Split, useEnd, useSide, type Panel } from '@/components/story'
 import { PlanOf, TaskTags, useDismiss } from '@/components/task-extras'
 import { Now, Outcome, Told } from '@/components/task-story'
 import { Button } from '@/components/ui/button'
@@ -21,9 +21,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/select'
 import { go, useRead, useStore, withSteps, type ChangedFile, type FullTask, type Task } from '@/lib/api'
-import { aiOf, chatOf, clock, isSnoozed, questionsOf, roundOf, statusOf, stepName, stepState } from '@/lib/format'
+import { aiOf, chatOf, clock, isSnoozed, questionsOf, statusOf, stepName } from '@/lib/format'
 import { written } from '@/lib/written'
-import { cn } from '@/lib/utils'
 
 export default function TaskPage({ id, tab = '' }: { id: string; tab?: string }) {
   const { state } = useStore()
@@ -87,7 +86,6 @@ function Open({ task, tab }: { task: Task; tab: string }) {
     <>
       <Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}`]]} badge={<StateWord task={task} />} actions={<><Actions task={task} full={full} />{panels.length > 0 && <SideButton side={side} />}</>} />
       <Split side={side} panels={panels} label="Task">
-        {task.kind === 'task' && !finished && !task.answered && task.status !== 'dismissed' && <Top><StepLine task={task} /></Top>}
         <Log end={end} gap={finished ? 'gap-[34px] py-7' : undefined}>
           {finished
             ? <Outcome task={task} full={full} files={code ? files : []} onFiles={() => side.show('changes')} onDocument={read} onShow={show} onFinish={(text) => { drafts.set(boxId, text); setBox(box + 1) }} />
@@ -110,26 +108,6 @@ function Open({ task, tab }: { task: Task; tab: string }) {
         )}
       </Split>
     </>
-  )
-}
-
-/** All steps in one line: what is done, where it is now, and what is still to come. */
-function StepLine({ task }: { task: Task }) {
-  const round = roundOf(task)
-  return (
-    <ol aria-label="Steps" className="@container flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
-      {task.steps.map((step, at) => {
-        const how = stepState(task, step)
-        return (
-          <li key={step.id} aria-current={['now', 'answer', 'failed'].includes(how) ? 'step' : undefined} className="flex items-center gap-2">
-            {at > 0 && <span aria-hidden className="hidden h-px w-[18px] bg-border @sm:block" />}
-            {how === 'done' ? <svg aria-hidden viewBox="0 0 12 12" className="size-3 text-tone-green-fg" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M2 6.5 4.8 9 10 3.2" /></svg>
-              : <span aria-hidden className={cn('size-2 rounded-full', { now: 'bg-tone-blue motion-safe:animate-pulse', answer: 'bg-tone-amber', failed: 'bg-tone-red', later: 'border border-ring' }[how])} />}
-            <span className={cn({ done: '', now: 'font-medium text-tone-blue-fg', answer: 'font-medium text-tone-amber-fg', failed: 'font-medium text-tone-red-fg', later: 'text-muted-foreground' }[how])}>{step.name}{step.id === task.step && round && `, round ${round.round} of ${round.max}`}{how === 'done' && <span className="sr-only">, done</span>}</span>
-          </li>
-        )
-      })}
-    </ol>
   )
 }
 

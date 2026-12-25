@@ -85,7 +85,6 @@ export function Log({ end, gap = 'gap-3.5 pt-3 pb-6', onClick, children }: { end
 }
 /** Under the story, where the person writes. */
 export const Foot = ({ children }: { children: ReactNode }) => <div className={cn(EDGES, 'shrink-0 overflow-hidden pt-1 pb-4')}><div className={COLUMN}>{children}</div></div>
-export const Top = ({ children }: { children: ReactNode }) => <div className={cn(EDGES, 'shrink-0 overflow-hidden pt-1 pb-3')}><div className={COLUMN}>{children}</div></div>
 
 const LONG = 1500
 /** What the person said. */
