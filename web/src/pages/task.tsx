@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { AlarmClockIcon, ArchiveIcon, EllipsisIcon, InfoIcon, MessageSquareIcon, SquareIcon, Trash2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 import { ArtifactCard, Gallery } from '@/components/artifact-card'
-import { Quiet, StateWord, useClock, Worked } from '@/components/bits'
+import { Quiet, StateWord, useClock, Word, Worked } from '@/components/bits'
 import { Diff } from '@/components/code'
 import { whenRead } from '@/components/comments'
 import { Confirm } from '@/components/confirm'
@@ -15,7 +15,7 @@ import { Bar, Page } from '@/components/page'
 import { LEVEL } from '@/components/related'
 import { Foot, Log, SideButton, Split, useEnd, useSide, type Panel } from '@/components/story'
 import { PlanOf, TaskTags, useDismiss } from '@/components/task-extras'
-import { Now, Outcome, Told } from '@/components/task-story'
+import { AfterTest, Now, Outcome, Told } from '@/components/task-story'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -40,7 +40,9 @@ function Open({ task, tab }: { task: Task; tab: string }) {
   const [box, setBox] = useState(0)
   const [step, setStep] = useState(NOW)
   const active = task.status === 'active'
-  const finished = task.kind === 'task' && !task.answered && (statusOf(task) === 'check' || task.status === 'done')
+  // A test keeps the look of a chat when it is over: what it found is in the story.
+  const finished = task.kind === 'task' && !task.tryOut && !task.answered && (statusOf(task) === 'check' || task.status === 'done')
+  const tested = Boolean(task.tryOut) && task.status === 'done'
   const side = useSide(tab, !finished || Boolean(tab))
   const end = useEnd(!finished)
   useClock(active)
@@ -59,7 +61,7 @@ function Open({ task, tab }: { task: Task; tab: string }) {
     setTimeout(() => document.getElementById('question')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50)
   }
 
-  const live: Panel | false = tries.length > 0 && { id: 'live', name: 'Live view', view: <LiveView task={task} tries={tries} comments={full?.comments} big={side.big} onNext={toQuestion} /> }
+  const live: Panel | false = tries.length > 0 && { id: 'live', name: 'Live view', roomy: task.tryOut, view: <LiveView task={task} tries={tries} comments={full?.comments} big={side.big} onNext={toQuestion} /> }
   const made: (Panel | false)[] = [
     !code && Boolean(task.files?.length) && { id: 'files', name: 'Document', roomy: true, view: <div className="p-4 pt-1"><Files task={task} changes={files} /></div> },
     code && files.length > 0 && { id: 'changes', name: 'Changes', roomy: true, view: <Diff files={files.map((file) => ({ ...file, note: file.binary ? 'This is not a text file, so there is no code to show.' : 'The content did not change, only the file itself.' }))} /> },
@@ -81,21 +83,22 @@ function Open({ task, tab }: { task: Task; tab: string }) {
     await send('POST', `/tasks/${id}/live`, { do: 'open', address: page })
   }
   const read = !code && task.files?.length ? () => side.show('files') : undefined
+  const ask = task.tryOut ? (tested ? 'Say what else to try' : 'Say something about this test') : finished ? 'Ask a question, or ask for a change' : 'Say something about this task'
 
   return (
     <>
-      <Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}`]]} badge={<StateWord task={task} />} actions={<><Actions task={task} full={full} />{panels.length > 0 && <SideButton side={side} />}</>} />
+      <Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}`]]} badge={<>{task.tryOut && <Word tone="green">Test</Word>}<StateWord task={task} /></>} actions={<><Actions task={task} full={full} />{panels.length > 0 && <SideButton side={side} />}</>} />
       <Split side={side} panels={panels} label="Task">
         <Log end={end} gap={finished ? 'gap-[34px] py-7' : undefined}>
           {finished
             ? <Outcome task={task} full={full} files={code ? files : []} onFiles={() => side.show('changes')} onDocument={read} onShow={show} onFinish={(text) => { drafts.set(boxId, text); setBox(box + 1) }} />
-            : <><Told task={task} full={full} /><Now task={task} files={code ? files : []} onPlan={task.hasPlan ? () => side.show('plan') : undefined} onFiles={() => side.show('changes')} onDocument={read} /></>}
+            : <><Told task={task} full={full} /><Now task={task} files={code ? files : []} onPlan={task.hasPlan ? () => side.show('plan') : undefined} onFiles={() => side.show('changes')} onDocument={read} />{tested && <AfterTest task={task} />}</>}
         </Log>
         {task.status !== 'dismissed' && task.kind === 'task' && (
           <Foot>
             <MessageBox
-              key={box} id={boxId} project={{ id: task.projectId, name: projectName(task.projectId) }} focus={box > 0} label={finished ? 'Ask a question, or ask for a change' : 'Say something about this task'} placeholder={finished ? 'Ask a question, or ask for a change' : 'Say something about this task'}
-              hint={target === NOW ? whenRead(task) : `${aiOf(task, target)} reads it when the task gets to ${stepName(task, target)}.`}
+              key={box} id={boxId} project={{ id: task.projectId, name: projectName(task.projectId) }} focus={box > 0} label={ask} placeholder={ask}
+              hint={target === NOW ? tested ? `${aiOf(task, task.step)} tries it again. It changes no code.` : whenRead(task) : `${aiOf(task, target)} reads it when the task gets to ${stepName(task, target)}.`}
               right={later.length > 0 && (
                 <Select value={target} onValueChange={setStep}>
                   <QuietTrigger aria-label="When it should be used"><SelectValue /></QuietTrigger>

@@ -1,10 +1,11 @@
-import { useState, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, useState, type MouseEvent, type ReactNode } from 'react'
 import { CheckIcon, ChevronRightIcon, MinusIcon, XIcon } from 'lucide-react'
 import { Fold, LineRow, Quiet } from '@/components/bits'
 import { Place, reading } from '@/components/comments'
 import { Markdown } from '@/components/markdown'
 import { QuestionCard } from '@/components/question'
 import { Did, FilesRow, Mine, NowLine, Trouble } from '@/components/story'
+import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { thingsAt, Viewer, type Shown } from '@/components/viewer'
 import { useRead, useStore, type ChangedFile, type Comment, type FullTask, type Result, type Run, type Task } from '@/lib/api'
@@ -41,6 +42,9 @@ export function Told({ task, full }: { task: Task; full?: FullTask | null }) {
   )
 }
 
+// What a test says about each problem, on the screen and in the task that fixes it.
+const SAID = [['did', 'I did'], ['got', 'It did'], ['should', 'It should']] as const
+
 /** One step: what was done in one line that opens, and what came out of it. */
 function Ran({ task, run, name }: { task: Task; run: Run; name: string }) {
   const { projectName } = useStore()
@@ -49,6 +53,14 @@ function Ran({ task, run, name }: { task: Task; run: Run; name: string }) {
     <div className="flex flex-col gap-2">
       <Fold name={name} info={`${duration(workedMs([run]))}${run.status === 'running' ? ' so far' : ''}`}>{run.childId ? null : <Lines run={run} />}</Fold>
       {run.found ? <Trouble><Markdown text={run.found} />{back && run.status === 'done' && <p className="mt-1 text-[13px] text-muted-foreground">This goes back to {back.name}.</p>}</Trouble> : run.summary && <Markdown text={run.summary} />}
+      {run.problems?.map((problem, at) => (
+        <div key={at} className="rounded-xl border px-3.5 py-3 wrap-anywhere">
+          <h3 className="font-medium">{at + 1}. {problem.title}</h3>
+          <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-[13px] leading-5">
+            {SAID.map(([key, name]) => <Fragment key={key}><dt className="text-muted-foreground">{name}</dt><dd>{problem[key]}</dd></Fragment>)}
+          </dl>
+        </div>
+      ))}
       {run.error && <Trouble><span className="text-tone-red-fg">{run.error}</span></Trouble>}
       {run.childId && <p className="text-sm"><a className="underline underline-offset-4" href={`#/tasks/${run.childId}`}>See this work in {projectName(run.projectId!)}</a></p>}
       {run.denied && run.denied.length > 0 && <p className="text-[13px] text-muted-foreground wrap-anywhere">Not allowed: {run.denied.join(', ')}</p>}
@@ -96,6 +108,41 @@ export function Now({ task, files, onPlan, onFiles, onDocument }: { task: Task; 
 function Work({ files, onFiles, onDocument }: { files: ChangedFile[]; onFiles: () => void; onDocument?: () => void }) {
   if (onDocument) return <button type="button" onClick={onDocument} className="flex min-h-11 w-full items-center rounded-xl border px-3.5 py-2 text-left text-sm font-medium outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50">Read the document<ChevronRightIcon aria-hidden className="ml-auto size-3.5 text-muted-foreground" /></button>
   return files.length > 0 && <FilesRow count={files.length} added={files.reduce((sum, file) => sum + file.added, 0)} removed={files.reduce((sum, file) => sum + file.removed, 0)} onClick={onFiles} />
+}
+
+/** After a test: have what it found fixed, or run it again. */
+export function AfterTest({ task }: { task: Task }) {
+  const { state, send } = useStore()
+  const [busy, setBusy] = useState(false)
+  const last = task.runs.findLast((run) => run.problems)
+  const problems = last?.problems ?? []
+  const title = `Fix what the test found: ${task.title}`
+  // The task made from this round of the test, so the same problems are not sent twice.
+  const made = state.tasks.find((item) => item.projectId === task.projectId && item.title === title && item.createdAt > (last?.endedAt ?? '') && item.status !== 'dismissed')
+  const once = async (action: () => Promise<unknown>) => {
+    setBusy(true)
+    await action()
+    setBusy(false)
+  }
+  const fix = () => send('POST', '/tasks', {
+    projectId: task.projectId, title, work: 'code', auto: true, start: true,
+    details: `A test of this app found these problems. Fix them.\n\n${problems.map((problem, at) => [`${at + 1}. ${problem.title}`, ...SAID.map(([key, name]) => `${name}: ${problem[key]}`)].join('\n')).join('\n\n')}`,
+  })
+  const which = problems.length === 1 ? 'the problem' : problems.length === 2 ? 'both problems' : `all ${problems.length} problems`
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap gap-2">
+        {problems.length > 0 && !made && <Button size="sm" disabled={busy} onClick={() => once(fix)}>{problems.length === 1 ? 'Fix this' : 'Fix these'}</Button>}
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => once(() => send('POST', `/tasks/${task.id}/comment`, { text: 'Test it again.', step: '' }))}>Test again</Button>
+      </div>
+      {problems.length > 0 && (
+        <p className="text-[13px] leading-5 text-muted-foreground">
+          {!made ? `${problems.length === 1 ? 'Fix this' : 'Fix these'} writes a plan and waits for your OK. Nothing changes before that.`
+            : <>A Factory task is made for {which}. {made.status === 'upcoming' ? 'Nothing changes until you start it.' : 'Nothing changes before you say OK to its plan.'} <a className="underline underline-offset-4" href={`#/tasks/${made.id}`}>Open the task</a></>}
+        </p>
+      )}
+    </div>
+  )
 }
 
 const Head = ({ children, side }: { children: ReactNode; side?: ReactNode }) => <div className="mb-2 flex items-baseline justify-between gap-4"><h2 className="text-[15px] font-semibold">{children}</h2>{side && <span className="text-[13px] text-muted-foreground tabular-nums">{side}</span>}</div>

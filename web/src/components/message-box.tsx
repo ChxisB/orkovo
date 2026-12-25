@@ -16,23 +16,27 @@ import { cn } from '@/lib/utils'
 
 /** What was typed and not sent, while the page is open. */
 export const drafts = new Map<string, string>()
-/** Normal answers straight away and changes nothing. The Factory plans, asks, builds and checks. */
-export type Mode = 'normal' | 'factory'
+/** Normal answers straight away and changes nothing. The Factory plans, asks, builds and checks. Test tries the app and changes nothing. */
+export type Mode = 'normal' | 'factory' | 'test'
 /** `auto` says that the wording picked the Factory, and `stay` that the person picked Normal by hand. */
 export type Message = { text: string; files: { name: string; data: string }[]; mode?: Mode; auto?: boolean; stay?: boolean }
 const MODES = {
   normal: ['Normal', 'Normal answers straight away. It reads the project and changes nothing.'],
   factory: ['Factory', 'Factory plans, asks you, then builds and checks.'],
+  test: ['Test', 'Test opens your app or site and tries it as a person would. It changes no code.'],
 }
+// Tab goes through them in this order.
+const ORDER = Object.keys(MODES) as Mode[]
+const lastMode = () => ORDER.find((mode) => mode === localStorage.getItem('orkovo-mode')) ?? 'normal'
 
-/** The first message of something new: a chat that answers at once, or a task for the Factory. */
+/** The first message of something new: a chat that answers at once, a task for the Factory, or a test. */
 export async function begin({ mode, auto, stay, ...message }: Message, { project, provider, work, send }: { project: string; provider?: Provider; work?: Work; send: <T>(method: string, path: string, body: object) => Promise<T | undefined> }) {
   const kind = work ?? guessWork(message.text) ?? 'code'
   if (mode === 'normal') {
     const { id } = await request<{ id: string }>('POST', '/chats', { ...message, project, provider, mode, stay, work: kind })
     return go(`/chats/${id}`)
   }
-  const task = await send<Task>('POST', '/tasks', { projectId: project, ...titleOf(message.text || message.files[0].name), files: message.files, work: kind, auto, start: true })
+  const task = await send<Task>('POST', '/tasks', { projectId: project, ...titleOf(message.text || message.files[0].name), files: message.files, work: kind, auto, tryOut: mode === 'test', start: true })
   if (!task) return false
   go(`/tasks/${task.id}`)
 }
@@ -49,17 +53,18 @@ const isPicture = (file: File) => /\.(png|jpe?g|gif|webp)$/i.test(file.name)
 const sizeOf = ({ size }: File) => (size < 1e6 ? `${Math.max(1, Math.round(size / 1e3))} KB` : `${(size / 1e6).toFixed(1)} MB`)
 
 /** The box to write in: on Home, in a task and in a chat. Enter sends. `left` and `right` hold the choices for this message. With a `project`, one of its files can be named.
- *  With `modes`, the message goes to Normal or to the Factory, Tab switches, and `modes` holds the choices that only one of them has.
+ *  With `modes`, the message goes to Normal, to the Factory or to a test, Tab switches, and `modes` holds the choices that only one of them has.
  *  It starts on the mode chosen last, unless `start` says where this box starts. */
 export function MessageBox({ id, label, placeholder, hint, left, right, modes, start, project, focus = true, onSend }: { id: string; label: string; placeholder: string; hint?: ReactNode; left?: ReactNode; right?: ReactNode; modes?: Partial<Record<Mode, ReactNode>>; start?: Mode; project?: { id: string; name: string }; focus?: boolean; /** Gives false when it was not sent, so the text stays. */ onSend: (message: Message) => Promise<unknown> }) {
   const [text, setText] = useState(drafts.get(id) ?? '')
-  const [chosen, setChosen] = useState<Mode>(() => start ?? (localStorage.getItem('orkovo-mode') === 'factory' ? 'factory' : 'normal'))
+  const [chosen, setChosen] = useState<Mode>(() => start ?? lastMode())
   const [picked, setPicked] = useState<Mode>() // by hand, for this message
   const leaving = useRef(false)
-  const mode = picked ?? (asksForWork(text) ? 'factory' : chosen)
+  // Only Normal moves to Factory by the wording: what to try in a test often reads like work, such as "make a booking".
+  const mode = picked ?? (chosen === 'normal' && asksForWork(text) ? 'factory' : chosen)
   const auto = mode === 'factory' && !picked && chosen === 'normal'
   const swap = () => {
-    const next = mode === 'factory' ? 'normal' : 'factory'
+    const next = ORDER[(ORDER.indexOf(mode) + 1) % ORDER.length]
     // On an empty box this chooses where to start, and the wording still counts. With words there, it overrules them.
     setPicked(text || next !== (start ?? next) ? next : undefined)
     if (start) return
@@ -126,7 +131,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
           </ul>
         )}
         <textarea
-          aria-label={label} autoFocus={focus} rows={2} value={text} placeholder={voice.listening ? 'Speak now' : placeholder} readOnly={voice.listening}
+          aria-label={label} autoFocus={focus} rows={2} value={text} placeholder={voice.listening ? 'Speak now' : modes && mode === 'test' ? 'Say what to try, for example: sign up and book a time' : placeholder} readOnly={voice.listening}
           onChange={(event) => type(event.target.value)}
           onPaste={(event) => { if (event.clipboardData.files.length) { event.preventDefault(); add([...event.clipboardData.files]) } }}
           onKeyDown={(event) => {
@@ -159,7 +164,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
               <Button type="button" variant="ghost" size="icon-sm" aria-label="Speak your message" title="Speak your message. Your computer turns it into text, and may send the sound to the company that makes it to do that." className="rounded-[9px] text-muted-foreground" onClick={() => { before.current = text.trimEnd(); voice.start() }}><MicIcon /></Button>
             )}
             {modes && (
-              <Button type="button" variant="ghost" size="sm" title="Switch between Normal and Factory (Tab)" onClick={swap} className={cn('rounded-[9px] px-2 text-[13px] font-semibold', mode === 'factory' && 'text-tone-blue-fg hover:text-tone-blue-fg')}>
+              <Button type="button" variant="ghost" size="sm" title="Switch between Normal, Factory and Test (Tab)" onClick={swap} className={cn('rounded-[9px] px-2 text-[13px] font-semibold', mode === 'factory' && 'text-tone-blue-fg hover:text-tone-blue-fg', mode === 'test' && 'text-tone-green-fg hover:text-tone-green-fg')}>
                 <span className="sr-only">Mode: </span>{MODES[mode][0]}
                 <kbd aria-hidden className="rounded border px-1 font-mono text-[11px] font-normal text-muted-foreground">Tab</kbd>
               </Button>
@@ -173,7 +178,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
           </div>
         </div>
       </div>
-      {(hint || modes) && <p role={modes && 'status'} className="mt-2 text-center text-xs text-muted-foreground">{modes && auto ? 'Switched to Factory because you asked for work. Press Tab to stay in Normal.' : hint ?? MODES[mode][1]}</p>}
+      {(hint || modes) && <p role={modes && 'status'} className="mt-2 text-center text-xs text-muted-foreground">{modes && auto ? 'Switched to Factory because you asked for work. Press Tab to change it.' : hint ?? MODES[mode][1]}</p>}
       <Viewer shown={shown} onChange={setShown} />
       {project && <NameFile project={project} open={naming} onClose={() => setNaming(false)} onName={(name) => { setNaming(false); type(`${[text.trimEnd(), name].filter(Boolean).join(' ')} `) }} />}
     </form>

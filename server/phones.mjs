@@ -292,6 +292,65 @@ async function openAndroid({ onPicture, onEnd, free }) {
 // ---- iPhone ---------------------------------------------------------------------
 // A Flutter app that was started with orkovo_main.dart shows its screen and takes touches through its own test door.
 // Any other app can be looked at, but Apple's simulator takes no touches from another program.
+/** What is the same for a Flutter app with a test door, on the test iPhone or in a window on this computer. `door()` is
+ *  that door, if there is one. `own` has what only one of the two can do, by the name of the action. */
+function flutterApp({ door, screen, width, onPicture, ended, own }) {
+  let [refs, looking] = [[], false]
+  async function watching() {
+    let last
+    while (looking && !ended()) {
+      const from = Date.now()
+      const data = await screen(width).then((picture) => picture.data, () => null)
+      const news = data && !(last && data.equals(last))
+      if (news) onPicture?.((last = data))
+      await sleep(Math.max((news ? 33 : 120) - (Date.now() - from), data ? 1 : 500))
+    }
+  }
+  const { tap, swipe } = fingerOf(({ x, y }, phase) => {
+    if (!door()) throw new Error('This iPhone app can only be looked at, not touched. That works for a Flutter app that was built with the start file of Orkovo.')
+    return door().ask('touch', { x, y, phase })
+  })
+  const write = async (values) => {
+    if (!door()) throw new Error('This iPhone app can only be looked at, not touched.')
+    if (!(await door().ask('write', values)).field) throw new Error('No field is chosen. Press one first.')
+  }
+  return {
+    kind: 'app', url: '', size: '',
+    get speaks() { return Boolean(door()) },
+    get hands() { return Boolean(door()) },
+    async lines() {
+      const { lines, ...found } = numbered(door() ? (await door().ask('read')).parts.filter((part) => part.name || part.can) : [])
+      refs = found.refs
+      return lines
+    },
+    place: async (ref) => partOf(refs, ref),
+    async act({ action, text = '', key = '', ...where }) {
+      const at = middle(refs, where)
+      if (own[action]) await own[action](text)
+      else if (action === 'back') await (door() ? door().ask('back') : swipe(at, at))
+      else if (action === 'scroll') await swipe({ x: at.x, y: up(text) ? 0.35 : 0.7 }, { x: at.x, y: up(text) ? 0.75 : 0.3 })
+      else if (action === 'key') await write({ key })
+      else if (action === 'type') {
+        if (where.ref || where.x !== undefined) await tap(at)
+        await sleep(300)
+        await write({ text, all: 1 })
+      } else await tap(at)
+      await sleep(700)
+    },
+    async input({ type, x, y, dy, text, key }) {
+      if (['down', 'move', 'up'].includes(type)) await door()?.ask('touch', { x, y, phase: type })
+      else if (type === 'scroll') await swipe({ x, y: dy > 0 ? 0.65 : 0.35 }, { x, y: dy > 0 ? 0.4 : 0.6 })
+      else if (type === 'text') await write({ text: String(text).slice(0, 1000) })
+      else if (type === 'key' && ['Enter', 'Backspace'].includes(key)) await write({ key })
+    },
+    watch(want) {
+      if (want === looking) return
+      looking = want
+      if (want) watching()
+    },
+  }
+}
+
 async function openIphone({ onPicture, onEnd, free }) {
   if (!MAC) throw new Error('An iPhone app can only be shown on a Mac. That is a rule of Apple.')
   const set = file('phones/iphone')
@@ -308,7 +367,7 @@ async function openIphone({ onPicture, onEnd, free }) {
   await sim('bootstatus', id, '-b')
   await sim('ui', id, 'content_size', 'large').catch(() => {})
 
-  let [refs, child, door, looking, ended, app, wrong] = [[], null, null, false, false, '', []]
+  let [child, door, ended, app, wrong] = [null, null, false, '', []]
   const shape = { width: 1206, height: 2622 }
   const native = async (width) => {
     const at = path.join(set, `view-${id}.jpg`)
@@ -322,24 +381,6 @@ async function openIphone({ onPicture, onEnd, free }) {
     if (!door) return native(width)
     const { png, size } = await door.ask('look', { width })
     return { data: Buffer.from(png, 'base64'), width: size[0], height: size[1] }
-  }
-  async function watching() {
-    let last
-    while (looking && !ended) {
-      const from = Date.now()
-      const data = await screen(540).then((picture) => picture.data, () => null)
-      const news = data && !(last && data.equals(last))
-      if (news) onPicture?.((last = data))
-      await sleep(Math.max((news ? 33 : 120) - (Date.now() - from), data ? 1 : 500))
-    }
-  }
-  const { tap, swipe } = fingerOf(({ x, y }, phase) => {
-    if (!door) throw new Error('This iPhone app can only be looked at, not touched. That works for a Flutter app that was built with the start file of Orkovo.')
-    return door.ask('touch', { x, y, phase })
-  })
-  const write = async (values) => {
-    if (!door) throw new Error('This iPhone app can only be looked at, not touched.')
-    if (!(await door.ask('write', values)).field) throw new Error('No field is chosen. Press one first.')
   }
   function stop() {
     door?.close()
@@ -368,10 +409,23 @@ async function openIphone({ onPicture, onEnd, free }) {
     if (address) door = await doorOf(address).catch(() => null)
     await sleep(1500)
   }
-  return {
-    kind: 'app', platform: 'iphone', url: '', size: '', shape,
-    get speaks() { return Boolean(door) },
-    get hands() { return Boolean(door) },
+  const view = flutterApp({
+    door: () => door,
+    screen,
+    width: 540,
+    onPicture,
+    ended: () => ended,
+    own: {
+      reload: () => launch(),
+      large_text: (text) => sim('ui', id, 'content_size', text === 'off' ? 'large' : 'accessibility-large'),
+      offline: () => {
+        throw new Error('The iPhone simulator has no switch for the internet. Try this on Android.')
+      },
+    },
+  })
+  // Added to it, and not spread out of it, so "speaks" and "hands" keep looking at the door.
+  return Object.assign(view, {
+    platform: 'iphone', shape,
     async install(folder) {
       if (!folder || !/\.app\/?$/i.test(folder) || !fs.existsSync(path.join(folder, 'Info.plist'))) throw new Error(`"${tidy(folder)}" is not an .app folder. Build the app for the iPhone simulator first and give the full path.`)
       app = folder
@@ -383,38 +437,10 @@ async function openIphone({ onPicture, onEnd, free }) {
       Object.assign(shape, { width, height })
     },
     async look() {
-      const { lines, ...found } = numbered(door ? (await door.ask('read')).parts.filter((part) => part.name || part.can) : [])
-      refs = found.refs
-      return { where: `The app on an iPhone.${door ? '' : ' It can only be looked at, not touched, and there is no text to go by. For a Flutter app: build it with the start file you were given.'}`, lines, wrong: [...new Set(wrong.splice(0))].slice(0, 10) }
+      const lines = await view.lines()
+      return { where: `The app on an iPhone.${door ? '' : ' It can only be looked at, not touched, and there is no text to go by. For a Flutter app: build it with the start file you were given.'}`, lines, wrong: [...new Set(wrong.splice(0))] }
     },
     picture: ({ small } = {}) => (small ? screen(440) : native(720)),
-    place: async (ref) => partOf(refs, ref),
-    async act({ action, text = '', key = '', ...where }) {
-      const at = middle(refs, where)
-      if (action === 'reload') await launch()
-      else if (action === 'large_text') await sim('ui', id, 'content_size', text === 'off' ? 'large' : 'accessibility-large')
-      else if (action === 'offline') throw new Error('The iPhone simulator has no switch for the internet. Try this on Android.')
-      else if (action === 'back') await (door ? door.ask('back') : swipe(at, at))
-      else if (action === 'scroll') await swipe({ x: at.x, y: up(text) ? 0.35 : 0.7 }, { x: at.x, y: up(text) ? 0.75 : 0.3 })
-      else if (action === 'key') await write({ key })
-      else if (action === 'type') {
-        if (where.ref || where.x !== undefined) await tap(at)
-        await sleep(300)
-        await write({ text, all: 1 })
-      } else await tap(at)
-      await sleep(700)
-    },
-    async input({ type, x, y, dy, text, key }) {
-      if (['down', 'move', 'up'].includes(type)) await door?.ask('touch', { x, y, phase: type })
-      else if (type === 'scroll') await swipe({ x, y: dy > 0 ? 0.65 : 0.35 }, { x, y: dy > 0 ? 0.4 : 0.6 })
-      else if (type === 'text') await write({ text: String(text).slice(0, 1000) })
-      else if (type === 'key' && ['Enter', 'Backspace'].includes(key)) await write({ key })
-    },
-    watch(want) {
-      if (want === looking) return
-      looking = want
-      if (want) watching()
-    },
     close() {
       if (ended) return
       ended = true
@@ -422,8 +448,124 @@ async function openIphone({ onPicture, onEnd, free }) {
       spawn('xcrun', ['simctl', '--set', set, 'shutdown', id], { stdio: 'ignore', detached: true }).on('error', free).on('exit', free).unref()
       onEnd?.()
     },
-  }
+  })
 }
+
+// ---- a Flutter app in a window on this computer -----------------------------
+/** The folder that a Flutter app needs to run on this kind of computer. */
+const DESKTOP = MAC ? 'macos' : WINDOWS ? 'windows' : 'linux'
+
+/**
+ * The program inside a built Flutter app. Unlike a test phone it runs as the person, on their own computer, so only a
+ * Flutter app that was built inside the folder the work is in is started.
+ */
+export async function desktopProgram(app, within) {
+  const real = (at) => {
+    try {
+      return fs.realpathSync.native(at)
+    } catch {
+      return ''
+    }
+  }
+  const [root, found] = [within ? real(within) : '', app ? real(app) : '']
+  const inside = (at) => {
+    const way = at && root ? path.relative(root, at) : ''
+    return Boolean(way) && way !== '..' && !way.startsWith(`..${path.sep}`) && !path.isAbsolute(way)
+  }
+  if (!inside(found)) throw new Error(`"${tidy(app)}" is not in the project folder. Build the app there and give the full path of what was built.`)
+  let program = found
+  if (MAC) {
+    if (!found.endsWith('.app') || !fs.existsSync(path.join(found, 'Contents', 'Frameworks', 'FlutterMacOS.framework'))) throw new Error('This is not a Flutter app for the Mac. Give the full path of the .app folder under build/macos/Build/Products/Debug.')
+    const name = (await run('plutil', ['-extract', 'CFBundleExecutable', 'raw', path.join(found, 'Contents', 'Info.plist')])).stdout.trim()
+    program = real(path.join(found, 'Contents', 'MacOS', path.basename(name)))
+  } else if (!fs.existsSync(path.join(path.dirname(found), WINDOWS ? 'flutter_windows.dll' : path.join('lib', 'libflutter_linux_gtk.so'))))
+    throw new Error(`This is not a Flutter app for this computer. Give the full path of ${WINDOWS ? 'the .exe under build/windows, in runner/Debug' : 'the program under build/linux, in debug/bundle'}.`)
+  if (!inside(program) || !fs.statSync(program).isFile()) throw new Error(`"${tidy(app)}" has no program to start.`)
+  return program
+}
+
+async function openDesktop({ onPicture, onChange, onEnd, free }) {
+  let [child, door, ended, program, last, wrong] = [null, null, false, '', null, []]
+  const shape = { width: 1600, height: 1200 }
+  async function screen(width) {
+    try {
+      const { png, size } = await door.ask('look', { width })
+      // The window may have been made bigger or smaller.
+      if (Math.abs(size[0] / size[1] - shape.width / shape.height) > 0.01) {
+        Object.assign(shape, { width: size[0], height: size[1] })
+        onChange?.()
+      }
+      return (last = { data: Buffer.from(png, 'base64'), width: size[0], height: size[1] })
+    } catch (error) {
+      // After a crash, how it looked last is worth seeing.
+      if (child || !last) throw error
+      return last
+    }
+  }
+  function stop() {
+    door?.close()
+    door = null
+    if (child) endAll(child)
+    child = null
+  }
+  async function launch() {
+    stop()
+    const found = Promise.withResolvers()
+    const mine = (child = spawn(program, [], { cwd: path.dirname(program), stdio: ['ignore', 'pipe', 'pipe'], detached: !WINDOWS }))
+    const gone = () => {
+      found.resolve('')
+      if (child === mine) child = null
+    }
+    mine.on('error', gone).on('exit', gone)
+    for (const stream of [mine.stdout, mine.stderr])
+      readline.createInterface({ input: stream }).on('line', (words) => {
+        const address = words.match(/listening on (http:\/\/127\.0\.0\.1:\S+)/)?.[1]
+        if (address) found.resolve(address)
+        else if (/exception|overflowed|^flutter: .*error/i.test(words)) wrong = [...wrong, tidy(words.replace(/^flutter: /, ''), 300)].slice(-30)
+      })
+    const address = await Promise.race([found.promise, sleep(45_000, '', { ref: false })])
+    if (address) door = await doorOf(address).catch(() => null)
+    if (!door) {
+      stop()
+      throw new Error('The app did not open a test door. Build it with --debug and the start file you were given.')
+    }
+    await sleep(1500)
+  }
+  const none = (what) => () => {
+    throw new Error(`An app on this computer has no switch for ${what}. Try this on a test phone.`)
+  }
+  const view = flutterApp({
+    door: () => door,
+    screen,
+    width: 960,
+    onPicture,
+    ended: () => ended,
+    own: { reload: () => launch(), large_text: none('larger text'), offline: none('the internet') },
+  })
+  return Object.assign(view, {
+    platform: 'desktop', shape,
+    async install(app, within) {
+      program = await desktopProgram(app, within)
+      last = null
+      await launch()
+      await screen(960)
+    },
+    async look() {
+      const gone = !child
+      const lines = gone ? [] : await view.lines()
+      return { where: gone ? 'The app has stopped. Use "do" with "reload" to start it again.' : 'The app in a window on this computer.', lines, wrong: [...new Set(wrong.splice(0))] }
+    },
+    picture: ({ small } = {}) => screen(small ? 960 : 1440),
+    close() {
+      if (ended) return
+      ended = true
+      stop()
+      free()
+      onEnd?.()
+    },
+  })
+}
+
 /** The test door of a running Flutter app: JSON messages over a WebSocket. */
 async function doorOf(address) {
   const socket = new WebSocket(`${address.replace(/^http/, 'ws').replace(/\/?$/, '/')}ws`)
@@ -461,14 +603,15 @@ async function doorOf(address) {
 
 /** Writes the start file for every Flutter app in a project into `dir`. Gives back where they are. */
 export function startFiles(project, dir) {
-  if (!phonesHere().iphone) return []
+  const { iphone } = phonesHere()
   const found = []
   const walk = (at, deep) => {
     const pubspec = path.join(at, 'pubspec.yaml')
     if (fs.existsSync(path.join(at, 'lib', 'main.dart')) && fs.existsSync(pubspec)) {
       const words = fs.readFileSync(pubspec, 'utf8')
       const name = words.match(/^name:\s*["']?(\w+)/m)?.[1]
-      if (name && /^\s+sdk:\s*flutter/m.test(words)) found.push({ app: path.relative(project, at) || '.', name })
+      const desktop = fs.existsSync(path.join(at, DESKTOP))
+      if (name && /^\s+sdk:\s*flutter/m.test(words) && (iphone || desktop)) found.push({ app: path.relative(project, at) || '.', name, desktop })
     }
     if (deep) for (const item of fs.readdirSync(at, { withFileTypes: true })) if (item.isDirectory() && !/^\.|^(node_modules|build|ios|android|macos|windows|linux|web|lib|test)$/.test(item.name)) walk(path.join(at, item.name), deep - 1)
   }
@@ -476,21 +619,21 @@ export function startFiles(project, dir) {
   if (!found.length) return []
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   const start = fs.readFileSync(path.join(import.meta.dirname, 'orkovo_main.dart'), 'utf8')
-  return found.slice(0, 10).map(({ app, name }) => {
+  return found.slice(0, 10).map(({ app, name, desktop }) => {
     const at = path.join(dir, `${name}_main.dart`)
     fs.writeFileSync(at, start.replace('ORKOVO_APP', name))
-    return { app, file: at }
+    return { app, file: at, ...(desktop && { desktop: DESKTOP }) }
   })
 }
 
 const inUse = new Set()
-/** Opens the test phone. There is one of each, so a second task waits until the first is done with it. */
+/** Opens the test phone, or the place for an app on this computer. There is one of each, so a second task waits until the first is done with it. */
 export async function openPhone({ platform, ...options }) {
   for (const until = Date.now() + 10 * 60_000; inUse.has(platform); await sleep(1000)) if (Date.now() > until) throw new Error('Another task is still using the test phone. Try again later.')
   inUse.add(platform)
   const free = () => inUse.delete(platform)
   try {
-    return await (platform === 'iphone' ? openIphone : openAndroid)({ ...options, free })
+    return await ({ iphone: openIphone, desktop: openDesktop }[platform] ?? openAndroid)({ ...options, free })
   } catch (error) {
     free()
     throw error

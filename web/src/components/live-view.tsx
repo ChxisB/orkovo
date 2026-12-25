@@ -1,15 +1,15 @@
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
-import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, HandIcon, MapPinIcon, PauseIcon, PlayIcon, RotateCcwIcon, RotateCwIcon } from 'lucide-react'
+import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, HandIcon, MapPinIcon, MonitorIcon, PauseIcon, PlayIcon, RotateCcwIcon, RotateCwIcon } from 'lucide-react'
 import { Chip, Label, PageTabs, Pick, Quiet, Word } from '@/components/bits'
 import { reading } from '@/components/comments'
 import { Call, Lanes, Mark } from '@/components/live-api'
 import { DocumentView } from '@/components/live-document'
-import { isPhone, PHONE, Stage, type Target } from '@/components/live-stage'
+import { isPhone, RUNS_ON, Stage, type Target } from '@/components/live-stage'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
-import { useStore, type Comment, type LiveWindow, type Phone, type Size, type Task, type Try } from '@/lib/api'
+import { useStore, type AppOn, type Comment, type LiveWindow, type Size, type Task, type Try } from '@/lib/api'
 import { aiName, plural, questionsOf, sentBack, stepName, type Tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -41,7 +41,7 @@ export function LiveView({ task, tries, comments = [], big, onNext }: { task: Ta
   const [playing, setPlaying] = useState(false)
   const [pointing, setPointing] = useState(false)
   const [pin, setPin] = useState<Pin | null>(null)
-  const [phone, setPhone] = useState<Phone | 'both'>('both')
+  const [phone, setPhone] = useState<AppOn | 'both'>('both')
   const stage = useRef<HTMLDivElement>(null)
 
   const live = task.live
@@ -59,7 +59,7 @@ export function LiveView({ task, tries, comments = [], big, onNext }: { task: Ta
   const step = item.steps && (item.steps.find((one) => one.id === picked?.id) ?? item.steps.find((one) => one.status === 'now') ?? item.steps.find((one) => one.status === 'problem') ?? item.steps.findLast((one) => one.status === 'pass') ?? item.steps[0])
 
   // What is open for this one. With both phones open the person can look at one of them.
-  const open = item === newest ? (live?.open ?? []).filter((window) => isPhone(window.key) === (item.kind === 'app')) : []
+  const open = item === newest ? (live?.open ?? []).filter((window) => (window.key !== 'website') === (item.kind === 'app')) : []
   const windows = open.length > 1 && phone !== 'both' ? open.filter((window) => window.key === phone) : open
   const shots = (item.checks ?? []).filter((one) => one.shot)
   const kept = check ?? (windows.length || live?.opening ? undefined : (shots.findLast((one) => one.status === 'problem') ?? shots.at(-1)))
@@ -127,9 +127,9 @@ export function LiveView({ task, tries, comments = [], big, onNext }: { task: Ta
   const lookAt = check && windows.length > 0 && <Button variant="outline" size="sm" onClick={() => choose(null)}>Show it live</Button>
   const tryIt = !windows.length && free && !live?.opening && item === newest && (item.kind === 'website'
     ? <Button variant="outline" size="sm" onClick={() => { choose(null); act('open', { try: item.id }) }}><HandIcon />Try it yourself</Button>
-    : item.kind === 'app' && Object.keys(item.apps ?? {}).map((key) => <Button key={key} variant="outline" size="sm" onClick={() => { choose(null); act('open', { try: item.id, phone: key }) }}><HandIcon />Try it on {PHONE[key as Phone]}</Button>))
+    : item.kind === 'app' && Object.keys(item.apps ?? {}).map((key) => <Button key={key} variant="outline" size="sm" onClick={() => { choose(null); act('open', { try: item.id, phone: key }) }}><HandIcon />{key === 'desktop' ? 'Try it yourself' : `Try it on ${RUNS_ON[key as AppOn]}`}</Button>))
   const waiting = live?.opening
-    ? <p className="flex items-center gap-2 self-center text-muted-foreground"><Spinner />{isPhone(live.opening) ? `Starting the ${PHONE[live.opening]}. The first time takes about a minute.` : 'Opening the website'}</p>
+    ? <p className="flex items-center gap-2 self-center text-muted-foreground"><Spinner />{live.opening === 'website' ? 'Opening the website' : `Starting ${isPhone(live.opening) ? `the ${RUNS_ON[live.opening]}` : 'the app on this computer'}. The first time takes about a minute.`}</p>
     : <p className="max-w-[44ch] self-center text-center text-muted-foreground">{trying ? `It shows here as soon as ${who} opens it.` : 'No pictures were kept of this one.'}</p>
 
   const scene = item.kind === 'document' ? <DocumentView key={item.id} task={task} item={item} chosen={check} />
@@ -140,7 +140,9 @@ export function LiveView({ task, tries, comments = [], big, onNext }: { task: Ta
     <section aria-label="Live view" className="flex min-h-full flex-col text-sm" style={{ '--tall': big ? 'calc(100svh - 260px)' : '460px' } as CSSProperties}>
       <div className="flex min-h-10 items-center gap-2.5 pr-3 pb-2 pl-5">
         <Word tone={tone} live={label === 'Live'}>{label}</Word>
-        <span className="min-w-0 truncate text-[13px] text-muted-foreground" title={item.name}>{KIND[item.kind]}, {item.name}</span>
+        {item.apps?.desktop
+          ? <span className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground" title={item.name}><MonitorIcon aria-hidden className="size-3.5 shrink-0" /><span className="truncate">{item.name}, on this computer</span></span>
+          : <span className="min-w-0 truncate text-[13px] text-muted-foreground" title={item.name}>{KIND[item.kind]}, {item.name}</span>}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {live?.ai && open.length > 0 && (live.taken
             ? <Button size="sm" onClick={() => act('take', { on: false })}><RotateCcwIcon />Give back to {who}</Button>
@@ -151,7 +153,7 @@ export function LiveView({ task, tries, comments = [], big, onNext }: { task: Ta
 
       <div className={cn('flex min-h-0 flex-1', !big && 'flex-col')}>
         <div className={cn('flex min-w-0 flex-col gap-3 border-t p-4', big && 'flex-1')}>
-          {item.kind === 'website' && <WebBar key={windows[0]?.url} item={item} window={windows[0]} hands={hands} size={isPhone(kept?.view) ? undefined : kept?.view} act={act}>{lookAt}{tryIt}</WebBar>}
+          {item.kind === 'website' && <WebBar key={windows[0]?.url} item={item} window={windows[0]} hands={hands} size={kept?.view === 'desktop' || isPhone(kept?.view) ? undefined : kept?.view} act={act}>{lookAt}{tryIt}</WebBar>}
           {item.kind === 'app' && <PhoneBar open={open} phone={phone} onPhone={setPhone} windows={windows} hands={hands} act={act}>{lookAt}{tryIt}</PhoneBar>}
           {item.kind === 'api' && <p className="flex flex-wrap items-center gap-2 text-[13px]"><span className="text-muted-foreground">Runs on</span>{/^https?:\/\/(localhost|127\.|\[::1|0\.0\.0\.0|[^/]*\.localhost)/.test(item.address!) ? 'this computer' : 'a test server'}<span className="font-mono text-xs text-muted-foreground wrap-anywhere">{short(item.address)}</span></p>}
           <div ref={stage} className="relative flex min-h-72 flex-1 flex-wrap content-start justify-center gap-x-11 gap-y-5">
@@ -181,6 +183,7 @@ export function LiveView({ task, tries, comments = [], big, onNext }: { task: Ta
                     </li>
                   ))}
                 </ul>
+                {item.apps?.desktop && <p className="px-[18px] pt-3 pb-4 text-[13px] leading-5 text-muted-foreground">This app runs on your own computer, with its saved data. Its window opens on your screen too. Your mouse is not moved.</p>}
               </>
             )}
             {pinned.length > 0 && (
@@ -229,7 +232,7 @@ function WebBar({ item, window, hands, size, act, children }: { item: Try; windo
   )
 }
 
-function PhoneBar({ open, phone, onPhone, windows, hands, act, children }: { open: LiveWindow[]; phone: Phone | 'both'; onPhone: (phone: Phone | 'both') => void; windows: LiveWindow[]; hands: boolean; act: Act; children: ReactNode }) {
+function PhoneBar({ open, phone, onPhone, windows, hands, act, children }: { open: LiveWindow[]; phone: AppOn | 'both'; onPhone: (phone: AppOn | 'both') => void; windows: LiveWindow[]; hands: boolean; act: Act; children: ReactNode }) {
   const [on, setOn] = useState<Record<string, boolean>>({})
   async function toggle(what: string) {
     const answers = await Promise.all(windows.map((window) => act(what, { view: window.key, on: !on[what] })))
@@ -237,14 +240,17 @@ function PhoneBar({ open, phone, onPhone, windows, hands, act, children }: { ope
   }
   return (
     <div className="flex min-h-8 flex-wrap items-center gap-2">
-      {open.length > 1 && <PageTabs label="Phone" value={phone} onChange={(next) => onPhone(next as Phone | 'both')} tabs={[...open.map(({ key }) => ({ id: key, name: PHONE[key as Phone] })), { id: 'both', name: 'Both' }]} />}
+      {open.length > 1 && <PageTabs label="Show" value={phone} onChange={(next) => onPhone(next as AppOn | 'both')} tabs={[...open.map(({ key }) => ({ id: key, name: RUNS_ON[key as AppOn] })), { id: 'both', name: 'All' }]} />}
       {children}
       {hands && (
         <span className="ml-auto flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => windows.forEach((window) => act('back', { view: window.key }))}><ArrowLeftIcon />Back</Button>
-          <span className="text-[13px] text-muted-foreground">Try it with</span>
-          <Pick on={Boolean(on.large_text)} onClick={() => toggle('large_text')}>Large text</Pick>
-          <Pick on={Boolean(on.offline)} onClick={() => toggle('offline')}>No internet</Pick>
+          {/* A window on this computer has no switch for these. */}
+          {windows.every((window) => isPhone(window.key)) && <>
+            <span className="text-[13px] text-muted-foreground">Try it with</span>
+            <Pick on={Boolean(on.large_text)} onClick={() => toggle('large_text')}>Large text</Pick>
+            <Pick on={Boolean(on.offline)} onClick={() => toggle('offline')}>No internet</Pick>
+          </>}
         </span>
       )}
     </div>

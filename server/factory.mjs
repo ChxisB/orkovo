@@ -13,7 +13,7 @@ import { changedFiles, snapshot } from './changes.mjs'
 import { TOOL, artifactPath, artifactsFrom, linkArtifact, listArtifacts, remember } from './artifacts.mjs'
 import { notesFolder, savePlanNote } from './machine.mjs'
 import { describe } from './claude.mjs'
-import { cleanResult, schemaFor, commentsText, promptFor, spotText, sums } from './prompts.mjs'
+import { cleanProblems, cleanResult, schemaFor, commentsText, promptFor, spotText, sums } from './prompts.mjs'
 import { dueInPlans } from './next.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
@@ -29,8 +29,10 @@ const isCode = (task) => (task.work ?? 'code') === 'code'
 // What the person agrees to before the work starts.
 const PLANNED = { code: 'The plan is ready. Should it be built?', document: 'The outline is ready. Should it be written?', research: 'These are the questions to answer. Should they be looked up?', other: 'The plan is ready. Should it be done like this?' }
 const READ_ONLY = ['plan', 'review', 'security', 'map']
+// A test of the project as it is changes no file, so it neither waits for the folder nor keeps others out of it.
+const leavesFolder = (kind) => kind === 'try' || READ_ONLY.includes(kind)
 // The steps that try out what was made, where the person can watch.
-const triesOut = (task, { kind }) => kind === 'own' || kind === (isCode(task) ? 'test' : 'review')
+const triesOut = (task, { kind }) => kind === 'own' || kind === 'try' || kind === (isCode(task) ? 'test' : 'review')
 // Whether this step may find that there is nothing to do but answer: at the start of what a person typed, and after a
 // comment on finished work. What comes from a schedule, Jira, a plan or another project is always work.
 const mayAnswer = (task, { kind }) => (task.asked ? kind === 'plan' || kind === 'build' : kind === 'plan' && !task.round && !task.scheduled && !task.jira && !task.group && !task.from)
@@ -285,10 +287,10 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     if (runs.length && !runs.every((run) => run.status === 'done')) return false
     if (!runs.length) {
       if (step.kind === 'ship' && reopen(task)) return true
-      if (!READ_ONLY.includes(step.kind) && !task.worktree && !apart(task, project, factory)) {
+      if (!leavesFolder(step.kind) && !task.worktree && !apart(task, project, factory)) {
         // Two tasks editing one folder would mix up their changes, so the second one waits.
         // One that waits itself holds nothing up. Else two tasks could wait for each other for ever.
-        const other = others.find((item) => item.id !== task.id && item.projectId === task.projectId && !item.worktree && !item.heldBy && item.runs.some((run) => !READ_ONLY.includes(run.kind)))
+        const other = others.find((item) => item.id !== task.id && item.projectId === task.projectId && !item.worktree && !item.heldBy && item.runs.some((run) => !leavesFolder(run.kind)))
         const moved = (task.heldBy ?? '') !== (other?.title ?? '')
         task.heldBy = other?.title ?? ''
         if (other) return moved
@@ -460,7 +462,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       let run = task.runs.find((item) => item.id === runId)
       const step = stepOf(task, run.step)
       const readOnly = READ_ONLY.includes(step.kind)
-      const early = ['plan', 'map'].includes(step.kind) && task.base === undefined
+      const early = ['plan', 'map', 'try'].includes(step.kind) && task.base === undefined
       const cwd = early ? project.path : await folderFor(task, project, factory)
       if (['review', 'security'].includes(step.kind)) diff = await saveDiff(cwd, mustFind(taskId).base, runId)
       if (entry.stopped) return settle(taskId, runId, new Error('Stopped'))
@@ -525,7 +527,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         // A step that only reads can't ask, and facts are checked where they came from.
         ...(readOnly && !isCode(task) && { allow: ['WebSearch', 'WebFetch'] }),
         // Without its own subagents, one run is one subagent, and the project's limit is exact.
-        deny: ['Agent', 'Task', 'Workflow', 'AskUserQuestion', ...(readOnly ? ['Edit', 'Write', 'NotebookEdit'] : []), ...fences(config, project, related)],
+        deny: ['Agent', 'Task', 'Workflow', 'AskUserQuestion', ...(readOnly || step.kind === 'try' ? ['Edit', 'Write', 'NotebookEdit'] : []), ...fences(config, project, related)],
         addDirs: [...related.map((item) => item.path), ...(diff ? [path.dirname(diff)] : []), ...(notes ? [notes] : []), ...[artifacts.some((item) => item.path) && 'artifacts', 'files', `live/${taskId}`].filter(Boolean).map((name) => path.join(HOME, name)).filter((dir) => fs.existsSync(dir))],
         onSession: (sessionId) => update(taskId, (item) => (item.runs.find((one) => one.id === runId).sessionId = sessionId)),
         onActivity: note,
@@ -606,6 +608,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         return rest(run, 'done')
       }
       if (status === 'done') delete task.asked
+      if (status === 'done' && step.kind === 'try') run.problems = cleanProblems(result.output.problems)
       if (map) task.map = map
       if (status === 'done' && result.output.result && !result.failed) task.result = cleanResult(result.output.result)
       if (files?.length) task.files = [...new Set([...files.map((name) => line(name, 500)).filter(Boolean), ...(task.files ?? [])])].slice(0, 30)
@@ -643,14 +646,14 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   // `from` is the task in another project that this one is a part of, `jira` the issue it was made from, and `scheduled`
   // says that nobody typed it just now. With `approve`, the person did not ask for the Factory in so many words, so nothing
   // is built before they say OK to the plan.
-  function add({ projectId, title, details, artifacts, related, kind, work, group, start: startNow }, { from, jira, scheduled, approve } = {}) {
+  function add({ projectId, title, details, artifacts, related, kind, work, group, tryOut, start: startNow }, { from, jira, scheduled, approve } = {}) {
     if (!getConfig().projects.some((project) => project.id === projectId)) throw new Error('Choose a project first.')
     const name = String(title ?? '').trim().slice(0, 300)
     if (!name) throw new Error('Say what you want done.')
     const task = {
-      id: newId(), projectId, kind: kind === 'map' ? 'map' : 'task', work: kind !== 'map' && WORKS.includes(work) ? work : 'code', title: name, details: String(details ?? '').slice(0, 50_000),
+      id: newId(), projectId, kind: kind === 'map' ? 'map' : 'task', work: kind !== 'map' && !tryOut && WORKS.includes(work) ? work : 'code', title: name, details: String(details ?? '').slice(0, 50_000),
       artifacts: (Array.isArray(artifacts) ? artifacts : []).slice(0, 20).map(({ slug, title: label, url }) => ({ slug: String(slug), title: String(label), url: String(url) })),
-      ...(Array.isArray(related) && { related: related.map(String) }), ...(from && { from }), ...(jira && { jira }), ...(scheduled && { scheduled }), ...(approve && { approve: true }), group: line(group, 80),
+      ...(Array.isArray(related) && { related: related.map(String) }), ...(tryOut === true && { tryOut }), ...(from && { from }), ...(jira && { jira }), ...(scheduled && { scheduled }), ...(approve && { approve: true }), group: line(group, 80),
       status: 'upcoming', step: '', steps: [], round: 0, loops: {}, runs: [], createdAt: now(), updatedAt: now(),
     }
     saveTask(task)
@@ -671,8 +674,10 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const project = projectOf(config, task)
       const { provider } = config.spaces[project.space]
       const steps = stepsFor(factoryFor(config, project), task.work).map((step) => ({ ...step, provider: step.provider ?? provider }))
-      const plan = steps.find((step) => step.kind === 'plan')
-      if (task.kind === 'map') task.steps = [{ effort: 'high', model: '', agent: '', provider, ...plan, id: 'map', kind: 'map', name: 'Draw the flow', about: '', back: '', must: '' }]
+      // The one step of what is not built: a map of the project, or a test of it. It is set up like the step it takes after.
+      const only = (like, id, name) => ({ effort: 'high', model: '', agent: '', provider, ...steps.find((step) => step.kind === like), id, kind: id, name, about: '', back: '', must: '' })
+      if (task.kind === 'map') task.steps = [only('plan', 'map', 'Draw the flow')]
+      else if (task.tryOut) task.steps = [only('test', 'try', 'Test')]
       // Work handed over from another project has been planned there already.
       else task.steps = task.from && steps.some((step) => step.kind !== 'plan') ? steps.filter((step) => step.kind !== 'plan') : steps
       Object.assign(task, { step: task.steps[0].id, status: 'active', startedAt: now() })

@@ -1,4 +1,5 @@
-// Starts a Flutter app the way it always starts, and lets Orkovo see and touch it in the iPhone simulator.
+// Starts a Flutter app the way it always starts, and lets Orkovo see and touch it: in the iPhone simulator, or in a
+// window on a computer.
 // Orkovo writes this file outside of the project. It only does something in a debug build.
 // ignore_for_file: deprecated_member_use, invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
 import 'dart:convert';
@@ -14,9 +15,18 @@ import 'package:ORKOVO_APP/main.dart' as app;
 final _clock = Stopwatch()..start();
 Offset _last = Offset.zero;
 
+// A window that is covered counts as hidden, and Flutter then stops drawing. The app is tried from Orkovo, which may
+// well be in front of it, so it goes on as a window that is only not the active one.
+class _Binding extends WidgetsFlutterBinding {
+  @override
+  void handleAppLifecycleStateChanged(AppLifecycleState state) => super.handleAppLifecycleStateChanged(state == AppLifecycleState.hidden ? AppLifecycleState.inactive : state);
+}
+
 void main() {
-  final binding = WidgetsFlutterBinding.ensureInitialized();
+  final binding = _Binding();
   binding.ensureSemantics();
+  // Printed, so Orkovo reads each error in the log from the first screen on. Left alone, Flutter only hands it to a tool that is listening.
+  FlutterError.onError = FlutterError.presentError = (error) => debugPrint('Exception caught by ${error.library}: ${error.exceptionAsString().replaceAll('\n', ' ')}');
   void on(String name, Future<Map<String, Object?>> Function(Map<String, String>) answer) =>
       registerExtension('ext.orkovo.$name', (_, values) async => ServiceExtensionResponse.result(jsonEncode(await answer(values))));
 

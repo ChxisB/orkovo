@@ -94,7 +94,7 @@ const { answerMcp } = await import('./mcp.mjs')
 const { cleanFlow, runFlow, runStep, stepToShow } = await import('./calls.mjs')
 const { isHere, shotFile } = await import('./live.mjs')
 const { browserProgram } = await import('./browser.mjs')
-const { startFiles } = await import('./phones.mjs')
+const { startFiles, desktopProgram } = await import('./phones.mjs')
 const { cleanDesign, contrast, getDesigns, listOnClaudeAi, readDesign, saveDesign } = await import('./designs.mjs')
 test.after(() => {
   try {
@@ -2492,6 +2492,41 @@ test('a test step gets the live view, and what it tries is kept with the task', 
   assert.equal(fs.existsSync(path.join(HOME, 'live', id)), false)
 })
 
+test('a test of the project has one step, can not edit, and does not wait for work that waits', async (t) => {
+  const { calls, engine, task } = await withTools(t, { steps: [step('build'), step('test', { model: 'opus' }), step('ship')] })
+  engine.add({ projectId: 'p', title: 'Team', start: true })
+  await until(() => calls.length === 1)
+  const { id } = engine.add({ projectId: 'p', title: 'Sign up as a new person', work: 'document', tryOut: true, start: true })
+  await until(() => calls.length === 2)
+  const [, call] = calls
+  assert.deepEqual(store.getTask(id).steps.map(({ kind, name, model }) => [kind, name, model]), [['try', 'Test', 'opus']])
+  assert.match(call.prompt, /Try this out the way a person would[\s\S]*# Live view/)
+  assert.doesNotMatch(call.prompt, /Skip it if this change|# What was done/)
+  assert.ok(call.service && ['Edit', 'Write', 'NotebookEdit'].every((tool) => call.deny.includes(tool)))
+  assert.ok(call.schema.required.includes('problems'))
+  await call.reply({ status: 'done', problems: [{ title: 'Two bookings', did: 'Pressed Book twice', got: ' Two were made ', should: 'One', more: 'x' }, null] })
+  assert.deepEqual([task('Sign up as a new person').status, task('Sign up as a new person').ready, task('Team').status], ['done', true, 'active'])
+  assert.deepEqual(store.getTask(id).runs[0].problems, [{ title: 'Two bookings', did: 'Pressed Book twice', got: 'Two were made', should: 'One' }, { title: '', did: '', got: '', should: '' }])
+  // A comment has it tried again.
+  await engine.comment(id, { text: 'Now sign out' })
+  await until(() => calls.length === 3)
+  assert.match(calls[2].prompt, /Try this out[\s\S]*Now sign out/)
+  assert.doesNotMatch(calls[2].prompt, /Found in the round before/)
+  await calls[2].reply({ status: 'done' })
+  engine.stop(task('Team').id)
+})
+
+test('only a Flutter app that was built inside the project is started on this computer', async () => {
+  const [dir, away] = [folder(), folder()]
+  await assert.rejects(desktopProgram(path.join(away, 'x.app'), dir), /not in the project folder/)
+  fs.writeFileSync(path.join(away, 'tool'), '')
+  await assert.rejects(desktopProgram(path.join(away, 'tool'), dir), /not in the project folder/)
+  await assert.rejects(desktopProgram(path.join(dir, '..', path.basename(away), 'tool'), dir), /not in the project folder/)
+  await assert.rejects(desktopProgram(dir, dir), /not in the project folder/)
+  fs.writeFileSync(path.join(dir, 'tool'), '')
+  await assert.rejects(desktopProgram(path.join(dir, 'tool'), dir), /not a Flutter app/)
+})
+
 test('a document is checked against its sources, and shows what a round changed', async (t) => {
   const { calls, engine, views, ask, use } = await withTools(t, { works: { document: [step('build'), step('review', { back: 'build', max: 3 })] } })
   const { id } = engine.add({ projectId: 'p', title: 'Letter', work: 'document', start: true })
@@ -2596,6 +2631,15 @@ test('a Flutter app gets a start file outside its own folder', { skip: process.p
   if (!found.length) return assert.equal(fs.existsSync(out), false)
   assert.deepEqual(found, [{ app: path.join('apps', 'court'), file: path.join(out, 'court_main.dart') }])
   assert.match(fs.readFileSync(found[0].file, 'utf8'), /package:court\/main\.dart/)
+})
+
+test('a Flutter app that runs on this computer gets a start file without a test phone', () => {
+  const [dir, out, here] = [folder(), path.join(HOME, 'start-desktop'), { darwin: 'macos', win32: 'windows' }[process.platform] ?? 'linux']
+  fs.mkdirSync(path.join(dir, 'lib'), { recursive: true })
+  fs.mkdirSync(path.join(dir, here))
+  fs.writeFileSync(path.join(dir, 'lib/main.dart'), 'void main() {}')
+  fs.writeFileSync(path.join(dir, 'pubspec.yaml'), 'name: court\ndependencies:\n  flutter:\n    sdk: flutter\n')
+  assert.deepEqual(startFiles(dir, out), [{ app: '.', file: path.join(out, 'court_main.dart'), desktop: here }])
 })
 
 test('a step where nobody was chosen follows the default AI of its side', async () => {
