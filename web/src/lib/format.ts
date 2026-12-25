@@ -101,14 +101,6 @@ export const stepNow = (task: Task) => task.steps.find((step) => step.id === tas
 export const stepName = (task: Task, id: string) => task.steps.find((step) => step.id === id)?.name ?? id
 
 export type StepState = 'done' | 'now' | 'answer' | 'failed' | 'later'
-export function stepState(task: Task, step: Step): StepState {
-  if (task.status === 'done') return 'done'
-  const at = task.steps.indexOf(step) - task.steps.findIndex((item) => item.id === task.step)
-  if (at < 0) return 'done'
-  if (at > 0 || ['upcoming', 'dismissed'].includes(task.status)) return 'later'
-  if (task.status === 'failed') return 'failed'
-  return ['answer', 'check'].includes(statusOf(task)) ? 'answer' : 'now'
-}
 /** The step that sent the work back to where it is now, and which round this is. */
 export function roundOf(task: Task) {
   const step = task.steps.find((item, at) => item.back && task.loops[item.id] && at >= task.steps.findIndex((other) => other.id === task.step))
