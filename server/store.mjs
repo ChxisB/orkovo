@@ -117,16 +117,26 @@ export const WORK_STEPS = {
   ],
 }
 const FACTORY = { steps: FIRST_STEPS, maxSubagents: 3, worktrees: false, approvePlan: true, permissions: 'auto' }
-const START = {
-  obsidian: { on: false, vault: '', savePlans: true },
-  claudeAi: true,
-  projects: [],
-}
+// Each side has all of its own, also the Obsidian vault and whether claude.ai is used. Nothing here is for both.
+const sideStart = () => ({ claudeAi: true, obsidian: { on: false, vault: '', savePlans: true } })
 export function getConfig() {
   // Until 0.1.8 there was one factory for all projects, so both sides start with that one.
-  const { factory = FACTORY, relatedStart = 'look', ...config } = { ...structuredClone(START), ...load('config', {}) }
-  config.spaces ??= Object.fromEntries(SPACES.map((space) => [space, structuredClone({ factory, relatedStart, ownAccount: false })]))
+  const { factory = FACTORY, relatedStart = 'look', claudeAi = true, obsidian, ...config } = { projects: [], ...load('config', {}) }
+  config.spaces ??= Object.fromEntries(SPACES.map((space) => [space, structuredClone({ factory, relatedStart })]))
+  // Until 0.5.0 both sides could work with the account that is signed in on this computer. Now one of them has it:
+  // the one that the other had moved away from, and Work when neither had.
+  config.computer ??= Object.fromEntries(PROVIDERS.map((provider) => {
+    const own = SPACES.filter((space) => config.spaces[space]?.[{ claude: 'ownAccount', openai: 'ownOpenai' }[provider]])
+    const free = SPACES.filter((space) => !own.includes(space))
+    return [provider, provider === 'google' || free.length === 2 ? 'work' : (free[0] ?? '')]
+  }))
   for (const space of SPACES) {
+    const side = config.spaces[space]
+    delete side.ownAccount
+    delete side.ownOpenai
+    // The vault of before was for both. It goes to Work only.
+    side.claudeAi ??= claudeAi
+    side.obsidian ??= space === 'work' && obsidian ? obsidian : sideStart().obsidian
     config.spaces[space].askToStart ??= true
     config.spaces[space].provider ??= 'claude'
     config.spaces[space].factory.works = { ...structuredClone(WORK_STEPS), ...config.spaces[space].factory.works }
@@ -138,12 +148,12 @@ export function getConfig() {
       if (!step.provider && (step.model || step.agent)) step.provider = 'claude'
   return config
 }
-// What says that a side has an account of its own. Google's program knows only one for the whole computer.
-export const OWN = { claude: 'ownAccount', openai: 'ownOpenai' }
-/** The account that a side works with. */
-// What belongs to the whole computer has no side, and uses the account that the program is signed in with there.
-export const accountOf = (config, space, provider = 'claude') => (config.spaces[space]?.[OWN[provider]] ? space : '')
-export const accountsInUse = (config, provider) => [...new Set(SPACES.map((space) => accountOf(config, space, provider)))]
+/**
+ * The account that a side works with: '' is the one the program is signed in with on this computer, which only one side
+ * can have (config.computer). Any other is a folder with the side's name. The two sides never give the same answer.
+ */
+export const accountOf = (config, space, provider = 'claude') => (config.computer[provider] === space ? '' : space)
+export const accountsInUse = (config, provider) => SPACES.map((space) => accountOf(config, space, provider))
 
 const shared = (a, b) => a.tags.filter((tag) => b.tags.includes(tag) && !a.tagsOff?.includes(tag) && !b.tagsOff?.includes(tag))
 // Between Work and Personal nothing is open until the person says so.
@@ -160,6 +170,25 @@ export function saveConfig(config) {
     }
   }
   save('config', config)
+}
+
+// Until 0.5.0 a standard or a design system could be for both sides. Now each side has a copy of its own.
+export function splitShared() {
+  const copies = new Map() // a design system -> the copy of it for Personal
+  for (const name of ['standards', 'designs']) {
+    const items = load(name, [])
+    if (items.every((item) => item.space)) continue
+    save(name, items.flatMap((item) => {
+      if (item.space) return [item]
+      const copy = { ...item, id: newId(), space: 'personal' }
+      if (name === 'designs') copies.set(item.id, copy.id)
+      return [{ ...item, space: 'work' }, copy]
+    }))
+  }
+  if (!copies.size) return
+  const config = getConfig()
+  for (const project of config.projects) if (project.space === 'personal' && copies.has(project.design)) project.design = copies.get(project.design)
+  saveConfig(config)
 }
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)

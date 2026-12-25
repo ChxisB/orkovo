@@ -6,11 +6,11 @@ import { Confirm } from '@/components/confirm'
 import { Block, fontStyle, hasFont, headingFont, inkOn, mainColour, Pairs, Rules, Sample, SourceChip, Strip, textFont } from '@/components/design'
 import { DropFiles, useReading } from '@/components/drop-files'
 import { Page } from '@/components/page'
-import { SettingsPage, SideChoice, useSettings } from '@/components/settings-tabs'
+import { SettingsPage, useSettings } from '@/components/settings-tabs'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { go, request, useStore, type Design, type DesignParts, type Side } from '@/lib/api'
+import { go, request, useStore, type Design, type DesignParts } from '@/lib/api'
 import { ago, plural } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -35,8 +35,9 @@ function useSync(id?: string) {
 const SyncButton = ({ syncing, onClick, ...props }: { syncing: boolean; onClick: () => void; size?: 'sm' }) => <Button variant="outline" disabled={syncing} onClick={onClick} {...props}><RefreshCwIcon className={cn(syncing && 'motion-safe:animate-spin')} />{syncing ? 'Syncing' : 'Sync now'}</Button>
 
 export function DesignsPage() {
-  const { state, designs, send } = useStore()
-  const { designsSynced, claudeAi } = state
+  const { state, space, designs, send } = useStore()
+  const { designsSynced } = state
+  const { claudeAi } = state.spaces[space]
   const { syncing, sync } = useSync()
   return (
     <SettingsPage part="/design">
@@ -47,7 +48,7 @@ export function DesignsPage() {
             <span role="status" className="text-[13px] text-muted-foreground">{syncing ? 'Claude is reading them. This takes a minute or two.' : designsSynced ? `Synced with claude.ai ${ago(designsSynced)}` : 'Not synced with claude.ai yet'}</span>
             <SyncButton size="sm" syncing={syncing} onClick={sync} />
           </span>
-        ) : <Button variant="outline" size="sm" title="Brings in the design systems you have on claude.ai" onClick={() => send('PATCH', '/settings', { claudeAi: true })}>Connect claude.ai</Button>}
+        ) : <Button variant="outline" size="sm" title="Brings in the design systems you have on claude.ai" onClick={() => send('PATCH', `/spaces/${space}`, { claudeAi: true })}>Connect claude.ai</Button>}
       </div>
       <ul aria-label="Design systems" className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,250px),1fr))] gap-4">
         {designs.map((design) => <li key={design.id}><DesignCard design={design} /></li>)}
@@ -80,7 +81,7 @@ function DesignCard({ design }: { design: Design }) {
         <span className="mb-1.5 flex items-start justify-between gap-2"><span className="text-base leading-[22px] font-medium text-foreground wrap-anywhere">{design.name}</span><SourceChip design={design} /></span>
         <span>{plural(design.colours.length, 'colour')}, {plural(design.fonts.length, 'font')}, {plural(design.components.length, 'component')}</span>
         <span className="wrap-anywhere">{users.length ? `Used by ${names(users)}` : 'No project uses it yet'}</span>
-        <span>{cameIn(design)}{!design.space && '. For Work and Personal'}</span>
+        <span>{cameIn(design)}</span>
       </span>
     </a>
   )
@@ -89,10 +90,11 @@ function DesignCard({ design }: { design: Design }) {
 const FEW = 12
 
 export function DesignPage({ id, part = '' }: { id: string; part?: string }) {
-  const { state, send } = useStore()
+  const { state, space, designs, send } = useStore()
+  const { claudeAi } = state.spaces[space]
   const trail = [...useSettings().trail, LIST]
   const { syncing, sync } = useSync(id)
-  const design = state.designs.find((item) => item.id === id)
+  const design = designs.find((item) => item.id === id)
   if (!design) return <Page title="This design system is gone" trail={trail} about="It was removed here or on claude.ai."><div><Button asChild variant="outline"><a href="#/settings/design">See all design systems</a></Button></div></Page>
   const { colours, fonts, sizes, spacing, corners, components, rules, pairs } = design
   const { back, ink } = mainColour(design)
@@ -178,10 +180,9 @@ export function DesignPage({ id, part = '' }: { id: string; part?: string }) {
       }
       actions={
         <>
-          <Label htmlFor="side">Counts for</Label><span><SideChoice id="side" value={design.space ?? ''} onChange={(space) => send('PATCH', `/designs/${id}`, { space })} /></span>
-          {!fromFiles && state.claudeAi && <SyncButton syncing={syncing} onClick={sync} />}
+          {!fromFiles && claudeAi && <SyncButton syncing={syncing} onClick={sync} />}
           {design.url && <Button asChild variant="outline"><a href={design.url} target="_blank" rel="noreferrer">Open on claude.ai<ExternalLinkIcon /></a></Button>}
-          {(fromFiles || !state.claudeAi) && (
+          {(fromFiles || !claudeAi) && (
             <Confirm title={`Remove ${design.name}?`} text={`${users.length ? `${names(users.map(({ name }) => name))} will follow the look that is already in the code. ` : ''}${fromFiles ? 'Your files stay where they are.' : 'It stays on claude.ai.'}`} yes="Remove" onYes={async () => { if (await send('DELETE', `/designs/${id}`)) go('/settings/design') }}>
               <Button variant="ghost" size="icon" aria-label="Remove this design system"><Trash2Icon /></Button>
             </Confirm>
@@ -207,7 +208,6 @@ const NO_PROJECT = 'No project yet'
 export function ImportDesignPage() {
   const { designs, here, space, send } = useStore()
   const trail = [...useSettings().trail, LIST]
-  const [side, setSide] = useState<Side>(space)
   const [result, setResult] = useState<Found>()
   const [answers, setAnswers] = useState<string[]>([])
   const [name, setName] = useState('')
@@ -227,7 +227,7 @@ export function ImportDesignPage() {
   }
   const save = async () => {
     setSaving(true)
-    const saved = await send<{ id: string }>('POST', '/designs', { name, found: result!.found, answers, files, project, space: side })
+    const saved = await send<{ id: string }>('POST', '/designs', { name, found: result!.found, answers, files, project, space })
     setSaving(false)
     if (saved) go(`/settings/design/${saved.id}`)
   }
@@ -272,7 +272,6 @@ export function ImportDesignPage() {
                   <SelectTrigger id="project" className="w-44 bg-background text-foreground"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectItem value={NO_PROJECT}>{NO_PROJECT}</SelectItem>{here.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent>
                 </Select>
-                <Label htmlFor="side" className="text-foreground">Counts for</Label><span><SideChoice id="side" value={side} onChange={setSide} /></span>
                 <Button type="submit" disabled={open || saving || reading.length > 0}>Save design system</Button>
               </form>
             }

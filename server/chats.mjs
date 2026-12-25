@@ -11,15 +11,20 @@ import { CHATS, chatFile } from './accounts.mjs'
 import { describe } from './claude.mjs'
 import { notesFolder } from './machine.mjs'
 import { bringChat, sessionsFolder } from './project.mjs'
-import { COMMENTS, TASK_STEP, chatNotes } from './prompts.mjs'
+import { COMMENTS, HANDOFF, TASK_STEP, chatNotes } from './prompts.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
-import { NAMES, PROVIDERS, accountOf, accountsInUse, factoryFor, getConfig, listTasks, load, newId, save } from './store.mjs'
+import { NAMES, PROVIDERS, accountOf, factoryFor, getConfig, getTask, listTasks, load, newId, save } from './store.mjs'
 import { FILES, STOPPED, aboutChat, addedFrom, addedPicture, firstLine, firstWords, inside, itemsOf, pageRows, pageStart, pictureAt, readBytes, rowsSince } from './transcript.mjs'
 
 const TREES = path.join(HOME, 'worktrees')
 const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}$/
 const PROGRAMS = { 'claude-vscode': 'VS Code', 'claude-desktop': 'the Claude app' }
 const STATES = { busy: 'work', shell: 'work', idle: 'open', waiting: 'ask' }
+// What a chat in Normal mode runs with, so that an answer comes at once. It can read the project, and change nothing.
+const QUICK = { claude: { model: 'sonnet', effort: 'low', tools: 'Read,Grep,Glob', quick: true }, openai: { effort: 'low' }, google: { effort: 'low' } }
+// How long Claude stays for the next message of such a chat.
+// shortcut: every chat keeps its own Claude that long, cap how many when memory runs short
+const STAYS = 5 * 60_000
 
 const names = (dir) => {
   try {
@@ -46,14 +51,15 @@ const synced = (id) => {
   }
 }
 
-function openElsewhere() {
+// `ours` are the Claude programs that Orkovo itself keeps, which are not "somewhere else".
+function openElsewhere(ours) {
   const found = new Map()
   // Claude Code keeps one small file for every chat that is open now. The other files in that folder are its own, and stay unread.
   const files = claudeAccounts().map((account) => path.join(claudeDir(account), 'sessions')).flatMap((dir) => names(dir).filter((item) => /^\d+\.json$/.test(item)).map((item) => path.join(dir, item)))
   for (const target of files)
     try {
       const { pid, sessionId, cwd, entrypoint, status, statusUpdatedAt } = JSON.parse(fs.readFileSync(target, 'utf8'))
-      if (!alive(pid)) continue
+      if (ours.has(pid) || !alive(pid)) continue
       const since = Number(statusUpdatedAt) || 0
       // It comes back within a moment after Claude is done.
       found.set(sessionId, { cwd, where: PROGRAMS[entrypoint] ?? 'Terminal', state: STATES[status] ?? 'open', since, synced: synced(sessionId) || Date.now() - since < 3000 })
@@ -104,12 +110,13 @@ export function createChats({ runAI, factory, notify }) {
     } catch {}
 
   const saved = new Map() // chat id -> its file, for the pictures in it
+  const ours = new Set() // the process ids of the chats that run here
 
   // ---- which chats there are --------------------------------------------------
   function all() {
     const config = getConfig()
     const { projects } = config
-    const open = openElsewhere()
+    const open = openElsewhere(ours)
     const mine = load('chats', {})
     const runs = new Map(listTasks().flatMap((task) => task.runs.filter((run) => run.sessionId).map((run) => [run.chat ?? run.sessionId, { task, run }])))
     const chats = new Map()
@@ -122,6 +129,8 @@ export function createChats({ runAI, factory, notify }) {
       const away = own?.running ? null : open.get(id)
       const busy = run && ['running', 'waiting'].includes(run.status)
       const provider = own?.provider ?? (task ? providerOf(task, run.step) : mine[id]?.provider ?? 'claude')
+      // What is open somewhere else with an account that this side does not use is never written into.
+      const foreign = Boolean(away) && account !== accountOf(config, project.space)
       const title = task ? [task.title, run.title].filter((part, at, both) => part && both.indexOf(part) === at).join(': ') : seen?.title || mine[id]?.title || seen?.first
       if (!title || (!task && title.startsWith(TASK_STEP.slice(0, 40)))) return // empty, or a step of a task that was removed
       if (target) saved.set(id, target)
@@ -130,11 +139,13 @@ export function createChats({ runAI, factory, notify }) {
         where: own?.running || task || (mine[id] && !away) ? 'Orkovo' : away?.where ?? PROGRAMS[seen?.program] ?? 'Terminal',
         state: own?.running ? (own.question ? 'ask' : 'work') : busy ? (run.question ? 'ask' : 'work') : away?.state ?? 'done',
         at: new Date(stat?.mtimeMs ?? own.at).toISOString(),
-        ...(away?.synced && { synced: true }),
+        ...(away?.synced && !foreign && { synced: true }),
+        ...(foreign && { foreign: true }),
         ...(provider !== 'claude' && { provider }),
         ...(task && { task: { id: task.id, title: task.title } }),
+        ...(!task && mine[id]?.mode && { mode: mine[id].mode }),
         // Only for this file, the page never gets it.
-        inner: { provider, thread: mine[id]?.thread ?? run?.sessionId, target, size: stat?.size ?? 0, cwd, project, account, away, run: busy ? run : null, taskId: task?.id, brief: run?.title, copyOf: mine[id]?.copyOf, copiedAt: mine[id]?.at },
+        inner: { provider, thread: mine[id]?.thread ?? run?.sessionId, target, size: stat?.size ?? 0, cwd, project, account, away, foreign, run: busy ? run : null, taskId: task?.id, brief: run?.title, copyOf: mine[id]?.copyOf, copiedAt: mine[id]?.at, mode: task ? undefined : mine[id]?.mode, handed: mine[id]?.handed },
       })
     }
 
@@ -212,9 +223,18 @@ export function createChats({ runAI, factory, notify }) {
   }
 
   const settle = (chat, items) => {
-    const { brief, copyOf, copiedAt } = chat.inner
+    const { brief, copyOf, copiedAt, mode, handed } = chat.inner
     // The instructions for a step of a task are long, and not what the person wrote. Around a comment there are some too.
     const shown = items.map((item) => {
+      // The line that asks for the Factory is shown as what came of it.
+      const asked = mode === 'normal' && item.kind === 'claude' && item.text.match(HANDOFF)?.[1].trim()
+      if (asked) {
+        // The same work can be named twice. A line has a task only when one was made after it.
+        const made = handed?.find((one) => one.title === asked && one.at >= Date.parse(item.at))
+        const task = made && getTask(made.task)
+        const waits = task?.status === 'upcoming' ? { starts: true } : task?.steps.some((step) => step.kind === 'plan') && { plans: true }
+        return { kind: 'factory', at: item.at, text: asked, ...(task && { taskId: task.id, ...waits }) }
+      }
       if (item.kind !== 'me') return item
       if (item.text.startsWith(TASK_STEP)) return { ...item, text: [chat.task?.title, brief].filter((part, at, both) => part && both.indexOf(part) === at).join('\n') }
       const [, comments] = item.text.split(`${COMMENTS}\n`)
@@ -236,10 +256,12 @@ export function createChats({ runAI, factory, notify }) {
     const question = own?.running ? own.question && shownQuestion(own) : run?.question && { id: run.id, kind: run.question.kind, text: run.question.text, detail: run.question.detail, options: run.question.options.map((label) => ({ label })) }
     // What Claude is doing or asking now has its own place below the chat.
     const live = ['work', 'ask'].includes(chat.state)
-    const rows = page.rows.filter((row) => !(live && row.kind === 'step' && !row.done) && !(question && row.asks))
-    const version = `${start}-${page.end}-${rows.length}`
-    // What Claude is writing now, until it is in the saved chat.
-    const text = own?.running && !page.rows.slice(-8).some((row) => row.kind === 'claude' && same(row.text, own.text)) ? own.text : ''
+    const asking = (words) => chat.inner.mode === 'normal' && HANDOFF.test(words)
+    const rows = page.rows.filter((row) => !(live && ((row.kind === 'step' && !row.done) || (row.kind === 'claude' && asking(row.text)))) && !(question && row.asks))
+    const version = `${start}-${page.end}-${rows.length}-${chat.inner.handed?.length ?? 0}`
+    // What Claude is writing now, until it is in the saved chat. Not the line for the Factory, also while only a part of it is there.
+    const hidden = chat.inner.mode === 'normal' && own?.text && (asking(own.text) || 'FACTORY:'.startsWith(own.text.trim()))
+    const text = own?.running && !hidden && !page.rows.slice(-8).some((row) => row.kind === 'claude' && same(row.text, own.text)) ? own.text : ''
     // Until the chat goes on somewhere else.
     const problem = !own?.running && own?.problem && !(Date.parse(last?.at) > own.failedAt) ? own.problem : ''
     const { inner, ...rest } = chat
@@ -323,53 +345,95 @@ export function createChats({ runAI, factory, notify }) {
   }
 
   const know = (id, more) => save('chats', { ...load('chats', {}), [id]: { ...load('chats', {})[id], ...more } })
-  function notesFor(config, project, related) {
+  function notesFor(config, project, related, normal) {
     const design = designFor(project)
     fs.mkdirSync(file('briefs'), { recursive: true, mode: 0o700 })
-    const target = file(`briefs/${project.id}.md`)
-    fs.writeFileSync(target, chatNotes({ standards: standardsText(standardsFor(project)), design: design && designText(design), related, notes: notesFolder(config.obsidian, project) }), { mode: 0o600 })
+    const target = file(`briefs/${project.id}${normal ? '-normal' : ''}.md`)
+    fs.writeFileSync(target, chatNotes({ standards: standardsText(standardsFor(project)), design: design && designText(design), related, notes: notesFolder(config.spaces[project.space].obsidian, project), normal }), { mode: 0o600 })
     return target
   }
 
-  function launch(id, { provider = 'claude', thread, project, cwd, account: from, title, prompt, resume }) {
+  // Makes a task from a chat. It gets what was said there, so the person does not explain it again.
+  function makeTask(id, { title, work, message, approve }) {
+    const { target, size, project, handed } = must(id).inner
+    const said = (target ? pageRows(target, 0, size) : [])
+      .filter((row) => (row.kind === 'me' || row.kind === 'claude') && !HANDOFF.test(row.text))
+      .map((row) => `${row.kind === 'me' ? 'The person' : 'Claude'}: ${row.text}`)
+    const details = [message?.text, said.length && `The chat this came from:\n\n${said.join('\n\n').slice(-40_000)}`].filter(Boolean).join('\n\n')
+    const paths = [...new Set([...(load('chats', {})[id]?.paths ?? []), ...(message?.paths ?? [])])]
+    const task = factory.add({ projectId: project.id, title, work, details: withFiles(details, paths).whole, start: true }, { approve })
+    know(id, { handed: [...(handed ?? []), { title, task: task.id, at: Date.now() }] })
+    return task
+  }
+  // An answer of a Normal chat is complete. When it says that this is work, the work goes to the Factory, unless the person
+  // chose to stay in Normal: then the page offers it.
+  function handOver(id, own, answer) {
+    const title = own.mode === 'normal' && !own.stay && !own.stopped && answer.match(HANDOFF)?.[1].trim()
+    if (!title) return
+    try {
+      makeTask(id, { title, work: own.work, approve: true })
+    } catch (error) {
+      console.error(new Date().toISOString(), 'A chat could not be handed to the Factory:', error.message)
+    }
+  }
+  // Lets go of a Claude that waits for a next message.
+  const drop = (own) => ((own.warm = false), own.stop())
+  // Whether another program wrote in the chat since the last answer here.
+  const wentOn = ({ target, size }, since) => Boolean(target) && pageRows(target, pageStart(target, size), size).some((row) => Date.parse(row.at) > since + 1000)
+
+  function launch(id, { provider = 'claude', thread, project, cwd, title, prompt, resume, mode, stay, work }) {
     if (!cwd || !fs.existsSync(cwd)) throw new Error('The folder this chat worked in is gone, so it cannot go on.')
     const config = getConfig()
-    // A chat stays with the account it was started with, so it is still one chat in an editor too. Unless the person signed out of that one.
-    const account = from !== undefined && ['', ...accountsInUse(config, provider)].includes(from) ? from : accountOf(config, project.space, provider)
+    // Always the account of the project's side, also for a chat that began with another one.
+    const account = accountOf(config, project.space, provider)
     const claudes = provider === 'claude'
     if (resume && claudes) bringChat(resume, cwd, account)
     const related = relatedTo(config, project)
-    const notes = notesFolder(config.obsidian, project)
+    const notes = notesFolder(config.spaces[project.space].obsidian, project)
     fs.mkdirSync(FILES_DIR, { recursive: true, mode: 0o700 })
-    const brief = notesFor(config, project, related)
-    const own = { running: true, provider, project, cwd, account, title, at: Date.now(), text: '', question: null, late: [] }
+    const normal = mode === 'normal'
+    const brief = notesFor(config, project, related, normal)
+    const own = { running: true, provider, project, cwd, account, title, mode, stay, work, at: Date.now(), text: '', question: null, late: [] }
     here.set(id, own)
     let asking = Promise.resolve() // one question at a time, even when Claude asks for several things at once
-    const { done, say, stop, interrupt } = runAI({
+    const { done, say, stop, interrupt, pid } = runAI({
       provider, cwd, prompt,
       ...(claudes ? { resume, fork: Boolean(resume && resume !== id), session: resume === id ? undefined : id, notes: brief }
         // These give a chat a name of their own, so Orkovo keeps that with it.
         : { ...forOthers(config, project, related), account, resume: load('chats', {})[id]?.thread ?? thread, brief: fs.readFileSync(brief, 'utf8'), record: () => chatFile(project.id, id), onSession: (thread) => know(id, { thread }) }),
-      permissionMode: factoryFor(config, project).permissions,
+      permissionMode: normal ? 'dontAsk' : factoryFor(config, project).permissions,
+      ...(normal && QUICK[provider]),
+      ...(normal && claudes && {
+        keep: STAYS,
+        onTurn: (answer) => {
+          Object.assign(own, { running: false, warm: true, turned: Date.now() })
+          handOver(id, own, answer)
+        },
+      }),
       deny: fences(config, project, related),
       addDirs: [FILES_DIR, ...related.map((item) => item.path), ...(notes ? [notes] : [])],
-      env: { ...(config.claudeAi && CLAUDE_AI), ...accountEnv(account) },
-      onText: (text) => (own.text = text),
-      onAsk: (request) => (asking = asking.then(() => new Promise((resolve) => {
+      env: { ...(!normal && config.spaces[project.space].claudeAi && CLAUDE_AI), ...accountEnv(account) },
+      // Words mean that it is at work, also when it just looked done.
+      onText: (text) => Object.assign(own, { text, ...(own.warm && { warm: false, running: true }) }),
+      // Normal mode changes nothing, so there is nothing to ask.
+      onAsk: normal ? undefined : (request) => (asking = asking.then(() => new Promise((resolve) => {
         if (own.stopped || !own.running) return resolve(false)
         Object.assign(own, { question: questionFor(request, cwd, NAMES[provider]), reply: resolve })
         notify('Your answer is needed', title)
       }))),
     })
     Object.assign(own, { say, stop, interrupt })
-    done.catch((error) => {
+    if (pid) ours.add(pid)
+    // Claude gives each answer to onTurn. The others are done with the one answer.
+    done.then(() => claudes || handOver(id, own, own.text)).catch((error) => {
       if (own.stopped) return
       Object.assign(own, { problem: error.message, failedAt: Date.now() })
       console.error(new Date().toISOString(), 'A chat stopped:', error.message)
     }).finally(() => {
-      Object.assign(own, { running: false, question: null })
+      ours.delete(pid)
+      Object.assign(own, { running: false, warm: false, question: null })
       if (!own.late.length || own.stopped) return
-      launch(id, { provider, thread, project, cwd, account, title, prompt: own.late.join('\n\n'), resume: id })
+      launch(id, { provider, thread, project, cwd, title, prompt: own.late.join('\n\n'), resume: id, mode, stay: own.stay, work: own.work })
     })
   }
 
@@ -400,8 +464,9 @@ export function createChats({ runAI, factory, notify }) {
       const id = randomUUID()
       const title = firstLine(message.text, 60)
       const provider = PROVIDERS.includes(body.provider) ? body.provider : getConfig().spaces[project.space].provider
-      launch(id, { provider, project, cwd: project.path, title, prompt: message.whole })
-      know(id, { title, ...(provider !== 'claude' && { provider }) })
+      const mode = body.mode === 'normal' ? 'normal' : undefined
+      launch(id, { provider, project, cwd: project.path, title, prompt: message.whole, mode, stay: body.stay === true, work: body.work })
+      know(id, { title, ...(provider !== 'claude' && { provider }), ...(mode && { mode, paths: message.paths }) })
       remember(id, message)
       return { id }
     },
@@ -410,10 +475,15 @@ export function createChats({ runAI, factory, notify }) {
     send(id, body) {
       const chat = must(id)
       const own = here.get(id)
-      const { provider, thread, away, run, taskId, project, cwd, account } = chat.inner
+      const { provider, thread, away, foreign, run, taskId, project, cwd, mode } = chat.inner
       const question = own?.running ? own.question && shownQuestion(own) : run?.question && { id: run.id }
       if (body.question && body.question !== question?.id) throw new Error('That question has already been answered.')
       const message = body.lost ? lostOf(id) : messageFrom(body)
+      const how = { stay: body.stay === true, work: body.work }
+      if (mode === 'normal' && message.paths.length) know(id, { paths: [...(load('chats', {})[id]?.paths ?? []), ...message.paths] })
+      // A Claude that waits is of no use once the chat went on somewhere else, or the project's side uses another account.
+      const kept = Boolean(own?.warm) && !away && own.account === accountOf(getConfig(), project.space, provider) && !wentOn(chat.inner, own.turned)
+      if (own?.warm && !kept) drop(own)
       let next = id
       if (own?.running) {
         if (question) answer(id, own, message.whole)
@@ -425,7 +495,7 @@ export function createChats({ runAI, factory, notify }) {
       } else if (run) {
         factory.say(run.id, message.whole)
         remember(id, message)
-      } else if (away && (away.state !== 'open' || away.synced)) {
+      } else if (away && !foreign && (away.state !== 'open' || away.synced)) {
         if (!away.synced && !joinsChats()) throw new Error(`Claude is working on this in ${away.where}, where Orkovo can not write yet. Wait until it is done, or write there.`)
         fs.mkdirSync(WAITING, { recursive: true, mode: 0o700 })
         const target = path.join(WAITING, `${id}.${Date.now()}.json`)
@@ -433,11 +503,14 @@ export function createChats({ runAI, factory, notify }) {
         // The name comes last, so nobody reads half a message.
         fs.writeFileSync(`${target}.new`, JSON.stringify({ text: message.whole, at: Date.now(), message }), { mode: 0o600 })
         fs.renameSync(`${target}.new`, target)
+      } else if (kept && own.say(message.whole)) {
+        Object.assign(own, how, { running: true, warm: false, stopped: false, problem: '', text: '', at: Date.now() })
+        remember(id, message)
       } else {
         // Two programs in one chat would mix up its history. So a chat that is open somewhere else, without message.mjs, goes on in a copy.
         if (away) next = randomUUID()
-        launch(next, { provider, thread, project, cwd, account, title: chat.title, prompt: message.whole, resume: id })
-        know(next, { title: chat.title, ...(away && { copyOf: away.where, at: Date.now() }) })
+        launch(next, { provider, thread, project, cwd, title: chat.title, prompt: message.whole, resume: id, mode, ...how })
+        know(next, { title: chat.title, ...(mode && { mode }), ...(away && { copyOf: away.where, at: Date.now() }) })
         remember(next, message)
       }
       if (body.lost) engine.forget(id)
@@ -460,16 +533,31 @@ export function createChats({ runAI, factory, notify }) {
     // A message that never reached Claude, and that the person lets go.
     forget: (id) => void sent.set(id, (sent.get(id) ?? []).filter((message) => !message.lost)),
 
+    // From a Normal chat to the Factory: what an answer asked for, or what the person typed there in Factory mode.
+    toFactory(id, body) {
+      const { mode, project } = must(id).inner
+      if (mode !== 'normal') throw new Error('Only a chat in Normal mode can be made into a task.')
+      const message = String(body.text ?? '').trim() || body.files?.length ? messageFrom(body) : undefined
+      const title = message ? firstLine(message.text, 80) : String(body.title ?? '').trim()
+      if (!title) throw new Error('Say what you want done.')
+      // Unless the person chose the Factory by hand, the plan waits for their OK.
+      return { id: makeTask(id, { title, work: body.work, message, approve: !message || body.auto === true }).id, projectId: project.id }
+    },
+    /** Lets go of every Claude that waits for a next message, as after a sign-in or a change of settings. */
+    endWaiting() {
+      for (const own of here.values()) if (own.warm) drop(own)
+    },
+
     /** A text for a task, with the added files kept and named under it. */
     keep: ({ text = '', files }) => withFiles(String(text), keepFiles(files)).whole,
 
     busy: () => [...here.values()].filter((own) => own.running).length,
     busyIn: (projectId) => [...here.values()].filter((own) => own.running && own.project.id === projectId).length,
     stopIn(projectId) {
-      for (const [id, own] of here) if (own.running && own.project.id === projectId) engine.stop(id)
+      for (const [id, own] of here) if (own.project.id === projectId) own.running ? engine.stop(id) : own.warm && drop(own)
     },
     stopAll() {
-      for (const own of here.values()) if (own.running) own.stop()
+      for (const own of here.values()) if (own.running || own.warm) own.stop()
     },
   }
   return engine

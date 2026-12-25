@@ -6,7 +6,7 @@ import { AiSelect, AiTile } from '@/components/ai'
 import { Fold, LineRow, Pick, Quiet, SmallHead, useClock, Word } from '@/components/bits'
 import { CodeBox, Diff, difference, type DiffFile } from '@/components/code'
 import { Markdown } from '@/components/markdown'
-import { MessageBox, QuietTrigger } from '@/components/message-box'
+import { begin, MessageBox, QuietTrigger } from '@/components/message-box'
 import { Bar, Page } from '@/components/page'
 import { Did, FilesRow, Foot, Log, Mine, NowLine, SideButton, Split, useEnd, useSide } from '@/components/story'
 import { Button } from '@/components/ui/button'
@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/
 import { Spinner } from '@/components/ui/spinner'
 import { Links, Pictures, Viewer, thingsAt, type Shown } from '@/components/viewer'
 import { go, request, useStore, type Chat, type ChatItem, type ChatQuestion, type ChatState, type OpenChat, type Provider } from '@/lib/api'
-import { aiName, clock, plural, type Tone } from '@/lib/format'
+import { aiName, clock, guessWork, plural, type Tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const STATE: Record<ChatState, [string, Tone]> = { ask: ['Needs your answer', 'amber'], work: ['Working', 'blue'], open: ['Nothing running', 'plain'], stop: ['Stopped', 'plain'], done: ['Finished', 'green'] }
@@ -118,7 +118,7 @@ function ChatRow({ chat }: { chat: Chat }) {
 }
 
 function NewChat({ wanted }: { wanted?: string }) {
-  const { state, space, here, projects } = useStore()
+  const { state, space, here, projects, send } = useStore()
   const [provider, setProvider] = useState<Provider>(state.spaces[space].provider)
   const name = aiName(provider)
   const [chosen, setChosen] = useState('')
@@ -129,22 +129,19 @@ function NewChat({ wanted }: { wanted?: string }) {
       <Bar title="New chat" trail={TRAIL} />
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
         <h2 className="text-2xl font-semibold tracking-tight">What should {name} do?</h2>
-        <p className="max-w-[46ch] text-sm text-muted-foreground">It works in the project folder and already knows its context, standards and design system.</p>
+        <p className="max-w-[46ch] text-sm text-muted-foreground">It already knows the project’s context, standards and design system.</p>
       </div>
       <Foot>
         <MessageBox
-          id="new chat" label={`Message ${name}`} placeholder={`Message ${name}`} hint={`Uses your own ${name} plan.`} project={project}
+          id="new chat" label={`Message ${name}`} placeholder="Ask anything, or say what to make" project={project}
           left={(
             <Select value={project.id} onValueChange={setChosen}>
               <QuietTrigger aria-label="Project for the new chat"><SelectValue /></QuietTrigger>
               <SelectContent>{here.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent>
             </Select>
           )}
-          right={<AiSelect quiet label="Who you chat with" value={provider} onChange={setProvider} />}
-          onSend={async (message) => {
-            const { id } = await request<{ id: string }>('POST', '/chats', { project: project.id, provider, ...message })
-            go(`/chats/${id}`)
-          }}
+          modes={{ normal: <AiSelect quiet label="Who you chat with" value={provider} onChange={setProvider} /> }}
+          onSend={(message) => begin(message, { project: project.id, provider, send })}
         />
       </Foot>
     </>
@@ -199,6 +196,14 @@ function Conversation({ chat, again }: { chat: OpenChat; again: () => Promise<vo
 
   const changes = useMemo(() => changesOf([...(older?.items ?? []), ...chat.items]), [older, chat.items])
   const see = () => side.show('changes')
+  // From a Normal chat to the Factory: what Claude said is work, or what was typed here in Factory mode.
+  const toFactory = (body: { text?: string; title?: string }) => request<{ id: string }>('POST', `/chats/${chat.id}/factory`, { ...body, work: guessWork(body.text ?? body.title ?? '') ?? 'code' })
+  const doIt = (title: string) => press(async () => {
+    await toFactory({ title })
+    await again()
+  })
+  // Elsewhere, the chat can do what that program lets it do, so there is no Normal to offer.
+  const modes = chat.mode && !away ? {} : undefined
 
   return (
     <>
@@ -224,8 +229,8 @@ function Conversation({ chat, again }: { chat: OpenChat; again: () => Promise<vo
           }}
         >
           {from > 0 && <Button variant="ghost" size="sm" disabled={busy} className="self-center text-muted-foreground" onClick={() => press(showEarlier)}>Show earlier messages</Button>}
-          {older?.items.map((item, at) => <Item key={`${at - older.items.length}`} item={item} name={name} onSee={see} />)}
-          {chat.items.map((item, at) => <Item key={at} item={item} name={name} onSee={see} />)}
+          {older?.items.map((item, at) => <Item key={`${at - older.items.length}`} item={item} name={name} onSee={see} onFactory={doIt} />)}
+          {chat.items.map((item, at) => <Item key={at} item={item} name={name} onSee={see} onFactory={doIt} />)}
           {chat.text && <div aria-live="off"><Markdown text={chat.text} /></div>}
           {chat.waiting.map((message, at) => <Mine key={at} {...message} under={message.lost || !chat.items.length ? '' : chat.state === 'open' ? 'On its way' : `${name} reads this ${nextRead}`} />)}
           {chat.waiting.some((message) => message.lost) && (
@@ -244,11 +249,16 @@ function Conversation({ chat, again }: { chat: OpenChat; again: () => Promise<vo
         <Foot>
       <MessageBox
         id={chat.id} label={`Message ${name}`} project={chat.projectId ? { id: chat.projectId, name: chat.project } : undefined}
-        placeholder={chat.question ? `Type your own answer, or tell ${name} something else` : `Message ${name}`}
-        hint={(live || chat.state === 'open') && away && !chat.synced && !state.joinChats
+        placeholder={chat.question ? `Type your own answer, or tell ${name} something else` : `Message ${name}`} modes={modes} start="normal"
+        hint={chat.state === 'open' && chat.foreign ? `Open in ${where} with an account that this side does not use, so sending from here carries on in a copy.`
+            : (live || chat.state === 'open') && away && !chat.synced && !state.joinChats
           ? <>{live ? `Claude is working in ${where}. When it is done, you can carry on here in a copy.` : `Open in ${where}, so sending from here carries on in a copy.`} <a href="#/settings/computer" className="underline underline-offset-4 hover:text-foreground">Keep one chat instead</a></>
-          : live ? `${away ? `Open in ${where}. ` : ''}${name} reads your message ${nextRead}.` : chat.state === 'open' ? (chat.synced ? `Open in ${where}. Your message goes into the same chat.` : `Open in ${where} since before you let Orkovo write there, so sending from here carries on in a copy. Reopen it there to keep one chat.`) : chat.state === 'stop' ? 'Stopped. Send a message to carry on.' : 'Send a message to carry on with this chat.'}
-        onSend={(message) => post('send', { ...message, question: chat.question?.id })}
+          : live ? `${away ? `Open in ${where}. ` : ''}${name} reads your message ${nextRead}.` : chat.state === 'open' ? (chat.synced ? `Open in ${where}. Your message goes into the same chat.` : `Open in ${where} since before you let Orkovo write there, so sending from here carries on in a copy. Reopen it there to keep one chat.`) : chat.state === 'stop' ? 'Stopped. Send a message to carry on.' : modes ? undefined : 'Send a message to carry on with this chat.'}
+        onSend={async (message) => {
+          if (message.mode !== 'factory') return post('send', { ...message, work: guessWork(message.text) ?? 'code', question: chat.question?.id })
+          const { id } = await toFactory(message)
+          go(`/tasks/${id}`)
+        }}
       />
         </Foot>
       </Split>
@@ -257,9 +267,15 @@ function Conversation({ chat, again }: { chat: OpenChat; again: () => Promise<vo
   )
 }
 
-const Item = memo(function Item({ item, name, onSee }: { item: ChatItem; name: string; onSee: () => void }) {
+const Item = memo(function Item({ item, name, onSee, onFactory }: { item: ChatItem; name: string; onSee: () => void; onFactory: (title: string) => void }) {
   if (item.kind === 'me') return <Mine {...item} under={item.read ? `Read by ${name}` : ''} />
   if (item.kind === 'claude') return <div><span className="sr-only">{name}: </span><Markdown text={item.text} /></div>
+  if (item.kind === 'factory') return (
+    <div className="flex flex-col items-center gap-2 text-center text-[13px] text-muted-foreground">
+      <p className="wrap-anywhere">{!item.taskId ? `This is work for the Factory: “${item.text}”. Normal changes nothing.` : item.starts ? 'Added to Factory. Nothing is done until you start it.' : item.plans ? 'Started in Factory. Nothing is built until you say OK to the plan.' : 'Started in Factory.'}</p>
+      {item.taskId ? <Button asChild variant="outline" size="sm"><a href={`#/tasks/${item.taskId}`}>Open the task</a></Button> : <Button variant="outline" size="sm" onClick={() => onFactory(item.text)}>Do it in Factory</Button>}
+    </div>
+  )
   if (item.kind === 'note') return <p className={cn('self-center text-center text-[13px] wrap-anywhere', item.bad ? 'text-tone-red-fg' : 'text-muted-foreground')}>{item.text}</p>
   return (
     <>

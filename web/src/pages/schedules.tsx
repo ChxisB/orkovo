@@ -21,6 +21,8 @@ export default function SchedulesPage() {
   const ids = new Set(projects.map((project) => project.id))
   const shown = state.schedules.filter((item) => !item.projectId || ids.has(item.projectId))
   const { cloud } = state
+  const { claudeAi, account } = state.spaces[space]
+  const theirs = cloud.items.filter((item) => (item.account ?? '') === account)
 
   return (
     <Page title="Schedules" about="Let Orkovo remind you of something, or start a task at a set time." className="max-w-[860px]" actions={<Button variant="outline" size="sm" onClick={() => setAdding(true)}><PlusIcon />New schedule</Button>}>
@@ -45,10 +47,10 @@ export default function SchedulesPage() {
       <Section
         title="From claude.ai"
         about="These run in the cloud, also when this computer is off."
-        action={state.claudeAi && <span className="flex items-center gap-3"><span role="status" className="text-[13px] text-muted-foreground">{syncing ? 'Asking Claude' : cloud.syncedAt ? `Synced ${ago(cloud.syncedAt)}` : 'Not synced yet'}</span><Button variant="ghost" size="sm" disabled={syncing} onClick={async () => { setSyncing(true); await send('POST', '/cloud/sync'); setSyncing(false) }}>{syncing ? <Spinner /> : <RefreshCwIcon />}Sync</Button></span>}
+        action={claudeAi && <span className="flex items-center gap-3"><span role="status" className="text-[13px] text-muted-foreground">{syncing ? 'Asking Claude' : cloud.syncedAt ? `Synced ${ago(cloud.syncedAt)}` : 'Not synced yet'}</span><Button variant="ghost" size="sm" disabled={syncing} onClick={async () => { setSyncing(true); await send('POST', '/cloud/sync'); setSyncing(false) }}>{syncing ? <Spinner /> : <RefreshCwIcon />}Sync</Button></span>}
       >
-        {!state.claudeAi ? <Nothing>Not connected. <a className="underline underline-offset-4" href="#/settings/computer">Connect claude.ai in Settings</a> to see them here.</Nothing> : cloud.items.length ? (
-          <Rows>{cloud.items.map((item) => <Row key={item.id}><div className="min-w-0 flex-1"><h3 className="font-medium wrap-anywhere">{item.title}</h3>{item.days && <p className="mt-0.5 text-[13px] text-muted-foreground">{repeats(item.days)}, {item.time}</p>}</div><span className="text-[13px] text-muted-foreground">{item.on ? `Next ${when(item.next)}` : 'Off'}</span></Row>)}</Rows>
+        {!claudeAi ? <Nothing>Not connected. <a className="underline underline-offset-4" href="#/settings">Connect claude.ai in Settings</a> to see them here.</Nothing> : theirs.length ? (
+          <Rows>{theirs.map((item) => <Row key={item.id}><div className="min-w-0 flex-1"><h3 className="font-medium wrap-anywhere">{item.title}</h3>{item.days && <p className="mt-0.5 text-[13px] text-muted-foreground">{repeats(item.days)}, {item.time}</p>}</div><span className="text-[13px] text-muted-foreground">{item.on ? `Next ${when(item.next)}` : 'Off'}</span></Row>)}</Rows>
         ) : <Nothing>{cloud.syncedAt ? 'You have no cloud schedules.' : 'Press Sync to bring them in. Claude looks them up with your plan.'}</Nothing>}
       </Section>
     </Page>

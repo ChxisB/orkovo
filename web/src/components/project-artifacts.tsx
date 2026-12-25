@@ -21,10 +21,11 @@ export function ProjectArtifacts({ project }: { project: Project }) {
   const { state } = useStore()
   const [picked, setPicked] = useState('')
   const [linking, setLinking] = useState(false)
+  const { claudeAi } = state.spaces[project.space]
   const mine = artifactsOf(state, project)
   const uses = (item: Artifact) => state.tasks.filter((task) => task.projectId === project.id && task.artifacts.some(({ url }) => url === item.url)).length
   const now = mine.find((item) => item.slug === picked)
-  const link = state.claudeAi && <Button size="sm" variant={mine.length ? 'outline' : 'default'} onClick={() => setLinking(true)}><LinkIcon />Link an artifact</Button>
+  const link = claudeAi && <Button size="sm" variant={mine.length ? 'outline' : 'default'} onClick={() => setLinking(true)}><LinkIcon />Link an artifact</Button>
 
   return (
     <>
@@ -38,7 +39,7 @@ export function ProjectArtifacts({ project }: { project: Project }) {
         </>
       ) : (
         <Section title="No artifacts yet" about="Link the designs, docs and slides from claude.ai that belong to this project. What Claude makes there for this project is added by itself." action={link}>
-          {!state.claudeAi && <Nothing><a className="underline underline-offset-4" href="#/settings/computer">Connect claude.ai in Settings</a> first.</Nothing>}
+          {!claudeAi && <Nothing><a className="underline underline-offset-4" href="#/settings">Connect claude.ai in Settings</a> first.</Nothing>}
         </Section>
       )}
       {now && <Details item={now} project={project} onClose={() => setPicked('')} />}

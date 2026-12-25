@@ -57,7 +57,8 @@ the question waits on one page.
 | Where is my data? | On your computer, in [`~/.orkovo`](#how-it-works) |
 | Can I change how the work is done? | Yes. [Add, change and repeat steps](#the-factory), for every project or for one |
 | Can I watch it try out the work? | Yes. The [live view](#live-view) shows the website, phone app, API or document while it is checked, and you can take over |
-| Can I use two accounts? | Yes. [One for work and one for personal projects](#work-and-personal), with Claude and OpenAI |
+| Can I keep work and my own projects apart? | Yes. [Work and Personal each have their own](#work-and-personal) accounts and settings, and share none |
+| Can I just ask something? | Yes. [Press Tab for Normal or Factory](#normal-and-factory) |
 | Can I see a change before it is built? | Yes. A [flow map](#flow-maps) shows how it works now and how it will work |
 | Can I see and steer my chats? | Yes. Every Claude Code chat in your projects is [in one list](#chats) |
 | Can it work through a list by itself? | Yes. Put tasks in [a plan](#plans) and let the plan run |
@@ -141,7 +142,8 @@ Every task goes through the same steps. A step that finds a problem sends the
 work back, so it is fixed and checked again.
 
 A greeting or a simple question is not work: you get an answer, and no other step
-runs. Ask for something to be made or changed and the factory starts.
+runs. Ask for something to be made or changed and the factory starts. With
+[Normal](#normal-and-factory), an answer comes sooner.
 
 <p align="center">
   <picture>
@@ -309,6 +311,28 @@ become a plan.
 - If signing in does not work, your company may have switched off this way of
   connecting. An Atlassian admin can allow it.
 
+### Normal and Factory
+
+The message box on Home, in Chats and in a chat is on **Normal** or **Factory**.
+Press **Tab**, or the button in the box, to change.
+
+| | What it does |
+| --- | --- |
+| **Normal** | Answers straight away. It reads the project and changes nothing |
+| **Factory** | Plans, asks you, then builds and checks |
+
+- **It switches by itself.** Write “Can we plan a sign-up page?” or “Fix the
+  total” and the box goes to Factory. A task started that way waits for your OK
+  before anything is built. Press Tab to stay in Normal. This reads English only.
+- **Normal hands work over.** When you ask it to make or change something, it
+  gives that to the factory. If you chose Normal with Tab, it offers
+  **Do it in Factory** instead.
+- **Normal is made to be quick.** Claude answers with Sonnet at low effort, and
+  leaves out your Claude Code hooks and connected services. Commands you denied
+  stay denied. After an answer it waits 5 minutes for your next message.
+- **On the keyboard**, press Escape and then Tab, or Shift and Tab, to leave the
+  box.
+
 ### Add things to a message
 
 Press **+** in any message box to add pictures or documents, or to name a file of
@@ -355,8 +379,8 @@ another AI go on. A chat does not carry on by itself.
 
 ### Good to know
 
-- **Google has one account for both sides**, because Antigravity keeps one sign-in
-  on a computer.
+- **Google works on one side only**, because Antigravity keeps one sign-in on a
+  computer.
 - **OpenAI can read more.** Codex only writes in the folders you allow, but Orkovo
   cannot stop it from reading other folders. It is told not to.
 - **Always Claude:** reading in your standards and design systems, cleaning up
@@ -369,20 +393,27 @@ one of them and switch with the menu at the top left. Home, Tasks, Chats and the
 list of projects then show only that side. If something on the other side
 needs you, the menu says so.
 
-Each side has its own settings, with its own factory, limits and
-[AI accounts](#claude-openai-and-google). At first both use the accounts that
-Claude Code and Codex use on your computer. To give one side its own account,
-switch to it, open Settings and press **Use another account**. The sign-in page of
-Claude or OpenAI opens in your browser. Orkovo never sees your password.
+Nothing is shared between the two. Each side has its own factory, limits,
+[AI accounts](#claude-openai-and-google), claude.ai connection, Obsidian vault,
+Jira, standards and design systems.
+
+**The two sides never use the same Claude, OpenAI or Google account.** The
+account that Claude Code or Codex is signed in with on your computer belongs to
+one side, **Work** at first. For the other side, switch to it, open Settings and
+press **Sign in**. The sign-in page opens in your browser, and Orkovo never sees
+your password. If you choose the account that the other side has, Orkovo does not
+keep it. If the page chooses it by itself, sign out on that website in your
+browser first. Accounts are told apart by their email address, so one email with
+two plans counts as one account.
 
 - **Move a project** to the other side with the Work or Personal button at the top
-  of its page.
-- **Nothing is shared by itself.** Projects on different sides start with no
-  access to each other, also when they have the same tag.
-- **Chats stay where they began.** An old chat goes on with the account it was
-  started with. When a task goes on with the other account, its chat is copied
-  there.
-- **Standards, design systems, Obsidian and claude.ai** count for both sides.
+  of its page. Its notes folder, design system and Jira link stay behind.
+- **Projects do not see across.** A project starts with no access to one on the
+  other side, also when they have the same tag.
+- **Chats follow the project.** A chat that began with another account goes on as
+  a copy, with the account of its project's side.
+- **This computer** has what counts for both: starting when you log in, writing in
+  chats of other programs, and cleaning up storage.
 
 <details>
 <summary><b>Using the second account in VS Code or a terminal</b></summary>
@@ -398,7 +429,7 @@ CLAUDE_CONFIG_DIR=~/.orkovo/accounts/personal claude
 ```
 
 If no page opens when you sign in, press **Cancel**, run this, and then press
-**Use another account** again:
+**Sign in** again:
 
 ```bash
 CLAUDE_CONFIG_DIR=~/.orkovo/accounts/personal claude auth login
@@ -422,7 +453,7 @@ press a box to see its code.
 ## Chats
 
 Every Claude Code chat in your projects is in one list, with the live ones on
-top. Open one to read along, tell Claude something while it works, or carry on
+top. A new chat starts in [Normal or Factory](#normal-and-factory). Open one to read along, tell Claude something while it works, or carry on
 with an old one. Chats with OpenAI and Google that you start in Orkovo are in the
 same list.
 
@@ -515,8 +546,8 @@ The projects in these pictures are made up.
 
 In Settings, import .md, .html, .txt, .doc or .docx files, or add a row by hand.
 The old Word format, .doc, only works on a Mac. Claude sorts what it reads into
-kinds and tags, and you check the rows before they are saved. Every project
-reads them, unless you switch a kind off on its Context page.
+kinds and tags, and you check the rows before they are saved. Every project of
+that side reads them, unless you switch a kind off on its Context page.
 
 </details>
 
@@ -584,7 +615,8 @@ You choose what goes.
 <br>
 
 If it is installed, Orkovo finds your vaults. Otherwise choose the vault folder
-in Settings.
+in Settings. Work and Personal each choose their own, and cannot use the same
+one.
 
 </details>
 

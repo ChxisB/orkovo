@@ -1,7 +1,8 @@
 // Reminders and planned tasks. They run while the Orkovo server is up.
 import { HOME, accountEnv } from './home.mjs'
-import { accountsInUse, getConfig, load, newId, save as store } from './store.mjs'
+import { accountOf, getConfig, load, newId, save as store } from './store.mjs'
 import { runClaude } from './claude.mjs'
+import { claudeAiSides } from './designs.mjs'
 
 export const getSchedules = () => load('schedules', [])
 const save = (schedules) => store('schedules', schedules)
@@ -79,7 +80,9 @@ export const getCloud = () => load('cloud', { items: [], syncedAt: null })
 
 // Cloud schedules can only be read by Claude itself, so ask it for the list and keep the raw answer.
 export async function syncCloud() {
-  const lists = await Promise.all(accountsInUse(getConfig()).map(readCloud))
+  // A side that is switched off or not signed in has none.
+  const sides = await claudeAiSides()
+  const lists = await Promise.all(sides.map((space) => readCloud(accountOf(getConfig(), space))))
   const cloud = { syncedAt: new Date().toISOString(), items: lists.flat() }
   store('cloud', cloud)
   return cloud

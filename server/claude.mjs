@@ -108,8 +108,10 @@ export function describe(name, input = {}) {
 // `tools` limits the built-in tools. With an empty list, connected services are left out too: Claude can only answer.
 // With `onResult`, what it gives back is the next message in the same session. That saves starting Claude again.
 // With `onAsk`, Claude waits for the person when it needs permission. Without it, whatever needs permission is refused.
+// With `quick`, it starts fast: no hooks and no connected services.
+// With `keep`, it stays that many milliseconds after an answer, so a next message starts at once. `onTurn` gets each answer.
 // With `onText`, what Claude writes comes in while it is still writing.
-export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, agent, model, effort, schema, permissionMode, service, tools, allow = [], deny, addDirs, env, onSession, onActivity, onToolResult, onResult, onAsk }) {
+export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, agent, model, effort, schema, permissionMode, service, tools, allow = [], deny, addDirs, env, quick, keep, onTurn, onSession, onActivity, onToolResult, onResult, onAsk }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--permission-mode', permissionMode]
   args.push('--permission-prompts', ...(onAsk ? ['host', '--permission-prompt-tool', 'stdio'] : ['none']))
   if (resume) args.push('--resume', resume)
@@ -122,13 +124,13 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
   if (effort) args.push('--effort', nearest(effort))
   if (schema) args.push('--json-schema', JSON.stringify(schema))
   if (tools !== undefined) args.push('--tools', tools)
-  if (tools === '') args.push('--strict-mcp-config')
+  if (tools === '' || quick) args.push('--strict-mcp-config')
   // One of Orkovo's own, for this run only.
   if (service) args.push('--mcp-config', JSON.stringify({ mcpServers: { [service.name]: { type: 'http', url: service.url } } }))
   const free = [...allow, ...(service ? [`mcp__${service.name}`] : [])]
   if (free.length) args.push('--allowedTools', free.join(','))
   // As JSON, because a folder name can hold a comma or a space.
-  if (deny) args.push('--settings', JSON.stringify({ permissions: { deny } }))
+  if (deny || quick) args.push('--settings', JSON.stringify({ ...(deny && { permissions: { deny } }), ...(quick && { disableAllHooks: true }) }))
   for (const dir of addDirs ?? []) args.push('--add-dir', dir)
 
   const child = spawn(BIN, [...FIRST, ...args], {
@@ -140,7 +142,14 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
   // Over stdin, so a prompt can never be read as a command option.
   child.stdin.on('error', () => {})
   const tell = (message) => child.stdin.write(JSON.stringify(message) + '\n')
-  const say = (content) => tell({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: '' })
+  const stays = Boolean(keep)
+  let idle // ends it when no next message comes
+  let owed = false // a message that has no answer yet
+  const say = (content) => {
+    clearTimeout(idle)
+    owed = true
+    tell({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: '' })
+  }
   say(prompt)
 
   async function ask({ request_id, request }) {
@@ -181,9 +190,13 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
     if (event.type === 'result') {
       // A message that comes in at the very end gives a second result, which may leave out what the first one had.
       final = { ...event, structured_output: event.structured_output ?? final?.structured_output }
+      owed = false
       const more = !event.is_error && onResult?.()
       if (more) say(more)
-      else child.stdin.end()
+      else if (keep && !event.is_error) {
+        idle = setTimeout(() => child.stdin.end(), keep)
+        onTurn?.(String(event.result ?? ''))
+      } else child.stdin.end()
     }
     const blocks = Array.isArray(event.message?.content) ? event.message.content : []
     for (const block of blocks) {
@@ -204,7 +217,8 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
       reject(new Error(error.code === 'ENOENT' ? 'Claude or the project folder could not be found on this computer.' : error.message)),
     )
     child.on('close', (code) => {
-      if (!final) return reject(new Error(errors.trim() || `Claude stopped before finishing (code ${code}).`))
+      clearTimeout(idle)
+      if (!final || (stays && owed)) return reject(new Error(errors.trim() || `Claude stopped before finishing (code ${code}).`))
       if (final.is_error) {
         const why = String(final.result || final.subtype || 'Claude reported an error.').slice(0, 1000)
         return reject(Object.assign(new Error(why), { limit: resets ?? LIMIT.test(why) }))
@@ -219,11 +233,15 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
   })
   return {
     done,
+    pid: child.pid,
     stop: () => (WINDOWS ? endAll(child) : child.kill('SIGTERM')),
     // A message while Claude works: it reads it at its next step. False when Claude is already closing.
     say: (content) => child.stdin.writable && (say(content), true),
     // Stops what Claude is doing now, and keeps the chat.
-    interrupt: () => child.stdin.writable && tell({ type: 'control_request', request_id: 'stop', request: { subtype: 'interrupt' } }),
+    interrupt: () => {
+      keep = 0 // stopped by the person: it does not stay
+      return child.stdin.writable && tell({ type: 'control_request', request_id: 'stop', request: { subtype: 'interrupt' } })
+    },
   }
 }
 

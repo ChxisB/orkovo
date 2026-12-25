@@ -35,6 +35,7 @@ export default function NewTaskPage({ projectId, artifact }: { projectId?: strin
 
   const related = state.projects.filter((other) => project.links[other.id] && project.links[other.id].level !== 'none')
   const mine = artifactsOf(state, project)
+  const { claudeAi } = state.spaces[project.space]
   const steps = stepsOf(project.factory, work)
   const own = work === 'code' ? project.overrides : project.overrides.works?.[work]
   const loops = steps.filter((step) => loopTarget(steps, step))
@@ -92,12 +93,12 @@ export default function NewTaskPage({ projectId, artifact }: { projectId?: strin
                 </div>
               </div>
             )}
-            {(mine.length > 0 || state.claudeAi) && (
+            {(mine.length > 0 || claudeAi) && (
               <div className="flex flex-col gap-2">
                 <span className="text-[13px] font-medium">Artifacts to look at</span>
                 <div role="group" aria-label="Artifacts to look at" className="flex flex-wrap gap-2">
                   {mine.map((item) => <Pick key={item.slug} on={artifacts.includes(item.slug)} onClick={() => setArtifacts(flip(artifacts, item.slug))}><ShapesIcon />{item.title}</Pick>)}
-                  {state.claudeAi && <Button type="button" variant="ghost" size="sm" onClick={() => setLinking(true)}><LinkIcon />Link an artifact</Button>}
+                  {claudeAi && <Button type="button" variant="ghost" size="sm" onClick={() => setLinking(true)}><LinkIcon />Link an artifact</Button>}
                 </div>
               </div>
             )}

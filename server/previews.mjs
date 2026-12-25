@@ -2,8 +2,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { artifactsFrom, artifactsToDraw, firstJson, getArtifacts, remember, savePreview, scanArtifacts } from './artifacts.mjs'
-import { askClaudeAi, listOnClaudeAi, READ_DOC } from './designs.mjs'
-import { accountsInUse, getConfig } from './store.mjs'
+import { askClaudeAi, claudeAiSides, listOnClaudeAi, READ_DOC } from './designs.mjs'
+import { accountOf, getConfig } from './store.mjs'
 
 const MOST = 200
 const PICTURES = 6
@@ -256,11 +256,11 @@ async function drawAll(listed, account, tell) {
 let syncing = null
 export const syncArtifacts = (tell) => (syncing ??= sync(tell).finally(() => (syncing = progress = null)))
 async function sync(tell) {
-  if (!getConfig().claudeAi) throw new Error('claude.ai is switched off in Settings.')
+  const sides = await claudeAiSides()
   progress = { done: 0, total: 0 }
   tell()
   await scanArtifacts()
-  for (const account of accountsInUse(getConfig())) {
+  for (const account of sides.map((space) => accountOf(getConfig(), space))) {
     const items = artifactsFrom('list_artifacts', {}, await listOnClaudeAi(`limit ${MOST}`, account))
     remember(items.map((item) => ({ ...item, account })))
     await drawAll(new Set(items.map((item) => item.slug)), account, tell)

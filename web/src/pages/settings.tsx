@@ -8,11 +8,29 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { request, useStore, type Space, type SpaceId } from '@/lib/api'
-import { AI, folderName, gigabytes } from '@/lib/format'
+import { request, useStore, type SpaceId } from '@/lib/api'
+import { AI, folderName, gigabytes, SPACE } from '@/lib/format'
 
-/** Work and Personal each have their own accounts. */
-export const AccountsPage = ({ space }: { space: SpaceId }) => <SettingsPage part="" className="max-w-[760px]"><AiAccounts space={space} /><AiAbilities /></SettingsPage>
+/** Work and Personal each have their own accounts and connections. */
+export const AccountsPage = ({ space }: { space: SpaceId }) => <SettingsPage part="" className="max-w-[760px]"><AiAccounts space={space} /><Connections space={space} /><AiAbilities /></SettingsPage>
+
+function Connections({ space }: { space: SpaceId }) {
+  const { state, send } = useStore()
+  const { claudeAi, obsidian, ai } = state.spaces[space]
+  const claude = ai.claude.signedIn ? ai.claude : undefined
+  return (
+    <Section title="Connections" about={`What your ${space} projects can use besides the AI. Only ${SPACE[space].name} uses what you set here.`}>
+      <Rows>
+        <Setting title="claude.ai" about={<>Brings in your artifacts, design systems and cloud schedules, and lets Claude make artifacts for a project.{claudeAi && <span className="mt-1.5 block">{claude ? <><span className="font-medium text-foreground">{claude.email || 'Signed in'}</span>{claude.plan && `, ${AI.claude.planName(claude.plan)}`}</> : <span className="font-medium text-tone-amber-fg">Claude is not signed in</span>}</span>}</>}>
+          {claudeAi && <Chip tone="green" dot>Connected</Chip>}
+          <Button variant={claudeAi ? 'ghost' : 'default'} size="sm" onClick={() => send('PATCH', `/spaces/${space}`, { claudeAi: !claudeAi })}>{claudeAi ? 'Disconnect' : 'Connect'}</Button>
+        </Setting>
+        <Obsidian space={space} />
+        {obsidian.on && <Setting title="Save plans in Obsidian" htmlFor="plans" about="Each plan you agree with is also saved as a note."><Switch id="plans" checked={obsidian.savePlans} onCheckedChange={(savePlans) => send('PATCH', `/spaces/${space}/obsidian`, { savePlans })} /></Setting>}
+      </Rows>
+    </Section>
+  )
+}
 
 /** And their own steps, limits and safety. */
 export function FactoryPage({ space }: { space: SpaceId }) {
@@ -56,19 +74,9 @@ export function FactoryPage({ space }: { space: SpaceId }) {
 
 export function ComputerPage() {
   const { state, send } = useStore()
-  const { obsidian, machine } = state
+  const { machine } = state
   return (
-    <SettingsPage part="/computer" className="max-w-[760px]" about="This part is the same for Work and Personal.">
-      <Section title="Connections" about="Things Orkovo found on this computer or in your Claude accounts.">
-        <Rows>
-          <Setting title="claude.ai" about={<>Brings in your artifacts, design systems and cloud schedules, and lets Claude make artifacts for a project.{state.claudeAi && <Accounts />}</>}>
-            {state.claudeAi && <Chip tone="green" dot>Connected</Chip>}
-            <Button variant={state.claudeAi ? 'ghost' : 'default'} size="sm" onClick={() => send('PATCH', '/settings', { claudeAi: !state.claudeAi })}>{state.claudeAi ? 'Disconnect' : 'Connect'}</Button>
-          </Setting>
-          <Obsidian />
-          {obsidian.on && <Setting title="Save plans in Obsidian" htmlFor="plans" about="Each plan you agree with is also saved as a note."><Switch id="plans" checked={obsidian.savePlans} onCheckedChange={(savePlans) => send('PATCH', '/obsidian', { savePlans })} /></Setting>}
-        </Rows>
-      </Section>
+    <SettingsPage part="/computer" className="max-w-[760px]" about="These are about the computer itself, so they count for Work and Personal.">
       <Section title="Chats in other programs">
         <Rows>
           <Setting title="Write in chats that are open in VS Code or a terminal" htmlFor="join" about="What you send from the Chats page then goes into that same chat, instead of a copy. For this, Orkovo adds itself to the hooks in Claude Code’s settings, and takes itself out when you switch this off. It works in chats you open from then on.">
@@ -97,20 +105,13 @@ export function ComputerPage() {
   )
 }
 
-/** Which claude.ai accounts Orkovo reads from. */
-function Accounts() {
-  const { state } = useStore()
-  const { work, personal } = state.spaces
-  const email = ({ ai: { claude } }: Space) => (claude.signedIn ? claude.email || 'Signed in' : 'Not signed in')
-  const rows = work.ownAccount || personal.ownAccount ? ([['Work', work], ['Personal', personal]] as const) : ([['Work and Personal', work]] as const)
-  return <span className="mt-1.5 flex flex-col gap-0.5">{rows.map(([name, side]) => <span key={name}>{name}: <span className={side.ai.claude.signedIn ? 'font-medium text-foreground' : 'font-medium text-tone-amber-fg'}>{email(side)}</span>{side.ai.claude.signedIn && side.ai.claude.plan && `, ${AI.claude.planName(side.ai.claude.plan)}`}</span>)}</span>
-}
-
-function Obsidian() {
+function Obsidian({ space }: { space: SpaceId }) {
   const { state, send } = useStore()
-  const { obsidian } = state
+  const { obsidian } = state.spaces[space]
+  const theirs = state.spaces[space === 'work' ? 'personal' : 'work'].obsidian
   const [typing, setTyping] = useState(false)
-  const connect = async (vault: string) => { if (vault && (await send('PATCH', '/obsidian', { vault, on: true }))) setTyping(false) }
+  const save = (change: object) => send('PATCH', `/spaces/${space}/obsidian`, change)
+  const connect = async (vault: string) => { if (vault && (await save({ vault, on: true }))) setTyping(false) }
   const pick = async () => {
     try {
       await connect((await request<{ path: string }>('POST', '/folders/pick')).path)
@@ -119,12 +120,13 @@ function Obsidian() {
       setTyping(true)
     }
   }
-  const vaults = obsidian.vaults
+  // A vault that the other side uses is not offered. The server refuses it too.
+  const vaults = state.vaults.filter((vault) => !(theirs.on && vault.path === theirs.vault))
   const about = obsidian.on ? `The AI can read your notes in ${folderName(obsidian.vault)}. Choose which folder on each project's Context page.` : vaults.length ? `Found on this computer, with ${vaults.length === 1 ? `one vault called ${vaults[0].name}` : `${vaults.length} vaults`}. The AI can read your notes and save plans there.` : 'Orkovo did not find a vault by itself. If you have one, choose its folder.'
   return (
     <Setting title="Obsidian" about={about}>
       {obsidian.on ? (
-        <><Chip tone="green" dot>Connected</Chip><Button variant="ghost" size="sm" onClick={() => send('PATCH', '/obsidian', { on: false })}>Disconnect</Button></>
+        <><Chip tone="green" dot>Connected</Chip><Button variant="ghost" size="sm" onClick={() => save({ on: false })}>Disconnect</Button></>
       ) : typing ? (
         <form className="flex w-full flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); connect(String(new FormData(event.currentTarget).get('vault')).trim()) }}><Input name="vault" required autoFocus aria-label="Vault folder path" placeholder="~/Notes" className="min-w-0 flex-1 basis-60 font-mono" /><Button type="submit">Connect</Button></form>
       ) : (

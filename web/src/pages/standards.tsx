@@ -4,18 +4,17 @@ import { Chip, Label, Nothing, PageTabs, Section, Ticks } from '@/components/bit
 import { Confirm } from '@/components/confirm'
 import { DropFiles, useReading } from '@/components/drop-files'
 import { Page } from '@/components/page'
-import { SettingsPage, SideChoice, useSettings } from '@/components/settings-tabs'
+import { SettingsPage, useSettings } from '@/components/settings-tabs'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { useStore, type Side, type Standard } from '@/lib/api'
+import { useStore, type Standard } from '@/lib/api'
 import { plural, SPACE } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const TYPES = ['.md', '.html', '.txt', '.doc', '.docx']
 const EVERYONE = 'All projects'
-const BOTH = 'Work and Personal'
 const HEAD = 'bg-muted/55 text-left text-[13px] text-muted-foreground [&_th]:px-4 [&_th]:py-2.5 [&_th]:font-medium'
 const CELLS = '[&_td]:px-4 [&_td]:py-3 lined'
 
@@ -76,10 +75,10 @@ export function StandardsPage() {
               {editing === 'new' && <Editor onClose={close} />}
               {shown.map((item) => item.id === editing ? <Editor key={item.id} standard={item} onClose={close} /> : (
                 <tr key={item.id}>
-                  <td><Rule item={item} more={[item.kind, ...item.tags, item.readBy || EVERYONE, item.space ? '' : BOTH].filter(Boolean)} /></td>
+                  <td><Rule item={item} more={[item.kind, ...item.tags, item.readBy || EVERYONE].filter(Boolean)} /></td>
                   <td className="@max-3xl:hidden">{item.kind}</td>
                   <td className="@max-3xl:hidden"><span className="flex flex-wrap gap-1.5">{item.tags.map((name) => <button key={name} type="button" aria-label={`Show only ${name}`} aria-pressed={name === tag} onClick={() => setTag(name)}><Chip className="border-transparent bg-muted hover:border-border">{name}</Chip></button>)}</span></td>
-                  <td className="@max-3xl:hidden">{item.readBy || EVERYONE}{!item.space && <span className="block text-[13px] text-muted-foreground">{BOTH}</span>}</td>
+                  <td className="@max-3xl:hidden">{item.readBy || EVERYONE}</td>
                   <td className="text-[13px] text-muted-foreground wrap-anywhere @max-3xl:hidden">{item.from || 'Added by hand'}</td>
                   <td className="text-right"><Button variant="ghost" size="icon-sm" aria-label={`Change ${item.rule}`} onClick={() => setEditing(item.id)}><PencilIcon /></Button></td>
                 </tr>
@@ -97,10 +96,9 @@ export function StandardsPage() {
 function Editor({ standard, onClose }: { standard?: Standard; onClose: () => void }) {
   const { state, space, send } = useStore()
   const [readBy, setReadBy] = useState(standard?.readBy ?? '')
-  const [side, setSide] = useState<Side>(standard ? standard.space : space)
   const save = async (form: FormData) => {
     const text = (name: string) => String(form.get(name))
-    const row = { rule: text('rule'), why: text('why'), kind: text('kind'), tags: text('tags').split(','), readBy, space: side }
+    const row = { rule: text('rule'), why: text('why'), kind: text('kind'), tags: text('tags').split(','), readBy, space }
     if (await (standard ? send('PATCH', `/standards/${standard.id}`, row) : send('POST', '/standards', { rows: [row] }))) onClose()
   }
   return (
@@ -112,10 +110,9 @@ function Editor({ standard, onClose }: { standard?: Standard; onClose: () => voi
           <div className="flex flex-col gap-1.5"><Label htmlFor="kind">Kind</Label><Input id="kind" name="kind" list="kinds" maxLength={40} defaultValue={standard?.kind} placeholder="Pick one or type a new one" className="bg-background" /><datalist id="kinds">{kindsOf(state.standards, state.standardKinds).map((name) => <option key={name} value={name} />)}</datalist></div>
           <div className="flex flex-col gap-1.5"><Label htmlFor="row-tags">Tags</Label><Input id="row-tags" name="tags" defaultValue={standard?.tags.join(', ')} placeholder="With commas in between" className="bg-background" /></div>
           <div className="flex flex-col gap-1.5"><Label htmlFor="read-by">Read by</Label><ReadBy id="read-by" value={readBy} onChange={setReadBy} /></div>
-          <div className="flex flex-col gap-1.5"><Label htmlFor="side">Counts for</Label><SideChoice id="side" value={side} onChange={setSide} /></div>
           <div className="flex flex-wrap items-end gap-2">
             <Button type="submit"><CheckIcon />Save</Button><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
-            {standard && <Confirm title="Remove this standard?" text={`“${standard.rule}” goes away for every project${standard.space ? '' : ', in Work and in Personal'}.`} yes="Remove" onYes={() => send('DELETE', `/standards/${standard.id}`)}><Button type="button" variant="ghost" size="icon" aria-label="Remove this standard"><Trash2Icon /></Button></Confirm>}
+            {standard && <Confirm title="Remove this standard?" text={`“${standard.rule}” goes away for every project.`} yes="Remove" onYes={() => send('DELETE', `/standards/${standard.id}`)}><Button type="button" variant="ghost" size="icon" aria-label="Remove this standard"><Trash2Icon /></Button></Confirm>}
           </div>
         </form>
       </td>
@@ -128,7 +125,6 @@ type Row = Omit<Standard, 'id'> & { sure: boolean; have: boolean; on: boolean }
 export function ImportStandardsPage() {
   const { state, space, send } = useStore()
   const { trail } = useSettings()
-  const [side, setSide] = useState<Side>(space)
   const [rows, setRows] = useState<Row[]>()
   const [readBy, setReadBy] = useState('')
   const [added, setAdded] = useState(0)
@@ -138,7 +134,7 @@ export function ImportStandardsPage() {
   const change = (row: Row, next: Partial<Row>) => setRows(rows?.map((item) => (item === row ? { ...item, ...next } : item)))
   const chosen = rows?.filter((row) => row.on) ?? []
   const add = async () => {
-    const answer = await send<{ added: number }>('POST', '/standards', { rows: chosen.map((row) => ({ ...row, readBy, space: side })) })
+    const answer = await send<{ added: number }>('POST', '/standards', { rows: chosen.map((row) => ({ ...row, readBy, space })) })
     if (answer) setAdded(answer.added)
   }
 
@@ -148,7 +144,7 @@ export function ImportStandardsPage() {
         <Section>
           <div role="status" className="flex flex-wrap items-center gap-3 px-5 py-4">
             <CircleCheckIcon aria-hidden className="size-5 text-tone-green-fg" />
-            <p className="flex-1 basis-60"><span className="font-medium">{plural(added, 'standard')} added.</span> {readBy ? `${side ? SPACE[side].name : 'Work and Personal'} projects with the tag ${readBy}` : `All ${side || 'work and personal'} projects`} can read {added === 1 ? 'it' : 'them'} now.</p>
+            <p className="flex-1 basis-60"><span className="font-medium">{plural(added, 'standard')} added.</span> {readBy ? `${SPACE[space].name} projects with the tag ${readBy}` : `All ${space} projects`} can read {added === 1 ? 'it' : 'them'} now.</p>
             <Button asChild><a href="#/settings/standards">See standards</a></Button>
           </div>
         </Section>
@@ -163,7 +159,6 @@ export function ImportStandardsPage() {
                 <>
                   <span role="status" className="flex-1 basis-32">{chosen.length} of {rows.length} chosen</span>
                   <Label htmlFor="read-by" className="text-foreground">Read by</Label><span className="text-foreground"><ReadBy id="read-by" value={readBy} onChange={setReadBy} /></span>
-                  <Label htmlFor="side" className="text-foreground">Counts for</Label><span><SideChoice id="side" value={side} onChange={setSide} /></span>
                   <Button disabled={!chosen.length || reading.length > 0} onClick={add}>{chosen.length ? `Add ${plural(chosen.length, 'standard')}` : 'Choose at least one'}</Button>
                 </>
               )}

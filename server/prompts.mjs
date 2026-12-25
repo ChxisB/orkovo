@@ -296,8 +296,15 @@ export function promptFor(job, { task, step, run, project, agents, diff, notes, 
 }
 
 // What a chat from the Chats page knows from the start, next to the project's own CLAUDE.md.
-export function chatNotes({ standards, design, related, notes }) {
-  const parts = ['The person started this chat from the Orkovo dashboard. They see your messages, the names of the files you read and the changes you make.']
+// A chat in Normal mode answers at once and changes nothing. Work goes to the Factory, which this line asks for.
+export const HANDOFF = /^\s*FACTORY:[ \t]*(\S.*)$/m
+const NORMAL = `The person started this chat from the Orkovo dashboard, in Normal mode. Answer straight away, in plain words. You can read the project here. You can not change it or run anything.
+Orkovo's Factory does the work: it plans, asks the person, builds and checks. When the person wants something made, changed or fixed in the project, or planned so that it can be built, do not do it yourself. Reply with only this one line:
+FACTORY: <the work, in a few words>
+Questions, explanations and talk you answer yourself.`
+
+export function chatNotes({ standards, design, related, notes, normal }) {
+  const parts = [normal ? NORMAL : 'The person started this chat from the Orkovo dashboard. They see your messages, the names of the files you read and the changes you make.']
   if (standards) parts.push(`# Standards\n${FOLLOW.build.replace(', where they fit this piece', '')}\n${standards}`)
   if (design) parts.push(`# Design system\nThis is for anything people see on a screen. ${FOLLOW.own}\n${design}`)
   if (related.length) parts.push(`# Related projects\n${related.map((item) => `- ${item.name}, in ${item.path}. You may ${ACCESS.look}.`).join('\n')}`)

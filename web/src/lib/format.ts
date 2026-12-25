@@ -37,6 +37,11 @@ export function guessWork(text: string): Work | undefined {
   if (CHORES.test(text)) return 'other'
 }
 
+// "Fix the login" and "Can we plan this?" ask for work, "How do I build it?" asks a question. Only English is understood.
+const ASKS = /^\s*(ok(ay)?[,.]?\s+)?(please\s+)?((can|could|shall|will|would)\s+(we|you|i)\s+(please\s+)?|let'?s\s+)?(plan|build|make(?!\s+sense)|add|fix|change|create|write|draft|design|move|remove|update|rename|research|compare)\b/i
+/** Whether what someone typed asks for something to be done, so it belongs in the Factory. */
+export const asksForWork = (text: string) => ASKS.test(text.replaceAll('’', "'"))
+
 /** By the step itself first, then by what sort of step it is. */
 const ICONS: Record<string, LucideIcon> = { outline: ListIcon, write: PenLineIcon, finish: FlagIcon, questions: CircleQuestionMarkIcon, research: SearchIcon, report: FileTextIcon, do: WandSparklesIcon,
   plan: NotebookPenIcon, build: HammerIcon, review: ScanEyeIcon, test: FlaskConicalIcon, ship: RocketIcon, security: ShieldCheckIcon, docs: BookOpenIcon }

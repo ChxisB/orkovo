@@ -86,7 +86,8 @@ function inside(folder, name) {
 }
 
 // `pause` is how long a comment waits, so that a few in a row reach Claude together.
-export function createFactory({ runAI, changed, notify, drawArtifacts, usage = async () => [], pause = 4000 }) {
+// `check` runs before a step, so that no step uses an account that the other side signed in to meanwhile.
+export function createFactory({ runAI, changed, notify, drawArtifacts, usage = async () => [], pause = 4000, check = async () => {} }) {
   const live = new Map() // run id -> { taskId, projectId, activity, stop, say, answer, asked }
   // The plans that have run out, and when they start again. Kept, so work carries on after a restart too.
   const resting = load('resting', {})
@@ -318,7 +319,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     notify(task.kind === 'map' ? 'Map ready' : task.ready ? 'Ready to check' : task.answered ? 'Answered' : 'Task done', task.title)
   }
 
-  function writeNote({ obsidian }, project, task) {
+  function writeNote({ spaces }, project, task) {
+    const obsidian = project && spaces[project.space].obsidian
     if (!project || !obsidian.on || !obsidian.vault || !obsidian.savePlans || !task.plan) return
     try {
       task.note = savePlanNote(obsidian.vault, project, task)
@@ -452,6 +454,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     let diff = ''
     let service
     try {
+      await check()
+      config = getConfig()
       let task = mustFind(taskId)
       let run = task.runs.find((item) => item.id === runId)
       const step = stepOf(task, run.step)
@@ -469,7 +473,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       // Agents are Claude's. The plan can give a part to one if Claude is who builds it.
       const agents = providerOf(task, step.kind === 'plan' ? task.steps.find((item) => item.kind === 'build')?.id : step.id) !== 'claude' ? [] : [...new Set([...agentsIn(path.join(project.path, '.claude/agents')), ...userAgents(accountOf(config, project.space))])]
       const artifacts = (task.artifacts ?? []).map((item) => ({ ...item, path: artifactPath(item.slug) }))
-      const notes = notesFolder(config.obsidian, project)
+      const notes = notesFolder(config.spaces[project.space].obsidian, project)
       const design = designFor(project)
       const open = unanswered(task)
       if (triesOut(task, step)) service = views.begin({ taskId, runId, step: step.id, round: run.round, work: task.work, provider, who: NAMES[provider], projectId: project.id, servers: project.testServers, cwd, ask: (...question) => askPerson(...question) })
@@ -525,7 +529,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         addDirs: [...related.map((item) => item.path), ...(diff ? [path.dirname(diff)] : []), ...(notes ? [notes] : []), ...[artifacts.some((item) => item.path) && 'artifacts', 'files', `live/${taskId}`].filter(Boolean).map((name) => path.join(HOME, name)).filter((dir) => fs.existsSync(dir))],
         onSession: (sessionId) => update(taskId, (item) => (item.runs.find((one) => one.id === runId).sessionId = sessionId)),
         onActivity: note,
-        env: { ...(config.claudeAi && CLAUDE_AI), ...accountEnv(account) },
+        env: { ...(config.spaces[project.space].claudeAi && CLAUDE_AI), ...accountEnv(account) },
         // What Claude makes on claude.ai goes to this task and its project at once.
         onToolResult: (answer, input, name) => {
           const made = TOOL.test(name) ? artifactsFrom(name, input, answer).filter((item) => item.made) : []
@@ -614,7 +618,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         task.plan = plan ?? summary
         task.subtasks = subtasks ?? []
         const project = projectOf(config, task)
-        if (factoryFor(config, project).approvePlan) return ask(task, run, 'plan', PLANNED[task.work ?? 'code'], [isCode(task) ? CHOICE.build : CHOICE.good])
+        if (task.approve || factoryFor(config, project).approvePlan) return ask(task, run, 'plan', PLANNED[task.work ?? 'code'], [isCode(task) ? CHOICE.build : CHOICE.good])
         writeNote(config, project, task)
       }
       if (result.failed && !step.back && (run.tries ?? 0) < step.max - 1) {
@@ -637,15 +641,16 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   }
 
   // `from` is the task in another project that this one is a part of, `jira` the issue it was made from, and `scheduled`
-  // says that nobody typed it just now.
-  function add({ projectId, title, details, artifacts, related, kind, work, group, start: startNow }, { from, jira, scheduled } = {}) {
+  // says that nobody typed it just now. With `approve`, the person did not ask for the Factory in so many words, so nothing
+  // is built before they say OK to the plan.
+  function add({ projectId, title, details, artifacts, related, kind, work, group, start: startNow }, { from, jira, scheduled, approve } = {}) {
     if (!getConfig().projects.some((project) => project.id === projectId)) throw new Error('Choose a project first.')
     const name = String(title ?? '').trim().slice(0, 300)
     if (!name) throw new Error('Say what you want done.')
     const task = {
       id: newId(), projectId, kind: kind === 'map' ? 'map' : 'task', work: kind !== 'map' && WORKS.includes(work) ? work : 'code', title: name, details: String(details ?? '').slice(0, 50_000),
       artifacts: (Array.isArray(artifacts) ? artifacts : []).slice(0, 20).map(({ slug, title: label, url }) => ({ slug: String(slug), title: String(label), url: String(url) })),
-      ...(Array.isArray(related) && { related: related.map(String) }), ...(from && { from }), ...(jira && { jira }), ...(scheduled && { scheduled }), group: line(group, 80),
+      ...(Array.isArray(related) && { related: related.map(String) }), ...(from && { from }), ...(jira && { jira }), ...(scheduled && { scheduled }), ...(approve && { approve: true }), group: line(group, 80),
       status: 'upcoming', step: '', steps: [], round: 0, loops: {}, runs: [], createdAt: now(), updatedAt: now(),
     }
     saveTask(task)
@@ -653,7 +658,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     changed()
     // A part in another project is started from inside a tick, before the task it belongs to is saved: the tick goes on with it.
     if (from) prepare(task.id)
-    else if (startNow) begins(task.id)
+    // Without a plan step there is nothing to say OK to, so such a task waits to be started.
+    else if (startNow && (!approve || stepsFor(factoryFor(getConfig(), projectOf(getConfig(), task)), task.work).some((step) => step.kind === 'plan'))) begins(task.id)
     else if (task.group) tick()
     return task
   }

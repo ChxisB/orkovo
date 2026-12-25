@@ -67,7 +67,7 @@ function Open({ task, tab }: { task: Task; tab: string }) {
   ]
   const panels = ([
     ...(finished ? [...made, live] : [live, ...made]),
-    task.hasPlan && { id: 'plan', name: planStep, view: <div className="px-5 pt-1 pb-8">{agreed && <p className="mb-3 text-[13px] text-muted-foreground">You agreed at {clock(agreed.at)}</p>}{full && <Markdown text={full.plan} />}</div> },
+    task.hasPlan && { id: 'plan', name: planStep, view: <div className="px-5 pt-1 pb-8">{agreed && <p className="mb-3 text-[13px] text-muted-foreground">You agreed at {clock(agreed.at)}</p>}{full?.plan && <Markdown text={full.plan} />}</div> },
     full?.map && { id: 'map', name: 'Flow map', roomy: true, view: <FlowMap key={full.updatedAt} map={full.map} files={files.map((file) => file.path)} busy={active ? task.runs.filter((run) => run.status === 'running').map((run) => run.activity) : []} /> },
     Boolean(task.sources?.length) && { id: 'sources', name: 'Sources', view: <div className="p-4 pt-1"><Sources items={task.sources!} /></div> },
     task.artifacts.length > 0 && { id: 'artifacts', name: 'Artifacts', view: <div className="flex flex-col gap-5 px-5 pt-1 pb-8"><Gallery>{task.artifacts.map((item) => <ArtifactCard key={item.slug} item={state.artifacts.items.find((other) => other.url === item.url) ?? { ...item, preview: null }} />)}</Gallery><p className="text-[13px] text-muted-foreground"><a className="underline underline-offset-4" href={`#/projects/${task.projectId}/artifacts`}>Add another one</a> from the project.</p></div> },

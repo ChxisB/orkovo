@@ -32,45 +32,52 @@ export function AiSelect({ label, value, onChange, quiet }: { label: string; val
 export function SignIn({ space, provider }: { space: SpaceId; provider: Provider }) {
   const { state, send } = useStore()
   const [busy, setBusy] = useState(false)
-  const { installed, signedIn, own, signingIn } = state.spaces[space].ai[provider]
+  const { installed, signedIn, own, signingIn, holder } = state.spaces[space].ai[provider]
   const { name, program, get } = AI[provider]
-  const act = async (path: string) => { setBusy(true); await send('POST', path, { provider }); setBusy(false) }
+  const act = async (path: string, body?: object) => { setBusy(true); await send('POST', path, { provider, ...body }); setBusy(false) }
   if (signingIn) return <><span role="status" className="flex items-center gap-2 text-[13px] text-muted-foreground"><Spinner />Waiting for you</span><Button variant="outline" size="sm" aria-label={`Cancel signing in to ${name}`} onClick={() => act(`/spaces/${space}/stop-sign-in`)}>Cancel</Button></>
   if (!installed) return <><Button variant="ghost" size="sm" disabled={busy} onClick={() => act('/ai/check')}>{busy && <Spinner />}Check again</Button><Button asChild variant="outline" size="sm"><a href={get} target="_blank" rel="noreferrer">Get {program}</a></Button></>
-  if (signedIn && (own || provider === 'google')) return null
-  return <Button variant={signedIn ? 'outline' : 'default'} size="sm" disabled={busy} aria-label={signedIn ? `Use another ${name} account` : `Sign in to ${name}`} onClick={() => act(`/spaces/${space}/sign-in`)}>{busy && <Spinner />}{signedIn ? 'Use another account' : 'Sign in'}</Button>
+  // Google's program keeps one account per computer, so only one side can have it.
+  if (signedIn ? own || provider === 'google' : provider === 'google' && holder && holder !== space) return null
+  return (
+    <>
+      {!signedIn && !holder && provider !== 'google' && <Button variant="ghost" size="sm" disabled={busy} title={`Takes the account that ${program} is already signed in with`} onClick={() => act(`/spaces/${space}/sign-in`, { computer: true })}>Use this computer’s</Button>}
+      <Button variant={signedIn ? 'outline' : 'default'} size="sm" disabled={busy} aria-label={signedIn ? `Use another ${name} account` : `Sign in to ${name}`} onClick={() => act(`/spaces/${space}/sign-in`)}>{busy && <Spinner />}{signedIn ? 'Use another account' : 'Sign in'}</Button>
+    </>
+  )
 }
 
 function Account({ space, provider }: { space: SpaceId; provider: Provider }) {
   const { state, send } = useStore()
-  const { installed, signedIn, email, plan, own, signingIn, checking, withKey } = state.spaces[space].ai[provider]
+  const { installed, signedIn, email, plan, own, holder, problem, signingIn, checking, withKey } = state.spaces[space].ai[provider]
   const { name, program, planName } = AI[provider]
-  const other = space === 'work' ? 'personal' : 'work'
+  const other = SPACE[space === 'work' ? 'personal' : 'work'].name
   const about = signingIn
     ? 'Sign in on the page that opened in your browser. Check which account it shows before you agree.'
     : checking && !signedIn ? 'Looking for your account'
     : !installed ? `First get ${program}, the program ${name === 'Claude' ? 'Anthropic' : name} makes for this. Then press Check again.`
-    : signedIn
-      ? `${email || 'Signed in'} · ${own ? `only for your ${space} projects` : `through ${program} on this computer`}${own && email && email === state.spaces[other].ai[provider].email ? `. It is the same account your ${other} projects use.` : ''}`
+    : signedIn ? `${email || 'Signed in'} · only for your ${space} projects${own ? '' : `, through ${program} on this computer`}`
+      : provider === 'google' && holder && holder !== space ? `${other} has ${name} on this computer, and ${program} keeps only one account.`
       : withKey ? `${program} is signed in with an API key here. Orkovo does not use those, so sign in with your own plan.`
-      : own ? `Sign in again to go on with the account that is only for your ${space} projects.`
-      : `Use your ${name} plan. You sign in on ${name}’s own page.`
+      : `Use a ${name} plan of its own for your ${space} projects. You sign in on ${name}’s own page.`
+  const ends = own || provider === 'google'
   return (
     <Row className="flex-wrap py-4">
       <AiTile provider={provider} big />
       <div className="min-w-0 flex-1 basis-56">
         <h3 className="font-medium">{name}</h3>
         <p className="mt-0.5 text-[13px] leading-5 text-muted-foreground wrap-anywhere">{about}</p>
+        {problem && !signingIn && <p role="alert" className="mt-1 text-[13px] leading-5 text-tone-amber-fg wrap-anywhere">{problem}</p>}
       </div>
       {signedIn && !signingIn && <Chip tone="green" dot>{planName(plan)}</Chip>}
       <SignIn space={space} provider={provider} />
-      {!signingIn && (own || (provider === 'google' && signedIn)) && (
+      {!signingIn && signedIn && (
         <Confirm
-          title={own ? `Stop using this ${name} account for ${SPACE[space].name}?` : `Sign out of ${name}?`}
-          text={own ? `Orkovo signs out of ${email || 'this account'} and uses the account of ${program} on this computer again. Its chats stay on this computer, and you can sign in again later.` : `This signs ${program} out on this computer, for Work and Personal. You can sign in again later.`}
-          yes="Sign out" onYes={() => send('POST', `/spaces/${space}/sign-out`, { provider })}
+          title={`Stop using this ${name} account for ${SPACE[space].name}?`}
+          text={provider === 'google' ? `This signs ${program} out on this computer. You can sign in again later.` : own ? `Orkovo signs out of ${email || 'this account'}. Its chats stay on this computer, and you can sign in again later.` : `${program} stays signed in on this computer. Only ${SPACE[space].name} stops using it.`}
+          yes={ends ? 'Sign out' : 'Stop using it'} onYes={() => send('POST', `/spaces/${space}/sign-out`, { provider })}
         >
-          <Button variant="outline" size="sm" aria-label={`Sign out of ${name}`}>Sign out</Button>
+          <Button variant="outline" size="sm" aria-label={ends ? `Sign out of ${name}` : `Stop using ${name} here`}>{ends ? 'Sign out' : 'Stop using it'}</Button>
         </Confirm>
       )}
     </Row>
@@ -82,7 +89,7 @@ export function AiAccounts({ space }: { space: SpaceId }) {
   const { ai, provider: first } = state.spaces[space]
   const { signedIn, checking } = ai[first]
   return (
-    <Section title="AI accounts" about={`Orkovo does your ${space} projects with these. Each one counts towards its own plan. No API key is used.`}>
+    <Section title="AI accounts" about={`Orkovo does your ${space} projects with these. Work and Personal never use the same account, and each one counts towards its own plan. No API key is used.`}>
       <Rows>{PROVIDERS.map((provider) => <Account key={provider} space={space} provider={provider} />)}</Rows>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/55 px-5 py-3">
         <div className="min-w-0 flex-1 basis-56">
