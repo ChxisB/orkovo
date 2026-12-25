@@ -168,6 +168,9 @@ These are the steps for code you start with:
 - **Each step has its own settings:** who does it, the model, the effort from low
   to max, and a command that must pass. A step where you chose nobody follows your
   [default AI](#claude-openai-and-google).
+- **A second opinion.** A step can
+  [ask the AI of another company](#ask-another-ai-while-it-works) in the middle
+  of its work.
 - **Rounds have a limit.** A step checks the work in up to 3 rounds, or any
   number from 2 to 9. After that the task stops and asks you.
 - **Work and Personal each have a factory.** A project follows the one of
@@ -379,6 +382,25 @@ key. All work counts towards your own plan there.
 Under the accounts you choose your **Default AI**. It does every step where you did
 not choose another one, and new chats start with it. You can change it at any time:
 the steps you set yourself stay as they are, and so do tasks that already started.
+
+### Ask another AI while it works
+
+Claude is building and is not sure about something: can someone pay twice if they
+press Pay twice? It can ask OpenAI, wait for the answer, and carry on in the same
+step. The task shows the question, what the other AI is reading, and the answer.
+Any of the three can ask any of the others.
+
+This is off until you choose it. Open a step in the factory, and under **Ask
+another AI while it works** choose who it can ask.
+
+- **It reads your project.** The other company's AI can read the project and the
+  answers use your plan there. It cannot change anything.
+- **At most 3 questions** each time the step is done. The AI that is asked cannot
+  ask anyone else.
+- **Work and Personal stay apart.** A step only asks an AI that is signed in on
+  its own side.
+- **No answer is no problem.** If the other plan has run out, the task says so and
+  the step carries on.
 
 ### When a plan runs out
 

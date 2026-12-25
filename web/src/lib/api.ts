@@ -5,7 +5,7 @@ export type Provider = 'claude' | 'openai' | 'google'
 /** One of them on one side. `own`: its own sign-in, not the one of the computer. `holder`: the side that has the one of the computer. `problem`: why a sign-in was refused. `withKey`: signed in with an API key, which Orkovo does not use. */
 export type AiAccount = { installed: boolean; signedIn: boolean; plan: string; email: string; own: boolean; holder: '' | SpaceId; problem: string; signingIn: boolean; checking?: boolean; withKey?: boolean; models?: { id: string; name: string; efforts: string[]; /** The one it takes when nobody chose. */ main?: boolean }[]; /** How much of the plan is used, in percent. Empty when nobody tells. */ limits?: Limit[] }
 export type Limit = { name: string; used: number; resets: string | null }
-export type Step = { id: string; kind: string; name: string; about: string; agent: string; model: string; effort: string; back: string; max: number; must: string; /** Who does it. Without one: the default AI of its side, or Claude in a task from before there were others. */ provider?: Provider }
+export type Step = { id: string; kind: string; name: string; about: string; agent: string; model: string; effort: string; back: string; max: number; must: string; /** Who does it. Without one: the default AI of its side, or Claude in a task from before there were others. */ provider?: Provider; /** The AI of another company that it can ask while it works. Without one: nobody. */ ask?: Provider }
 /** What a task is about. Each has steps of its own. */
 export type Work = 'code' | 'document' | 'research' | 'other'
 export type Permissions = 'manual' | 'acceptEdits' | 'auto'
@@ -46,7 +46,11 @@ export type Run = {
   /** The plan ran out: it goes on by itself then. */ limit?: string; /** The person wants to be asked again then. */ snooze?: string
   projectId?: string; childId?: string; sessionId?: string; /** Where the chat of another AI is kept. */ chat?: string; activity: string
   /** What a test found. */ problems?: { title: string; did: string; got: string; should: string }[]
+  /** What it asked the AI of another company. The `answer` only comes with the task itself. */ asks?: Ask[]
 }
+export type Ask = { id: string; to: Provider; /** The how manieth of the step. */ n: number; question: string; at: string; endedAt?: string; answer?: string; error?: string; /** How many it read. */ files?: number; activity?: string }
+/** The most questions in one step. The server counts them. */
+export const MOST_ASKS = 3
 export type MapNode = { id: string; lane: string; label: string; detail?: string; file?: string; line?: number; code?: string; plannedCode?: string; change: 'same' | 'added' | 'changed' | 'removed' }
 export type FlowMap = { lanes: string[]; nodes: MapNode[]; edges: { from: string; to: string; label?: string; change?: string }[] }
 export type Task = {
@@ -206,7 +210,7 @@ export function asRun(state: State, space: SpaceId, step: Step, first = state.sp
   const provider = step.provider ?? first
   const can = effortsOf(state, space, provider, step.model)
   const effort = can.includes(step.effort) ? step.effort : (can.find((name) => EFFORTS.indexOf(name) > EFFORTS.indexOf(step.effort)) ?? can.at(-1)!)
-  return { ...step, provider, effort }
+  return { ...step, provider, effort, ask: step.ask === provider ? undefined : step.ask }
 }
 
 /** A task gets its steps when it starts. Until then it will follow what its project's factory says now. */

@@ -162,7 +162,7 @@ const routes = {
       // The plan, the flow and the full instructions are only sent with the task itself.
       tasks: listTasks().filter((task) => config.projects.some((project) => project.id === task.projectId)).map(({ map, plan, subtasks, base, details, found, tries = [], comments = [], ...task }) => ({
         ...task, live: factory.views.state(task.id), trying: tries.some((item) => !item.endedAt), comments: comments.length, hasMap: Boolean(map), hasPlan: Boolean(plan),
-        runs: task.runs.map(({ details, next, ...run }) => ({ ...run, activity: factory.activity(run.id) })),
+        runs: task.runs.map(({ details, next, asks, ...run }) => ({ ...run, activity: factory.activity(run.id), ...(asks && { asks: asks.map(({ answer, ...ask }) => ({ ...ask, activity: factory.asking(ask.id) })) }) })),
       })),
       schedules: getSchedules(), cloud: getCloud(), artifacts: { ...listArtifacts(), syncing: syncProgress() }, machine: await machine(), storage: storage(), trashName: trashName(),
       standards: getStandards(), standardKinds: STANDARD_KINDS, designs: getDesigns(), designsSynced: load('designsSynced', null),

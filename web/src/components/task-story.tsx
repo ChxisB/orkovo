@@ -1,6 +1,7 @@
 import { Fragment, useState, type MouseEvent, type ReactNode } from 'react'
 import { CheckIcon, ChevronRightIcon, MinusIcon, XIcon } from 'lucide-react'
-import { Fold, LineRow, Quiet } from '@/components/bits'
+import { AiTile } from '@/components/ai'
+import { Fold, LineRow, Quiet, Word } from '@/components/bits'
 import { Place, reading } from '@/components/comments'
 import { Markdown } from '@/components/markdown'
 import { QuestionCard } from '@/components/question'
@@ -8,7 +9,7 @@ import { Did, FilesRow, Mine, NowLine, Trouble } from '@/components/story'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { thingsAt, Viewer, type Shown } from '@/components/viewer'
-import { useRead, useStore, type ChangedFile, type Comment, type FullTask, type Result, type Run, type Task } from '@/lib/api'
+import { MOST_ASKS, useRead, useStore, type Ask, type ChangedFile, type Comment, type FullTask, type Provider, type Result, type Run, type Task } from '@/lib/api'
 import { aiName, aiOf, busyRuns, clock, duration, limitOf, plural, questionsOf, sentBack, stepName, workedMs } from '@/lib/format'
 import { written } from '@/lib/written'
 
@@ -33,7 +34,7 @@ export function Told({ task, full }: { task: Task; full?: FullTask | null }) {
     <div className="contents" onClick={openMedia}>
       <Mine {...asked} text={asked.text || (added.some(({ name }) => name === task.title) ? '' : task.title)} />
       {items.map(({ run, comment }) => {
-        if (run) return <Ran key={run.id} task={task} run={run} name={run.answered ? 'Answer' : [stepName(task, run.step), looped.has(run.step) && `round ${run.round + 1}`, runs.some((other) => other !== run && other.step === run.step && other.round === run.round) && run.title].filter(Boolean).join(', ')} />
+        if (run) return <Ran key={run.id} task={task} run={run} answers={full?.runs.find((item) => item.id === run.id)?.asks} name={run.answered ? 'Answer' : [stepName(task, run.step), looped.has(run.step) && `round ${run.round + 1}`, runs.some((other) => other !== run && other.step === run.step && other.round === run.round) && run.title].filter(Boolean).join(', ')} />
         if (!comment!.from) return <Mine key={comment!.id} {...written(comment!.text)} under={reading(task, comment!)}>{comment!.about && <Place task={task} about={comment!.about} onOpen={setOpen} />}</Mine>
         return <div key={comment!.id}><span className="sr-only">{aiName(comment!.from)}: </span><Markdown text={comment!.text} /></div>
       })}
@@ -46,12 +47,14 @@ export function Told({ task, full }: { task: Task; full?: FullTask | null }) {
 const SAID = [['did', 'I did'], ['got', 'It did'], ['should', 'It should']] as const
 
 /** One step: what was done in one line that opens, and what came out of it. */
-function Ran({ task, run, name }: { task: Task; run: Run; name: string }) {
+function Ran({ task, run, answers, name }: { task: Task; run: Run; /** Its questions to another AI, with the answers. */ answers?: Ask[]; name: string }) {
   const { projectName } = useStore()
-  const back = task.steps.find((step) => step.id === task.steps.find((item) => item.id === run.step)?.back)
+  const step = task.steps.find((item) => item.id === run.step)
+  const back = task.steps.find((item) => item.id === step?.back)
   return (
     <div className="flex flex-col gap-2">
       <Fold name={name} info={`${duration(workedMs([run]))}${run.status === 'running' ? ' so far' : ''}`}>{run.childId ? null : <Lines run={run} />}</Fold>
+      {run.asks?.map((ask) => <Asked key={ask.id} ask={ask} by={step?.provider} answer={answers?.find((item) => item.id === ask.id)?.answer} stopped={run.status === 'stopped'} />)}
       {run.found ? <Trouble><Markdown text={run.found} />{back && run.status === 'done' && <p className="mt-1 text-[13px] text-muted-foreground">This goes back to {back.name}.</p>}</Trouble> : run.summary && <Markdown text={run.summary} />}
       {run.problems?.map((problem, at) => (
         <div key={at} className="rounded-xl border px-3.5 py-3 wrap-anywhere">
@@ -71,6 +74,27 @@ function Ran({ task, run, name }: { task: Task; run: Run; name: string }) {
         </div>
       ))}
     </div>
+  )
+}
+/** A question to the AI of another company, and what it said. */
+function Asked({ ask, by, answer, stopped }: { ask: Ask; by?: Provider; answer?: string; stopped: boolean }) {
+  const [asker, other] = [aiName(by), aiName(ask.to)]
+  const doing = ask.activity || 'thinking'
+  return (
+    <section aria-label={`A question from ${asker} to ${other}`} className="rounded-xl border wrap-anywhere">
+      <div className="flex flex-col gap-2 px-3.5 py-3">
+        <p className="flex items-center gap-2 text-[13px]"><AiTile provider={by} /><span className="font-medium">{asker} asked {other}</span><span className="ml-auto text-muted-foreground">Question {ask.n} of {MOST_ASKS}</span></p>
+        <Markdown text={ask.question} />
+      </div>
+      <div className="flex flex-col gap-2 border-t px-3.5 py-3">
+        <p role="status" className="flex items-center gap-2 text-[13px]">
+          <AiTile provider={ask.to} />
+          {!ask.endedAt ? <Word tone="blue" live className="min-w-0 shrink text-[13px] font-normal whitespace-normal text-muted-foreground">{other} is {doing[0].toLowerCase() + doing.slice(1)}</Word>
+            : <><span className="font-medium">{other} {ask.error ? 'gave no answer' : 'answered'}</span>{!ask.error && <span className="ml-auto text-muted-foreground">{duration(Date.parse(ask.endedAt) - Date.parse(ask.at))}{ask.files ? `, read ${plural(ask.files, 'file')}` : ''}</span>}</>}
+        </p>
+        {ask.error ? <p className="text-sm leading-6">{ask.error}{!stopped && ` ${asker} carries on without it.`}</p> : answer && <Markdown text={answer} />}
+      </div>
+    </section>
   )
 }
 function Lines({ run }: { run: Run }) {
@@ -94,7 +118,7 @@ export function Now({ task, files, onPlan, onFiles, onDocument }: { task: Task; 
           <QuestionCard task={task} run={run} />
         </div>
       ))}
-      {busy.map((run) => <NowLine key={run.id}>{again && run === busy[0] && `Fixing what ${again.name} found. `}{busy.length > 1 && run.title && `${run.title}: `}{run.activity || 'Starting'}</NowLine>)}
+      {busy.map((run) => <NowLine key={run.id}>{again && run === busy[0] && `Fixing what ${again.name} found. `}{busy.length > 1 && run.title && `${run.title}: `}{run.asks?.some((ask) => !ask.endedAt) ? `${aiOf(task, run.step)} waits for the answer, then carries on` : run.activity || 'Starting'}</NowLine>)}
       {limit && <NowLine live={false}><span className="flex flex-wrap items-center gap-1">Waiting for your {aiOf(task, task.step)} plan. Carries on by itself at {clock(limit)}.<Quiet onClick={() => send('POST', `/tasks/${task.id}/start`, {})}>Try now</Quiet></span></NowLine>}
       {task.heldBy && <NowLine live={false}>Waiting its turn. This task works in the same folder as “{task.heldBy}”, so it starts when that one is done. Turn on worktrees to let them run side by side.</NowLine>}
       {task.status === 'stopped' && <NowLine live={false}>Stopped. “Carry on” goes on from here, nothing is lost.</NowLine>}

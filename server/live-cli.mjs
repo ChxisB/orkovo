@@ -6,8 +6,9 @@ import path from 'node:path'
 
 const [name, input = '{}'] = process.argv.slice(2)
 async function ask(method, params) {
-  const answer = await fetch(process.env.ORKOVO_LIVE, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
-  const { result, error } = await answer.json()
+  const answer = await fetch(process.env.ORKOVO_LIVE, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
+  const text = await answer.text()
+  const { result, error } = JSON.parse(/^data: (.*)$/m.exec(text)?.[1] ?? text)
   if (error) throw new Error(error.message)
   return result
 }

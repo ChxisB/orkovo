@@ -265,6 +265,8 @@ function cleanSteps(input) {
     // Without one it follows the default of its side. A model or an agent belongs to one of them.
     const provider = oneOf(item.provider ?? (item.model || item.agent ? 'claude' : ''), ['', ...PROVIDERS], 'Provider')
     const claude = provider === 'claude'
+    // The AI of another company that this one may ask while it works.
+    const ask = oneOf(item.ask ?? '', ['', ...PROVIDERS], 'Ask another AI')
     const clean = {
       id: item.id, kind, name: line(item.name, 60) || 'Step', about: line(item.about, 2000),
       // An agent name becomes a command argument, so it can't start with a dash.
@@ -275,6 +277,7 @@ function cleanSteps(input) {
       back: seen.includes(item.back) ? item.back : '',
       max: within(item.max, 2, 9), must: line(item.must, 300),
       ...(provider && { provider }),
+      ...(ask && ask !== provider && { ask }),
     }
     seen.push(item.id)
     return clean

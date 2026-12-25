@@ -83,11 +83,12 @@ export async function signOut(account) {
 // The live view's own tools.
 function liveActivity(name, input = {}) {
   if (name === 'plan_checks') return 'Deciding what to check'
-  if (name === 'open') return `Opening ${input.address ?? (input.phone === 'iphone' ? 'the app on an iPhone' : 'the app on an Android phone')}`
+  if (name === 'open') return `Opening ${input.address ?? ({ iphone: 'the app on an iPhone', desktop: 'the app in a window' }[input.phone] ?? 'the app on an Android phone')}`
   if (name === 'look') return 'Looking at the live view'
   if (name === 'check') return input.result === 'problem' ? `Found a problem: ${line(input.note, 200)}` : 'Finished a check'
   if (name === 'api') return `Trying out ${line(input.name, 80) || 'the API'}`
   if (name === 'fact') return 'Looked up a fact'
+  if (name === 'ask') return 'Asking another AI'
   return { tap: 'Pressing something', type: 'Typing', key: `Pressing ${line(input.key, 20)}`, scroll: 'Scrolling', back: 'Going back', reload: 'Loading it again', size: `Trying it as a ${line(input.text, 20)}`, large_text: 'Trying large text', offline: 'Trying it without internet' }[input.action] ?? 'Trying it out'
 }
 
@@ -135,7 +136,8 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
 
   const child = spawn(BIN, [...FIRST, ...args], {
     cwd,
-    env: { ...ownPlan(), ...(service && { MCP_TOOL_TIMEOUT: '900000' }), ...env }, // a person can take over for a while
+    // A person can take over for a while, and another AI takes minutes to answer. By itself Claude Code stops waiting after two.
+    env: { ...ownPlan(), ...(service && { MCP_TOOL_TIMEOUT: '900000', CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: '900000', CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '900000' }), ...env },
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   })

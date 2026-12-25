@@ -1,5 +1,6 @@
 // The live view of a task: an AI tries out what was made, in a real browser, on a test phone, through an API or in a document,
 // and the person sees it happen and can take over. The AI gets it as a few tools, for one run of one step.
+// The tool to ask another company's AI comes the same way, also in a step that tries nothing out.
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -109,13 +110,16 @@ const TOOLS = {
 }
 const FOR = { code: ['plan_checks', 'open', 'look', 'do', 'check', 'api'], document: ['plan_checks', 'check', 'fact'], research: ['plan_checks', 'check', 'fact'], other: Object.keys(TOOLS) }
 export const toolsFor = (work = 'code') => FOR[work].map((name) => TOOLS[name])
+const askTool = (who) => tool('ask', `Asks ${who}, an AI of another company, one question and waits for the answer. It can read this project and changes nothing. It has not seen this task or your work.`, {
+  question: text('The whole question in plain words, with the files it is about.'),
+}, ['question'])
 
 const say = (value) => [{ type: 'text', text: value }]
 
 /** `update` changes a saved task. `changed` tells the page. */
 export function createLive({ update, changed }) {
   const sessions = new Map() // task id -> what is open for it now
-  const tokens = new Map() // the secret end of an address -> the session of the run that got it
+  const tokens = new Map() // the secret end of an address -> { session, second } of the run that got it: what it tries out, and who it may ask
 
   // A session has a window for each thing that is open: a website, an Android phone, an iPhone, an app on this computer.
   // The AI works in the one it opened last.
@@ -393,12 +397,14 @@ export function createLive({ update, changed }) {
 
   /** One tool call of an AI. A mistake comes back as text, so it can do something about it. */
   async function call(token, name, input = {}) {
-    const session = tokens.get(token)
-    if (!session) return { content: say('This step is over.'), isError: true }
+    const run = tokens.get(token)
+    if (!run) return { content: say('This step is over.'), isError: true }
+    const { session, second } = run
     try {
-      if (!toolsFor(session.work).some((item) => item.name === name)) throw new Error(`There is no tool "${line(name, 40)}".`)
+      if (second && name === 'ask') return { content: say(await second.ask(input?.question)) }
+      if (!session || !toolsFor(session.work).some((item) => item.name === name)) throw new Error(`There is no tool "${line(name, 40)}".`)
       await free(session)
-      if (tokens.get(token) !== session) throw new Error('This step is over.')
+      if (tokens.get(token) !== run) throw new Error('This step is over.')
       return { content: await TODO[name](session, input ?? {}) }
     } catch (error) {
       return { content: say(error.message), isError: true }
@@ -409,16 +415,22 @@ export function createLive({ update, changed }) {
     base: 'http://127.0.0.1:4747', // the server says where it really is
     call,
     knows: (token) => tokens.has(token),
-    tools: (token) => toolsFor(tokens.get(token)?.work),
+    tools(token) {
+      const { session, second } = tokens.get(token) ?? {}
+      return [...(session ? toolsFor(session.work) : []), ...(second ? [askTool(second.who)] : [])]
+    },
 
-    /** Opens the tools for one run. `ask(text, detail)` asks the person, and gives back true or false. */
-    begin({ taskId, runId, step, round, work, provider, who, projectId, servers = [], cwd, ask }) {
-      const old = sessions.get(taskId)
-      if (old) close(Object.assign(old, { ai: false }))
+    /**
+     * Opens the tools for one run. `ask(text, detail)` asks the person, and gives back true or false. `second` is the other
+     * AI it may ask: { who, ask(question) }. Without `tries` that is all it gets, and the live view stays as it is.
+     */
+    begin({ taskId, runId, step, round, work, provider, who, projectId, servers = [], cwd, ask, second, tries = true }) {
       const token = randomBytes(24).toString('hex')
-      fs.mkdirSync(liveDir(taskId), { recursive: true, mode: 0o700 })
-      const session = Object.assign(sessionFor(taskId), { runId, step, round, work, provider, who, projectId, servers: [...servers], cwd, ask, ai: true, tryId: undefined, scale: undefined })
-      tokens.set(token, session)
+      const old = tries && sessions.get(taskId)
+      if (old) close(Object.assign(old, { ai: false }))
+      if (tries) fs.mkdirSync(liveDir(taskId), { recursive: true, mode: 0o700 })
+      const session = tries && Object.assign(sessionFor(taskId), { runId, step, round, work, provider, who, projectId, servers: [...servers], cwd, ask, ai: true, tryId: undefined, scale: undefined })
+      tokens.set(token, { session, second })
       return {
         name: 'live',
         url: `${views.base}/mcp/${token}`,
@@ -427,7 +439,7 @@ export function createLive({ update, changed }) {
         /** The run is over. What it left open stays for the person, for as long as they look at it. */
         end() {
           tokens.delete(token)
-          if (sessions.get(taskId) !== session || session.runId !== runId) return
+          if (!session || sessions.get(taskId) !== session || session.runId !== runId) return
           if (session.tryId) edit(session, (item) => {
             item.endedAt = now()
             for (const one of item.checks ?? []) if (one.status === 'now') one.status = 'wait'
