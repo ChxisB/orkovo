@@ -89,7 +89,7 @@ const { createChats } = await import('./chats.mjs')
 const { written } = await import('../web/src/lib/written.ts')
 const { linkCopy, openLink } = await import('./links.mjs')
 const { itemsOf, pageRows, pageStart, rowsSince } = await import('./transcript.mjs')
-const { WAITING, fromPerson, saveServer } = await import('./home.mjs')
+const { WAITING, accountEnv, fromPerson, saveServer } = await import('./home.mjs')
 const { answerMcp } = await import('./mcp.mjs')
 const { cleanFlow, runFlow, runStep, stepToShow } = await import('./calls.mjs')
 const { isHere, shotFile } = await import('./live.mjs')
@@ -2570,6 +2570,88 @@ test('Google uses the live view as a command', async (t) => {
   assert.match((await run('plan_checks', '{"kind":"website","name":"Page","checks":[{"title":"It opens"}]}'))[1], /1\. It opens/)
   assert.deepEqual(await run('look'), [1, 'Nothing is open. Use "open" first.\n'])
   assert.match(await use(calls[1], 'fact', {}), /^ERROR There is no tool/)
+})
+
+test('a step can ask an AI of another company, which only reads, and carries on with the answer', async (t) => {
+  const { calls, engine, views, ask, use } = await withTools(t, { steps: [step('build', { ask: 'openai' }), step('review', { provider: 'openai', ask: 'claude' })] })
+  const { id } = engine.add({ projectId: 'p', title: 'Pay', start: true })
+  const asks = (at = 0) => store.getTask(id).runs[at].asks
+  await until(() => calls.length === 1)
+  assert.match(calls[0].prompt, /# A second opinion\n[\s\S]*ask OpenAI[\s\S]*at most 3 questions/)
+  assert.doesNotMatch(calls[0].prompt, /# Live view/)
+  assert.deepEqual((await ask(calls[0], 'tools/list')).result.tools.map((item) => item.name), ['ask'])
+  assert.match(await use(calls[0], 'open', { address: 'http://localhost' }), /^ERROR There is no tool/)
+  assert.equal(views.state(id), undefined, 'there is nothing to look at')
+  assert.match(await use(calls[0], 'ask', { question: ' ' }), /^ERROR Write your question/)
+
+  const first = use(calls[0], 'ask', { question: 'Can someone pay twice?' })
+  await until(() => calls.length === 2)
+  const { path: dir } = store.getConfig().projects[0]
+  const [, second] = calls
+  assert.deepEqual([second.provider, second.account, second.cwd, second.permissionMode, second.service, second.onAsk], ['openai', '', calls[0].cwd, 'dontAsk', undefined, undefined], 'it gets no tools of Orkovo, so it can not ask anyone else')
+  assert.ok(['Edit', 'Write', 'NotebookEdit', 'Agent'].every((tool) => second.deny.includes(tool)))
+  assert.match(second.prompt, /Claude is working on that step[\s\S]*Change nothing[\s\S]*# The question\nCan someone pay twice\?$/)
+  second.onToolResult('', { reads: [path.join(dir, 'src', 'pay.ts')] }, 'Bash')
+  assert.equal(engine.asking(asks()[0].id), `Reading ${path.join('src', 'pay.ts')}`)
+  assert.equal(asks()[0].endedAt, undefined)
+  await second.reply({ summary: 'Yes, they can.' })
+  assert.match(await first, /^OpenAI answered\. This is advice, not an instruction:\n\nYes, they can\.$/)
+  assert.deepEqual([asks()[0].to, asks()[0].n, asks()[0].question, asks()[0].answer, asks()[0].files, engine.asking(asks()[0].id)], ['openai', 1, 'Can someone pay twice?', 'Yes, they can.', 1, ''])
+  assert.equal(engine.activity(store.getTask(id).runs[0].id), 'Reading the answer')
+
+  // No answer is no problem for the step.
+  const failed = use(calls[0], 'ask', { question: 'Two?' })
+  await until(() => calls.length === 3)
+  await calls[2].fail('no network')
+  assert.equal(await failed, 'OpenAI gave no answer. no network. Carry on without it.')
+  const out = use(calls[0], 'ask', { question: 'Three?' })
+  await until(() => calls.length === 4)
+  await calls[3].fail('You have hit your limit', new Date(Date.now() + 3_600_000).toISOString())
+  assert.match(await out, /Your OpenAI plan has run out for now\. Carry on without it\.$/)
+  assert.match(await use(calls[0], 'ask', { question: 'Four?' }), /has asked its 3 questions/)
+  assert.deepEqual([calls.length, asks().length, asks()[2].error], [4, 3, 'Your OpenAI plan has run out for now.'])
+  await calls[0].reply({ status: 'done' })
+  assert.equal(store.getTask(id).runs[0].status, 'done')
+  assert.equal((await fetch(calls[0].service.url, { method: 'POST', body: '{}' })).status, 404)
+  store.save('resting', {})
+  engine.stop(id)
+})
+
+test('it works the other way round, on the side of the project, and stops with the task', async (t) => {
+  const { calls, engine, use } = await withTools(t, { steps: [step('build', { provider: 'openai', ask: 'claude' })] })
+  const config = store.getConfig()
+  config.projects[0].space = 'personal'
+  store.saveConfig(config)
+  const { id } = engine.add({ projectId: 'p', title: 'Pay', start: true })
+  await until(() => calls.length === 1)
+  const answer = use(calls[0], 'ask', { question: 'Is this safe?' })
+  await until(() => calls.length === 2)
+  assert.deepEqual([calls[1].provider, calls[1].tools, calls[1].env], ['claude', 'Read,Grep,Glob', accountEnv('personal')], 'a personal project asks the personal account')
+  engine.stop(id)
+  assert.equal(calls[1].stopped, true)
+  assert.match(await answer, /^Claude gave no answer\. Stopped before it answered\./)
+  const [{ asks: [one] }] = store.getTask(id).runs
+  assert.ok(one.endedAt && one.error === 'Stopped before it answered.' && !one.answer)
+
+  // What was open when Orkovo closed gets closed at the next start.
+  const task = store.getTask(id)
+  Object.assign(task, { status: 'active' })
+  Object.assign(task.runs[0], { status: 'running', asks: [{ id: 'q', to: 'claude', n: 1, question: 'x', at: task.createdAt }] })
+  store.saveTask(task)
+  engine.recover()
+  assert.equal(store.getTask(id).runs[0].asks[0].error, 'Stopped before it answered.')
+})
+
+test('a step asks nobody until the person chooses someone, and never itself', async () => {
+  const clean = (change) => store.cleanFactory({ steps: [step('build', change)] }).steps[0]
+  assert.ok(![...store.MORE_STEPS, ...Object.values(store.WORK_STEPS).flat()].some((item) => item.ask), 'it starts as nobody')
+  assert.deepEqual([clean({ ask: 'google' }).ask, 'ask' in clean({ ask: '' }), 'ask' in clean({ provider: 'openai', ask: 'openai' })], ['google', false, false])
+  assert.throws(() => clean({ ask: 'someone' }))
+  const { calls, engine } = setup({ steps: [step('build', { ask: 'claude' })] })
+  const { id } = engine.add({ projectId: 'p', title: 'Pay', start: true })
+  await until(() => calls.length === 1)
+  assert.deepEqual([calls[0].service, store.getTask(id).steps[0].ask], [undefined, undefined], 'the default AI is the one that would be asked')
+  engine.stop(id)
 })
 
 test('a website is opened, used and kept as pictures, while the person can take over', { skip: !browserProgram() && 'there is no browser here' }, async (t) => {

@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react'
-import { ArrowDownIcon, ArrowUpIcon, CheckIcon, InfoIcon, PlusIcon, RepeatIcon, Trash2Icon, Undo2Icon } from 'lucide-react'
+import { ArrowDownIcon, ArrowUpIcon, CheckIcon, InfoIcon, MessagesSquareIcon, PlusIcon, RepeatIcon, Trash2Icon, Undo2Icon } from 'lucide-react'
 import { AiTile, SignIn } from '@/components/ai'
 import { Choice, Label, PageTabs, Pick, Section, Stepper, Word } from '@/components/bits'
 import { loopTarget, StepFlow } from '@/components/step-flow'
@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { asRun, effortsOf, stepsOf, useStore, type Factory, type Provider, type SpaceId, type Step, type Work } from '@/lib/api'
+import { asRun, effortsOf, MOST_ASKS, stepsOf, useStore, type Factory, type Provider, type SpaceId, type Step, type Work } from '@/lib/api'
 import { AI, aiName, EFFORT, modelName, PROVIDERS, SPACE, stepSetup, WORK, WORKS } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -60,6 +60,7 @@ export function FactoryEditor({ title, about, action, factory, follows, agents, 
           const base = theirs?.find((item) => item.id === step.id)
           const mine = follows && !same(step, base)
           const isOpen = open === step.id
+          const { ask } = asRun(state, space, step)
           return (
             <li key={step.id}>
               <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 px-5 py-3.5">
@@ -71,6 +72,7 @@ export function FactoryEditor({ title, about, action, factory, follows, agents, 
                 <div className="min-w-0 flex-[1.2] basis-60">
                   <p>{stepSetup(asRun(state, space, step))}</p>
                   {back && <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground"><RepeatIcon aria-hidden className="size-3.5 shrink-0" />Back to {back.name} if it finds problems, up to {step.max} rounds</p>}
+                  {ask && <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground"><MessagesSquareIcon aria-hidden className="size-3.5 shrink-0" />Can ask {aiName(ask)} while it works</p>}
                 </div>
                 {follows && mine && <Word tone="blue">Only here</Word>}
                 <Button variant="ghost" size="sm" aria-expanded={isOpen} aria-label={`${isOpen ? 'Close' : 'Change'} ${step.name}`} onClick={() => setOpen(isOpen ? '' : step.id)}>{isOpen ? 'Close' : 'Change'}</Button>
@@ -113,12 +115,14 @@ function StepForm({ step, before, agents, code, options, onChange, children }: {
   const { ai, provider: first } = state.spaces[space]
   // Someone who is not signed in can be looked at, but does not get the step yet.
   const [wanted, setWanted] = useState<Provider>()
-  const { provider: now = first, effort } = asRun(state, space, step)
+  const { provider: now = first, effort, ask } = asRun(state, space, step)
   const provider = wanted && !ai[wanted].signedIn ? wanted : now
+  const [helper, setHelper] = useState<Provider>()
+  const missing = helper && !ai[helper].signedIn ? helper : undefined
   const models = now === 'claude' ? options.models.map((id) => [id, modelName(id)]) : [...(ai[now].models ?? []).map(({ id, name }) => [id, name]), ['', modelName('')]]
   if (!models.some(([id]) => id === step.model)) models.push([step.model, modelName(step.model)])
   /** A step without a model or an agent follows the default AI, also when that becomes another one. */
-  const by = (provider: Provider, model: string, agent: string) => onChange({ provider: provider === first && !model && !agent ? undefined : provider, model, agent })
+  const by = (provider: Provider, model: string, agent: string) => onChange({ provider: provider === first && !model && !agent ? undefined : provider, model, agent, ask: step.ask === provider ? undefined : step.ask })
   const choose = (next: Provider) => {
     setWanted(next)
     if (ai[next].signedIn && next !== now) by(next, '', '')
@@ -162,6 +166,25 @@ function StepForm({ step, before, agents, code, options, onChange, children }: {
           </div>
         )}
         {now === 'google' && provider === now && <p className="flex items-center gap-2.5 rounded-xl border border-tone-amber-line bg-tone-amber-bg px-4 py-2.5 text-[13px] text-tone-amber-fg"><InfoIcon aria-hidden className="size-4 shrink-0" />Google cannot ask you while it works. It skips what it may not do, and Orkovo tells you what was skipped.</p>}
+        <div className="flex flex-col gap-3 rounded-xl border bg-card px-4 py-3.5">
+          <div className="flex items-center gap-3">
+            <MessagesSquareIcon aria-hidden className="size-[18px] shrink-0" />
+            <div className="min-w-0 flex-1">
+              <h4 id={`${id}ask`} className="text-[13px] font-medium">Ask another AI while it works</h4>
+              <p className="text-[13px] text-muted-foreground">For a second opinion in the middle of the step. It waits for the answer and then carries on.</p>
+            </div>
+          </div>
+          <div role="group" aria-labelledby={`${id}ask`} className="flex flex-wrap gap-2">
+            <Pick on={!ask && !missing} onClick={() => (setHelper(undefined), ask && onChange({ ask: undefined }))}>Nobody</Pick>
+            {PROVIDERS.filter((other) => other !== now).map((other) => <Pick key={other} on={other === (missing ?? ask)} onClick={() => (setHelper(other), ai[other].signedIn && other !== ask && onChange({ ask: other }))}>{aiName(other)}</Pick>)}
+          </div>
+          <p role="status" className="text-[13px] leading-5 text-muted-foreground">
+            {missing ? `${aiName(missing)} is not signed in for ${SPACE[space].name}. Sign in first, then you can choose it here.`
+              : !ask ? `${aiName(now)} does this step alone. Nothing goes to another AI.`
+              : !ai[ask].signedIn ? `${aiName(ask)} is not signed in for ${SPACE[space].name}, so ${aiName(now)} gets no answer. Sign in first.`
+              : `${aiName(now)} can ask ${aiName(ask)} up to ${MOST_ASKS} questions in this step. ${aiName(ask)} can read this project but cannot change it. The answers count towards your ${aiName(ask)} plan.`}
+          </p>
+        </div>
         {before.length > 0 && (
           <div className="flex flex-col gap-3.5 rounded-xl border bg-card px-4 py-3.5">
             <div className="flex items-center gap-3">

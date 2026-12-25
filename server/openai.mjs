@@ -169,8 +169,11 @@ const PICTURE = ({ data, mimeType }) => ({ type: 'image', source: { type: 'base6
 // One thing Codex did, as the tools that Claude would have used for it.
 function toolsOf(item, cwd) {
   const { id, type } = item
-  if (type === 'commandExecution')
-    return [{ id, name: 'Bash', input: { command: plain(item.command) }, answer: item.aggregatedOutput ?? '', failed: item.status === 'declined' || Boolean(item.exitCode), ...(item.status === 'declined' && { answer: 'The person said no.' }) }]
+  if (type === 'commandExecution') {
+    // It reads files with commands, and says which ones.
+    const reads = (item.commandActions ?? []).filter((one) => one.type === 'read' && one.path).map((one) => path.resolve(cwd, one.path))
+    return [{ id, name: 'Bash', input: { command: plain(item.command), ...(reads.length && { reads }) }, answer: item.aggregatedOutput ?? '', failed: item.status === 'declined' || Boolean(item.exitCode), ...(item.status === 'declined' && { answer: 'The person said no.' }) }]
+  }
   if (type === 'fileChange')
     return item.changes.map(({ path: name, kind, diff }, at) => {
       const target = path.resolve(cwd, name)

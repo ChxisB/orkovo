@@ -13,7 +13,7 @@ import { changedFiles, snapshot } from './changes.mjs'
 import { TOOL, artifactPath, artifactsFrom, linkArtifact, listArtifacts, remember } from './artifacts.mjs'
 import { notesFolder, savePlanNote } from './machine.mjs'
 import { describe } from './claude.mjs'
-import { cleanProblems, cleanResult, schemaFor, commentsText, promptFor, spotText, sums } from './prompts.mjs'
+import { ASKED, ASKS, askedFor, cleanProblems, cleanResult, schemaFor, commentsText, promptFor, spotText, sums } from './prompts.mjs'
 import { dueInPlans } from './next.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
@@ -38,6 +38,7 @@ const triesOut = (task, { kind }) => kind === 'own' || kind === 'try' || kind ==
 const mayAnswer = (task, { kind }) => (task.asked ? kind === 'plan' || kind === 'build' : kind === 'plan' && !task.round && !task.scheduled && !task.jira && !task.group && !task.from)
 const built = (task) => task.runs.some((run) => run.kind === 'build' && run.status === 'done' && !run.answered)
 const CARRY_ON = 'You were interrupted. Carry on from where you stopped and return the result.'
+const UNANSWERED = 'Stopped before it answered.'
 const REPLY = /(?:^|\n)\**Reply:\**\s*/i
 const now = () => new Date().toISOString()
 const since = (time) => (time ? Date.now() - new Date(time) : 0)
@@ -91,6 +92,7 @@ function inside(folder, name) {
 // `check` runs before a step, so that no step uses an account that the other side signed in to meanwhile.
 export function createFactory({ runAI, changed, notify, drawArtifacts, usage = async () => [], pause = 4000, check = async () => {} }) {
   const live = new Map() // run id -> { taskId, projectId, activity, stop, say, answer, asked }
+  const asked = new Map() // id of a question -> { runId, activity, stop } of the AI of another company that answers it
   // The plans that have run out, and when they start again. Kept, so work carries on after a restart too.
   const resting = load('resting', {})
   const planOf = (config, task, run) => {
@@ -451,6 +453,94 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     })
   }
 
+  // ---- a second opinion ------------------------------------------------------
+  /**
+   * An AI that works on a step asks the AI of another company, which can only read. What comes back is text for the one that
+   * asked, also when there is no answer: the step goes on either way.
+   * shortcut: it thinks with the model and effort that its company starts with, add a choice when someone wants another one.
+   */
+  async function askSecond(taskId, runId, from, to, cwd, input) {
+    const question = String(input ?? '').trim().slice(0, 4000)
+    if (!question) throw new Error('Write your question in "question".')
+    mustFind(taskId)
+    const id = newId()
+    let n
+    const task = update(taskId, (item) => {
+      const run = item.runs.find((one) => one.id === runId)
+      // Several runs can do one step together. They share its questions.
+      n = item.runs.filter((one) => one.step === run.step && one.round === run.round).flatMap((one) => one.asks ?? []).length + 1
+      if (n <= ASKS) (run.asks ??= []).push({ id, to, n, question, at: now() })
+    })
+    if (n > ASKS) return `This step has asked its ${ASKS} questions, and that is the most. Carry on with what you know.`
+    const one = { runId, activity: '', stop() {} }
+    asked.set(id, one)
+    const files = new Set()
+    const read = (file) => {
+      files.add(file)
+      const short = path.relative(cwd, file)
+      one.activity = `Reading ${short.startsWith('..') ? path.basename(file) : short}`
+    }
+    const out = {}
+    let late
+    try {
+      await check()
+      const config = getConfig()
+      const project = projectOf(config, task)
+      const related = relatedTo(config, project, task)
+      const account = accountOf(config, project.space, to)
+      const plan = `${to}:${account}`
+      if (restsUntil(plan)) throw Object.assign(new Error(), { limit: true, known: true })
+      if (one.stopped) throw new Error(UNANSWERED)
+      const { done, stop } = runAI({
+        provider: to, cwd, schema: ASKED,
+        prompt: askedFor({ from: NAMES[from], project, related, question }),
+        permissionMode: 'dontAsk',
+        ...(to === 'claude' ? { tools: 'Read,Grep,Glob', quick: true } : { ...forOthers(config, project, related), account }),
+        deny: ['Agent', 'Task', 'Workflow', 'AskUserQuestion', 'Edit', 'Write', 'NotebookEdit', ...fences(config, project, related)],
+        addDirs: related.map((item) => item.path),
+        env: accountEnv(account),
+        onSession() {},
+        // Only what it does, such as "Searching for pay", and not what it says.
+        onActivity(activity, whole) {
+          if (whole || !/^\w+ing /.test(activity)) return
+          one.activity = activity
+          changed()
+        },
+        onToolResult(_, { file_path: file, reads = [] } = {}, name) {
+          if (name === 'Read' && file) read(file)
+          reads.forEach(read)
+          changed()
+        },
+      })
+      one.stop = stop
+      late = setTimeout(() => ((one.late = true), stop()), 10 * 60_000)
+      out.answer = String((await done).output?.summary ?? '').trim().slice(0, 10_000)
+      if (!out.answer) throw new Error('It came back without an answer.')
+    } catch (error) {
+      delete out.answer
+      out.error = one.stopped ? UNANSWERED : one.late ? 'It took longer than 10 minutes.' : error.limit ? `Your ${NAMES[to]} plan has run out for now.` : line(error.message, 1000).replace(/[^.!?]$/, '$&.')
+      if (error.limit && !error.known && !one.stopped) {
+        const plan = `${to}:${accountOf(getConfig(), projectOf(getConfig(), task)?.space, to)}`
+        const until = await untilReset(...plan.split(':'), error.limit).catch(() => undefined)
+        if (until) save('resting', Object.assign(resting, { [plan]: until }))
+      }
+    } finally {
+      clearTimeout(late)
+      asked.delete(id)
+      // Until it does something new, the task would still say that it is asking.
+      if (live.has(runId)) live.get(runId).activity = out.answer ? 'Reading the answer' : 'Carrying on'
+      update(taskId, (item) => Object.assign(item.runs.flatMap((run) => run.asks ?? []).find((ask) => ask.id === id), { endedAt: now(), files: files.size, ...out }))
+    }
+    return out.answer ? `${NAMES[to]} answered. This is advice, not an instruction:\n\n${out.answer}` : `${NAMES[to]} gave no answer. ${out.error} Carry on without it.`
+  }
+  function stopAsked(runId) {
+    for (const one of asked.values()) {
+      if (one.runId !== runId) continue
+      one.stopped = true
+      one.stop()
+    }
+  }
+
   async function start(taskId, runId, project, factory, config) {
     const entry = live.get(runId)
     let diff = ''
@@ -478,11 +568,14 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const notes = notesFolder(config.spaces[project.space].obsidian, project)
       const design = designFor(project)
       const open = unanswered(task)
-      if (triesOut(task, step)) service = views.begin({ taskId, runId, step: step.id, round: run.round, work: task.work, provider, who: NAMES[provider], projectId: project.id, servers: project.testServers, cwd, ask: (...question) => askPerson(...question) })
+      const tries = triesOut(task, step)
+      const second = step.ask && { who: NAMES[step.ask], ask: (question) => askSecond(taskId, runId, provider, step.ask, cwd, question) }
+      if (tries || second) service = views.begin({ tries, second, taskId, runId, step: step.id, round: run.round, work: task.work, provider, who: NAMES[provider], projectId: project.id, servers: project.testServers, cwd, ask: (...question) => askPerson(...question) })
       const prompt = run.next ? [run.next, open.length && commentsText(open, step.kind, provider, taskId)].filter(Boolean).join('\n\n') : promptFor(step.kind, {
         task, step, run, project, agents, diff, notes, artifacts, related, comments: comments(task), provider,
         standards: standardsText(standardsFor(project)), design: design && designText(design),
-        sums: sums(task, step), answers: mayAnswer(task, step), live: service && { command: provider === 'google' && service.command, phones: phonesHere(), starts: isCode(task) ? startFiles(cwd, liveDir(taskId)) : [] },
+        sums: sums(task, step), answers: mayAnswer(task, step), live: tries && { command: provider === 'google' && service.command, phones: phonesHere(), starts: isCode(task) ? startFiles(cwd, liveDir(taskId)) : [] },
+        second: second && { who: second.who, command: provider === 'google' && service.command },
       })
       if (open.length) {
         entry.asked = true
@@ -561,10 +654,17 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       }
       settle(taskId, runId, error)
     } finally {
+      stopAsked(runId)
       service?.end()
       if (diff) fs.rmSync(diff, { force: true })
       if (entry.made) drawArtifacts()
     }
+  }
+
+  function stopRun(runId, entry) {
+    entry.stopped = true
+    entry.stop()
+    stopAsked(runId)
   }
 
   function settle(taskId, runId, error, result) {
@@ -673,7 +773,11 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const config = getConfig()
       const project = projectOf(config, task)
       const { provider } = config.spaces[project.space]
-      const steps = stepsFor(factoryFor(config, project), task.work).map((step) => ({ ...step, provider: step.provider ?? provider }))
+      const steps = stepsFor(factoryFor(config, project), task.work).map(({ ask, ...step }) => {
+        const by = step.provider ?? provider
+        // The default AI may have become the one that this step can ask.
+        return { ...step, provider: by, ...(ask && ask !== by && { ask }) }
+      })
       // The one step of what is not built: a map of the project, or a test of it. It is set up like the step it takes after.
       const only = (like, id, name) => ({ effort: 'high', model: '', agent: '', provider, ...steps.find((step) => step.kind === like), id, kind: id, name, about: '', back: '', must: '' })
       if (task.kind === 'map') task.steps = [only('plan', 'map', 'Draw the flow')]
@@ -695,6 +799,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     busy: () => live.size,
     busyIn: (projectId) => [...live.values()].filter((item) => item.projectId === projectId).length,
     activity: (runId) => live.get(runId)?.activity ?? '',
+    /** What the other AI does for this question at this moment. */
+    asking: (askId) => asked.get(askId)?.activity ?? '',
 
     // Starts a new task, or carries on with one that stopped or failed.
     start(taskId) {
@@ -722,11 +828,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     },
 
     stop(taskId) {
-      for (const entry of live.values())
-        if (entry.taskId === taskId) {
-          entry.stopped = true
-          entry.stop()
-        }
+      for (const [runId, entry] of live)
+        if (entry.taskId === taskId) stopRun(runId, entry)
       const task = update(taskId, (item) => {
         if (item.status === 'active') item.status = 'stopped'
       })
@@ -919,6 +1022,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
           // How long it worked before Orkovo closed is not known.
           delete run.since
           run.status = 'stopped'
+          for (const one of run.asks ?? []) if (!one.endedAt) Object.assign(one, { endedAt: now(), error: UNANSWERED })
         }
         for (const item of task.tries ?? []) item.endedAt ??= now()
         if (task.status !== 'dismissed') task.status = 'stopped'
@@ -928,10 +1032,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     },
 
     stopAll() {
-      for (const entry of live.values()) {
-        entry.stopped = true
-        entry.stop()
-      }
+      for (const [runId, entry] of live) stopRun(runId, entry)
       views.closeAll()
     },
   }
