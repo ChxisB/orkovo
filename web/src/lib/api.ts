@@ -37,7 +37,7 @@ export type Project = {
 
 export type Question = { kind: 'claude' | 'plan' | 'ship' | 'problem' | 'permission' | 'other'; text: string; options: string[]; detail?: string }
 export type Run = {
-  id: string; step: string; kind: string; round: number; title: string
+  id: string; step: string; kind: string; round: number; title: string; /** It only answered. */ answered?: boolean
   status: 'queued' | 'running' | 'waiting' | 'done' | 'stopped' | 'failed'
   answers: { question: string; answer: string; at: string }[]
   worked: number; waited: number; since: string | null; askedAt: string | null; startedAt: string | null; endedAt: string | null
@@ -58,7 +58,7 @@ export type Task = {
   /** Code when it is missing. */ work?: Work
   /** What it wrote: a path in the project folder, or the address of a page. */ files?: string[]; sources?: Source[]
   /** What is open to look at now. */ live?: Live; /** An AI tries it out at this moment. */ trying?: boolean
-  /** Finished, and the person did not look at it yet. */ ready?: boolean; /** What came out of it, in plain words. */ result?: Result
+  /** Finished, and the person did not look at it yet. */ ready?: boolean; /** The last thing said was a question, and it got an answer. */ answered?: boolean; /** What came out of it, in plain words. */ result?: Result
 }
 export type Result = {
   title: string; text: string; before: { what: string; was: string; now: string }[]; same: string

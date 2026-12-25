@@ -31,6 +31,10 @@ const PLANNED = { code: 'The plan is ready. Should it be built?', document: 'The
 const READ_ONLY = ['plan', 'review', 'security', 'map']
 // The steps that try out what was made, where the person can watch.
 const triesOut = (task, { kind }) => kind === 'own' || kind === (isCode(task) ? 'test' : 'review')
+// Whether this step may find that there is nothing to do but answer: at the start of what a person typed, and after a
+// comment on finished work. What comes from a schedule, Jira, a plan or another project is always work.
+const mayAnswer = (task, { kind }) => (task.asked ? kind === 'plan' || kind === 'build' : kind === 'plan' && !task.round && !task.scheduled && !task.jira && !task.group && !task.from)
+const built = (task) => task.runs.some((run) => run.kind === 'build' && run.status === 'done' && !run.answered)
 const CARRY_ON = 'You were interrupted. Carry on from where you stopped and return the result.'
 const REPLY = /(?:^|\n)\**Reply:\**\s*/i
 const now = () => new Date().toISOString()
@@ -189,6 +193,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     delete task.doneAt
     delete task.ready
     delete task.result
+    delete task.answered
+    delete task.asked
   }
   // Without a step of its own to go back to, a fix goes to the nearest build step before it.
   function sendBack(task, step, found) {
@@ -217,13 +223,16 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   const unread = (task) => comments(task).filter((item) => !item.from && !item.seen)
   const unanswered = (task) => comments(task).filter((item) => !item.from && !item.answered)
 
-  // Goes through Build and everything after it again, for what the person wrote. False when there is nothing to go back for.
+  // Goes back for what the person wrote: to Build, or to the first step when nothing was built yet, so it is decided again
+  // whether there is work to do. False when there is nothing to go back for.
   function reopen(task) {
     const wishes = unread(task).map((item) => item.text + (item.about ? spotText(task.id, item.about) : '')).join('\n\n')
-    const to = task.steps.find((step) => step.kind === 'build') ?? task.steps.find((step) => step.kind !== 'ship')
+    const to = task.answered && !built(task) ? task.steps[0] : task.steps.find((step) => step.kind === 'build') ?? task.steps.find((step) => step.kind !== 'ship')
     if (!wishes || !to) return false
+    const asked = { done: task.status === 'done', ready: Boolean(task.ready) }
     task.loops = {}
     goBack(task, to.id, wishes)
+    task.asked = asked
     return true
   }
 
@@ -240,7 +249,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     if (run?.question.kind === 'ship') {
       if (!reopen(task)) return
       unask(run)
-      Object.assign(run, { status: 'done', summary: 'You asked for a change first.' })
+      Object.assign(run, { status: 'done', summary: 'You wrote something first.' })
     } else if (run && run.question.kind !== 'other' && run.sessionId) {
       unask(run)
       delete run.found
@@ -287,7 +296,9 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       task.runs.push(...made)
       if (made.length) return true
     }
-    const next = task.steps[task.steps.indexOf(step) + 1]
+    // An answer changes nothing, so no step checks it. Work that was built and not yet shipped is still asked about.
+    const next = !task.answered ? task.steps[task.steps.indexOf(step) + 1]
+      : built(task) && !task.asked?.done ? task.steps.find((item) => item.kind === 'ship' && item !== step) : undefined
     if (next) task.step = next.id
     else if (!reopen(task)) finish(task, config, project)
     return true
@@ -298,11 +309,13 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     task.doneAt = now()
     // The person still has a look at it. Who just said what should happen with the changes has done that already.
     const looked = task.runs.some((run) => run.kind === 'ship' && run.round === task.round && run.answers.length)
-    if (task.kind !== 'map' && !task.from && !looked) task.ready = true
+    // An answer alone leaves nothing to check, but what was waiting to be checked still is.
+    const unchecked = !task.answered || task.asked?.ready || (built(task) && !task.asked?.done)
+    if (unchecked && task.kind !== 'map' && !task.from && !looked) task.ready = true
     writeNote(config, project, task)
     // Kept, so the changes can still be seen after the worktree is gone or the folder has moved on.
     if (task.base) changedFiles(task.worktree?.path ?? project.path, task.base).then((files) => (saveChanges(task.id, files), changed()), (error) => console.error(now(), error.message))
-    notify(task.kind === 'map' ? 'Map ready' : task.ready ? 'Ready to check' : 'Task done', task.title)
+    notify(task.kind === 'map' ? 'Map ready' : task.ready ? 'Ready to check' : task.answered ? 'Answered' : 'Task done', task.title)
   }
 
   function writeNote({ obsidian }, project, task) {
@@ -463,7 +476,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const prompt = run.next ? [run.next, open.length && commentsText(open, step.kind, provider, taskId)].filter(Boolean).join('\n\n') : promptFor(step.kind, {
         task, step, run, project, agents, diff, notes, artifacts, related, comments: comments(task), provider,
         standards: standardsText(standardsFor(project)), design: design && designText(design),
-        sums: sums(task, step), live: service && { command: provider === 'google' && service.command, phones: phonesHere(), starts: isCode(task) ? startFiles(cwd, liveDir(taskId)) : [] },
+        sums: sums(task, step), answers: mayAnswer(task, step), live: service && { command: provider === 'google' && service.command, phones: phonesHere(), starts: isCode(task) ? startFiles(cwd, liveDir(taskId)) : [] },
       })
       if (open.length) {
         entry.asked = true
@@ -502,7 +515,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         agent: step.agent || (agents.includes(run.agent) ? run.agent : ''),
         model: step.model,
         effort: step.effort,
-        schema: schemaFor(step.kind, task.work, provider, sums(task, step)),
+        schema: schemaFor(step.kind, task.work, provider, sums(task, step), mayAnswer(task, step)),
         service,
         permissionMode: readOnly ? 'dontAsk' : factory.permissions,
         // A step that only reads can't ask, and facts are checked where they came from.
@@ -579,6 +592,16 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       if (result.output.reply) answered = [step.id, result.output.reply, providerOf(task, step.id)]
       Object.assign(run, { sessionId: result.sessionId, summary, denied: result.denied })
       if (status === 'question') return ask(task, run, 'claude', question || summary, options)
+      if (status === 'answered' && mayAnswer(task, step)) {
+        // The answer is a message of the task like any other, so later steps read it too. Claude may have sent it already.
+        if (!(task.comments ?? []).some((item) => item.from && item.at >= run.startedAt))
+          (task.comments ??= []).push({ id: newId(), from: providerOf(task, step.id), step: step.id, text: String(result.output.reply || summary).trim().slice(0, 20_000), at: now() })
+        for (const item of unanswered(task)) if (item.seen) item.answered = true
+        delete run.summary
+        run.answered = task.answered = true
+        return rest(run, 'done')
+      }
+      if (status === 'done') delete task.asked
       if (map) task.map = map
       if (status === 'done' && result.output.result && !result.failed) task.result = cleanResult(result.output.result)
       if (files?.length) task.files = [...new Set([...files.map((name) => line(name, 500)).filter(Boolean), ...(task.files ?? [])])].slice(0, 30)
@@ -613,15 +636,16 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     update(taskId, (task) => void task.artifacts.push({ slug, title, url }))
   }
 
-  // `from` is the task in another project that this one is a part of, and `jira` the issue it was made from.
-  function add({ projectId, title, details, artifacts, related, kind, work, group, start: startNow }, { from, jira } = {}) {
+  // `from` is the task in another project that this one is a part of, `jira` the issue it was made from, and `scheduled`
+  // says that nobody typed it just now.
+  function add({ projectId, title, details, artifacts, related, kind, work, group, start: startNow }, { from, jira, scheduled } = {}) {
     if (!getConfig().projects.some((project) => project.id === projectId)) throw new Error('Choose a project first.')
     const name = String(title ?? '').trim().slice(0, 300)
     if (!name) throw new Error('Say what you want done.')
     const task = {
       id: newId(), projectId, kind: kind === 'map' ? 'map' : 'task', work: kind !== 'map' && WORKS.includes(work) ? work : 'code', title: name, details: String(details ?? '').slice(0, 50_000),
       artifacts: (Array.isArray(artifacts) ? artifacts : []).slice(0, 20).map(({ slug, title: label, url }) => ({ slug: String(slug), title: String(label), url: String(url) })),
-      ...(Array.isArray(related) && { related: related.map(String) }), ...(from && { from }), ...(jira && { jira }), group: line(group, 80),
+      ...(Array.isArray(related) && { related: related.map(String) }), ...(from && { from }), ...(jira && { jira }), ...(scheduled && { scheduled }), group: line(group, 80),
       status: 'upcoming', step: '', steps: [], round: 0, loops: {}, runs: [], createdAt: now(), updatedAt: now(),
     }
     saveTask(task)
@@ -743,7 +767,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       if (!live.get(runId)?.say?.(text)) throw new Error('This step takes no message right now. Write a comment on the task, or try again in a moment.')
     },
 
-    // A comment on a task, or on one of its later steps. A finished task goes back to Build for it.
+    // A comment on a task, or on one of its later steps. On a finished task it is answered, or goes back to Build.
     // `about` is the place in the live view that it points at.
     comment(taskId, { text: input, step, about }) {
       const text = String(input ?? '').trim().slice(0, 50_000)

@@ -7,10 +7,10 @@ import { cn } from '@/lib/utils'
 export function whenRead(task: Task) {
   const who = aiOf(task, task.step)
   if (task.status === 'upcoming') return `${who} reads it when the task starts.`
-  if (task.status === 'done') return 'The task goes back to Build for it.'
+  if (task.status === 'done') return `${who} answers, or makes the change you ask for.`
   if (task.status !== 'active') return `${who} reads it when you let the task carry on.`
   if (task.heldBy) return `${who} reads it when its turn comes.`
-  if (questionsOf(task).some((run) => run.question!.kind === 'ship')) return 'The task goes back to Build for it first.'
+  if (questionsOf(task).some((run) => run.question!.kind === 'ship')) return `${who} answers, or goes back to Build first if you ask for a change.`
   return who === 'Google' ? 'Google reads it when it is done with what it does now.' : `${who} picks it up after a few moments.`
 }
 /** Whether it was read, and else when it will be. */

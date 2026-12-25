@@ -40,7 +40,7 @@ function Open({ task, tab }: { task: Task; tab: string }) {
   const [box, setBox] = useState(0)
   const [step, setStep] = useState(NOW)
   const active = task.status === 'active'
-  const finished = task.kind === 'task' && (statusOf(task) === 'check' || task.status === 'done')
+  const finished = task.kind === 'task' && !task.answered && (statusOf(task) === 'check' || task.status === 'done')
   const side = useSide(tab, !finished || Boolean(tab))
   const end = useEnd(!finished)
   useClock(active)
@@ -86,7 +86,7 @@ function Open({ task, tab }: { task: Task; tab: string }) {
     <>
       <Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}`]]} badge={<StateWord task={task} />} actions={<><Actions task={task} full={full} />{panels.length > 0 && <SideButton side={side} />}</>} />
       <Split side={side} panels={panels} label="Task">
-        {task.kind === 'task' && !finished && task.status !== 'dismissed' && <Top><StepLine task={task} /></Top>}
+        {task.kind === 'task' && !finished && !task.answered && task.status !== 'dismissed' && <Top><StepLine task={task} /></Top>}
         <Log end={end} gap={finished ? 'gap-[34px] py-7' : undefined}>
           {finished
             ? <Outcome task={task} full={full} files={code ? files : []} onFiles={() => side.show('changes')} onDocument={read} onShow={show} onFinish={(text) => { drafts.set(boxId, text); setBox(box + 1) }} />
@@ -95,7 +95,7 @@ function Open({ task, tab }: { task: Task; tab: string }) {
         {task.status !== 'dismissed' && task.kind === 'task' && (
           <Foot>
             <MessageBox
-              key={box} id={boxId} focus={box > 0} label={finished ? 'Ask for a change' : 'Say something about this task'} placeholder={finished ? 'Ask for a change' : 'Say something about this task'}
+              key={box} id={boxId} focus={box > 0} label={finished ? 'Ask a question, or ask for a change' : 'Say something about this task'} placeholder={finished ? 'Ask a question, or ask for a change' : 'Say something about this task'}
               hint={target === NOW ? whenRead(task) : `${aiOf(task, target)} reads it when the task gets to ${stepName(task, target)}.`}
               right={later.length > 0 && (
                 <Select value={target} onValueChange={setStep}>

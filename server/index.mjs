@@ -510,7 +510,7 @@ server.on('listening', () => {
         remind: (item) => notify('Reminder', item.title),
         startTask: (item) => {
           try {
-            factory.add({ projectId: item.projectId, title: item.title, work: item.work, start: true })
+            factory.add({ projectId: item.projectId, title: item.title, work: item.work, start: true }, { scheduled: true })
           } catch (error) {
             notify('A schedule could not run', `${item.title}: ${error.message}`)
           }

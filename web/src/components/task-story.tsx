@@ -23,7 +23,7 @@ export function Told({ task, full }: { task: Task; full?: FullTask | null }) {
     <>
       <Mine {...written(full?.details || task.title)} />
       {items.map(({ run, comment }) => {
-        if (run) return <Ran key={run.id} task={task} run={run} name={[stepName(task, run.step), looped.has(run.step) && `round ${run.round + 1}`, runs.some((other) => other !== run && other.step === run.step && other.round === run.round) && run.title].filter(Boolean).join(', ')} />
+        if (run) return <Ran key={run.id} task={task} run={run} name={run.answered ? 'Answer' : [stepName(task, run.step), looped.has(run.step) && `round ${run.round + 1}`, runs.some((other) => other !== run && other.step === run.step && other.round === run.round) && run.title].filter(Boolean).join(', ')} />
         if (!comment!.from) return <Mine key={comment!.id} {...written(comment!.text)} under={reading(task, comment!)}>{comment!.about && <Place task={task} about={comment!.about} onOpen={setOpen} />}</Mine>
         return <div key={comment!.id}><span className="sr-only">{aiName(comment!.from)}: </span><Markdown text={comment!.text} /></div>
       })}

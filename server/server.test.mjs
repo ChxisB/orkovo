@@ -329,6 +329,63 @@ test('a question pauses the task and the answer resumes the same session', async
   assert.throws(() => engine.answer(task().id, id, 'Red'), /already been answered/)
 })
 
+test('a greeting or a question is answered and runs no more steps, until work is asked for', async () => {
+  const { engine, calls, task, waiting, told } = setup({ steps: [step('plan'), step('build'), step('review')] })
+  engine.add({ projectId: 'p', title: 'Hi', start: true })
+  await settled()
+  assert.ok(calls[0].schema.properties.status.enum.includes('answered'))
+  assert.match(calls[0].prompt, /is there work to do/)
+  await calls[0].reply({ status: 'answered', summary: 'Hello. What shall we do?' })
+  assert.deepEqual([task().status, task().ready, calls.length], ['done', undefined, 1])
+  assert.equal(task().comments.at(-1).text, 'Hello. What shall we do?')
+  assert.equal(told.at(-1), 'Answered')
+
+  // Nothing is built yet, so a wish goes to the plan again, which may now find work.
+  engine.comment(task().id, { text: 'Add search' })
+  await until(() => calls.length === 2)
+  assert.equal(task().step, 'plan')
+  assert.match(calls[1].prompt, /Hello\. What shall we do\?[^]*Add search/)
+  await calls[1].reply({ status: 'done', plan: '# Search' })
+  engine.answer(task().id, waiting().id, CHOICE.build)
+  await settled()
+  assert.ok(!calls[2].schema.properties.status.enum.includes('answered'))
+  await calls[2].reply({ status: 'done' })
+  await calls[3].reply({ status: 'done' })
+  assert.deepEqual([task().status, task().ready], ['done', true])
+
+  // A question about finished work is answered without being built or reviewed again.
+  engine.comment(task().id, { text: 'Which file is it in?' })
+  await until(() => calls.length === 5)
+  assert.ok(calls[4].schema.properties.status.enum.includes('answered'))
+  await calls[4].reply({ status: 'answered', summary: 'search.js' })
+  assert.deepEqual([task().status, task().ready, calls.length], ['done', true, 5])
+  assert.equal(task().comments.at(-1).text, 'search.js')
+})
+
+test('a question about work that waits to be shipped is answered, and shipping is asked again', async () => {
+  const { engine, calls, task, waiting } = setup({ steps: [step('build'), step('ship')] }, { repo: true })
+  engine.add({ projectId: 'p', title: 'Round the corners', start: true })
+  await until(() => calls.length === 1)
+  await calls[0].reply({ status: 'done' })
+  engine.comment(task().id, { text: 'How round?' })
+  await until(() => calls.length === 2)
+  await calls[1].reply({ status: 'answered', summary: '8 pixels' })
+  assert.deepEqual([task().step, waiting().question.kind, calls.length], ['ship', 'ship', 2])
+})
+
+test('work from Jira or a schedule is never only answered', async () => {
+  const { engine, calls, waiting } = setup({ steps: [step('plan'), step('build')] })
+  const { id } = engine.add({ projectId: 'p', title: 'Why does it fail?' }, { jira: { key: 'AB-1' } })
+  engine.start(id)
+  await settled()
+  engine.add({ projectId: 'p', title: 'What changed this week?', start: true }, { scheduled: true })
+  await until(() => calls.length === 2)
+  assert.ok(!calls[1].schema.properties.status.enum.includes('answered'))
+  assert.ok(!calls[0].schema.properties.status.enum.includes('answered'))
+  await calls[0].reply({ status: 'answered', summary: 'Because' })
+  assert.equal(waiting().question.kind, 'plan')
+})
+
 test('a step sends the work back until its rounds are used up, then the person decides', async () => {
   const { engine, calls, task, waiting } = setup({ approvePlan: false, steps: [step('build'), step('review', { max: 3 })] })
   engine.add({ projectId: 'p', title: 'Fix', start: true })

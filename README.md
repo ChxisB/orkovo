@@ -139,6 +139,9 @@ You can also [build the app yourself](#change-the-code).
 Every task goes through the same steps. A step that finds a problem sends the
 work back, so it is fixed and checked again.
 
+A greeting or a simple question is not work: you get an answer, and no other step
+runs. Ask for something to be made or changed and the factory starts.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/factory-dark.webp">
