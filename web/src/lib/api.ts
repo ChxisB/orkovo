@@ -3,8 +3,9 @@ import { toast } from 'sonner'
 
 export type Provider = 'claude' | 'openai' | 'google'
 /** One of them on one side. `own`: an account for this side only. `withKey`: signed in with an API key, which Orkovo does not use. */
-export type AiAccount = { installed: boolean; signedIn: boolean; plan: string; email: string; own: boolean; signingIn: boolean; checking?: boolean; withKey?: boolean; models?: { id: string; name: string; efforts: string[] }[] }
-export type Step = { id: string; kind: string; name: string; about: string; agent: string; model: string; effort: string; back: string; max: number; must: string; /** Who does it, when that is not Claude. */ provider?: Exclude<Provider, 'claude'> }
+export type AiAccount = { installed: boolean; signedIn: boolean; plan: string; email: string; own: boolean; signingIn: boolean; checking?: boolean; withKey?: boolean; models?: { id: string; name: string; efforts: string[]; /** The one it takes when nobody chose. */ main?: boolean }[]; /** How much of the plan is used, in percent. Empty when nobody tells. */ limits?: Limit[] }
+export type Limit = { name: string; used: number; resets: string | null }
+export type Step = { id: string; kind: string; name: string; about: string; agent: string; model: string; effort: string; back: string; max: number; must: string; /** Who does it. Without one: the default AI of its side, or Claude in a task from before there were others. */ provider?: Provider }
 /** What a task is about. Each has steps of its own. */
 export type Work = 'code' | 'document' | 'research' | 'other'
 export type Permissions = 'manual' | 'acceptEdits' | 'auto'
@@ -16,7 +17,7 @@ export type SpaceId = 'work' | 'personal'
 export type Space = {
   factory: Factory; relatedStart: 'none' | 'look'; agents: string[]
   /** Its own Claude account, or the one that Claude Code uses on this computer. */ ownAccount: boolean; folder: string
-  ai: Record<Provider, AiAccount>; /** For new chats and new steps. */ provider: Provider
+  ai: Record<Provider, AiAccount>; /** The default: for new chats, and for every step where nobody else was chosen. */ provider: Provider
   /** Asks before it starts one of the waiting tasks by itself. */ askToStart: boolean
   /** The task it asks about now, or empty. */ asking: string
   /** Who is signed in to Jira. `ended`: they have to sign in again. */ jira: { email: string; name: string; ended: boolean } | null
@@ -41,6 +42,7 @@ export type Run = {
   answers: { question: string; answer: string; at: string }[]
   worked: number; waited: number; since: string | null; askedAt: string | null; startedAt: string | null; endedAt: string | null
   summary: string; error: string; found?: string; denied?: string[]; question: Question | null; needs?: string[]
+  /** The plan ran out: it goes on by itself then. */ limit?: string; /** The person wants to be asked again then. */ snooze?: string
   projectId?: string; childId?: string; sessionId?: string; /** Where the chat of another AI is kept. */ chat?: string; activity: string
 }
 export type MapNode = { id: string; lane: string; label: string; detail?: string; file?: string; line?: number; code?: string; plannedCode?: string; change: 'same' | 'added' | 'changed' | 'removed' }
@@ -56,6 +58,11 @@ export type Task = {
   /** Code when it is missing. */ work?: Work
   /** What it wrote: a path in the project folder, or the address of a page. */ files?: string[]; sources?: Source[]
   /** What is open to look at now. */ live?: Live; /** An AI tries it out at this moment. */ trying?: boolean
+  /** Finished, and the person did not look at it yet. */ ready?: boolean; /** What came out of it, in plain words. */ result?: Result
+}
+export type Result = {
+  title: string; text: string; before: { what: string; was: string; now: string }[]; same: string
+  checks: { text: string; page: string; ok?: boolean }[]; asked: { text: string; state: 'done' | 'partly' | 'missing'; note: string }[]
 }
 /** A fact with the place it comes from. `from` is a file or an address, `place` a page or heading in it. */
 export type Source = { fact: string; from: string; place: string; quote: string; step: string; round: number }
@@ -182,10 +189,27 @@ export function useRead<T>(path: string, stamp: unknown = '') {
 
 export const stepsOf = (factory: Factory, work: Work = 'code') => (work === 'code' ? factory.steps : factory.works[work])
 
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+/** What a model can do, from low to high. Without a model: what the main one can, or else what any of them can. */
+export function effortsOf({ options, spaces }: State, space: SpaceId, provider: Provider, model: string) {
+  const models = spaces[space].ai[provider].models ?? []
+  const own = models.find((item) => (model ? item.id === model : item.main))?.efforts ?? (model ? [] : models.flatMap((item) => item.efforts))
+  return EFFORTS.filter((name) => (provider === 'claude' || !own.length ? options.efforts : own).includes(name))
+}
+/** A step the way it runs: by the default AI when nobody was chosen, and with an effort that one has. The server does the same. */
+export function asRun(state: State, space: SpaceId, step: Step, first = state.spaces[space].provider): Step {
+  const provider = step.provider ?? first
+  const can = effortsOf(state, space, provider, step.model)
+  const effort = can.includes(step.effort) ? step.effort : (can.find((name) => EFFORTS.indexOf(name) > EFFORTS.indexOf(step.effort)) ?? can.at(-1)!)
+  return { ...step, provider, effort }
+}
+
 /** A task gets its steps when it starts. Until then it will follow what its project's factory says now. */
 export const withSteps = <T extends Task>(state: State, task: T): T => {
   const project = state.projects.find((item) => item.id === task.projectId)
-  return task.steps.length || !project ? task : { ...task, steps: stepsOf(project.factory, task.work) }
+  if (!project) return task
+  const [steps, first] = task.steps.length ? [task.steps, 'claude' as const] : [stepsOf(project.factory, task.work)]
+  return { ...task, steps: steps.map((step) => asRun(state, project.space, step, first)) }
 }
 
 export const artifactsOf = (state: State, project: Project) => state.artifacts.items.filter((item) => project.artifacts.includes(item.url))

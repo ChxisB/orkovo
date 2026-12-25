@@ -2,7 +2,7 @@
 // every list, publish or read is in that history, and looking there costs nothing.
 import fs from 'node:fs'
 import path from 'node:path'
-import { HOME, claudeAccounts, claudeDir } from './home.mjs'
+import { HOME, claudeAccounts, claudeDir, holds } from './home.mjs'
 import { getConfig, load, save, saveConfig } from './store.mjs'
 import { toolText } from './claude.mjs'
 
@@ -18,7 +18,7 @@ export const getArtifacts = () => load('artifacts', { items: {}, scannedAt: null
 
 export function firstJson(text) {
   // Claude Code puts a very long answer in a file, and only says where.
-  const saved = text.match(/^<persisted-output>\n.*saved to: (\/.+\/tool-results\/[\w.-]+)\n/)?.[1]
+  const saved = text.match(/^<persisted-output>\n.*saved to: ((?:\/|[a-z]:\\).+[\\/]tool-results[\\/][\w.-]+)\n/i)?.[1]
   if (saved && fs.existsSync(saved)) text = fs.readFileSync(saved, 'utf8')
   const start = text.indexOf('{')
   if (start < 0) return null
@@ -160,8 +160,8 @@ export function linkArtifact(projectId, url) {
   saveConfig(config)
 }
 // The project whose folder this is, or is in. With one project inside another, the inner one.
-const projectAt = (folder = '') =>
-  getConfig().projects.filter((project) => (folder + path.sep).startsWith(project.path + path.sep)).sort((a, b) => b.path.length - a.path.length)[0]?.id
+const projectAt = (folder) =>
+  getConfig().projects.filter((project) => folder && holds(project.path, folder)).sort((a, b) => b.path.length - a.path.length)[0]?.id
 
 export function remember(found) {
   const saved = getArtifacts()

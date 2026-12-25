@@ -21,7 +21,7 @@ import { cleanDesign, getDesigns, readDesign, moveDesign, removeDesign, saveDesi
 import { clearRows, lookForSpace, openTrash, storage, trashName } from './storage.mjs'
 import { chooseJira, finishJira, jiraAccount, jiraProjects, jiraSites, jiraSync, signInToJira, signOutOfJira, syncJira } from './jira.mjs'
 import { toAsk } from './next.mjs'
-import { AI, runAI } from './providers.mjs'
+import { AI, runAI, usage } from './providers.mjs'
 import { keepLogin, setStartAtLogin, startsAtLogin } from './login.mjs'
 import { joinsChats, setJoinChats } from './hooks.mjs'
 import { answerMcp } from './mcp.mjs'
@@ -45,7 +45,7 @@ function changed() {
 }
 
 const factory = createFactory({
-  runAI, changed, notify,
+  runAI, changed, notify, usage,
   drawArtifacts: () => syncArtifacts(changed).catch((error) => console.error(new Date().toISOString(), error.message)).finally(changed),
 })
 const chats = createChats({ runAI, factory, notify })
@@ -92,8 +92,19 @@ function soon(check) {
 }
 // The settings of one side, with the accounts it works with.
 async function spaceOf(config, id) {
-  const ai = PROVIDERS.map(async (name) => [name, { ...(await soon(AI[name].account(accountOf(config, id, name)))), own: Boolean(accountOf(config, id, name)), signingIn: AI[name].signingIn(id) }])
+  const ai = PROVIDERS.map(async (name) => [name, { ...(await soon(AI[name].account(accountOf(config, id, name)))), own: Boolean(accountOf(config, id, name)), limits: plans.get(`${name}:${accountOf(config, id, name)}`) ?? [], signingIn: AI[name].signingIn(id) }])
   return { ...config.spaces[id], folder: claudeDir(id), agents: userAgents(accountOf(config, id)), ai: Object.fromEntries(await Promise.all(ai)), jira: jiraAccount(id), asking: toAsk(config, id)?.id ?? '' }
+}
+// How much of each plan is used. Only looked up while someone has Orkovo open.
+const plans = new Map() // provider and account -> its limits
+let plansAt = 0
+async function readPlans() {
+  if (!pages.size || Date.now() - plansAt < 4 * 60_000) return
+  plansAt = Date.now()
+  await Promise.all(PROVIDERS.flatMap((name) => accountsInUse(getConfig(), name).map(async (account) => {
+    if ((await AI[name].account(account)).signedIn) plans.set(`${name}:${account}`, await usage(name, account).catch(() => []))
+  })))
+  changed()
 }
 const checkAccounts = (fresh) => Promise.all(PROVIDERS.flatMap((name) => accountsInUse(getConfig(), name).map((account) => AI[name].account(account, fresh))))
 const syncProject = (id) => syncJira(id, { factory, changed })
@@ -275,7 +286,7 @@ const routes = {
       for (const project of config.projects) if (project.design === id) project.design = ''
     }),
 
-  'POST /api/tasks': ({ body }) => factory.add(body),
+  'POST /api/tasks': ({ body }) => factory.add({ ...body, details: chats.keep({ text: body.details, files: body.files }) }),
   'GET /api/tasks/:id': ({ id }) => {
     const { base, ...task } = getTask(id) ?? {}
     if (!task.id) throw new Error('That task no longer exists.')
@@ -295,11 +306,14 @@ const routes = {
   'POST /api/tasks/:id/dismiss': ({ id }) => factory.dismiss(id),
   'POST /api/tasks/:id/restore': ({ id }) => factory.restore(id),
   'POST /api/tasks/:id/later': ({ id }) => factory.later(id),
+  'POST /api/tasks/:id/checked': ({ id, body }) => factory.checked(id, body.on),
+  'POST /api/tasks/:id/ticked': ({ id, body }) => factory.ticked(id, Number(body.at), body.on),
+  'POST /api/tasks/:id/snooze': ({ id, body }) => factory.snooze(id, body.runId, body.on),
   'POST /api/tasks/:id/artifacts': ({ id, body }) => factory.addArtifact(id, body),
   'POST /api/tasks/:id/start': ({ id }) => factory.start(id),
   'POST /api/tasks/:id/stop': ({ id }) => factory.stop(id),
   'POST /api/tasks/:id/answer': ({ id, body }) => factory.answer(id, body.runId, body.text),
-  'POST /api/tasks/:id/comment': ({ id, body }) => factory.comment(id, body),
+  'POST /api/tasks/:id/comment': ({ id, body }) => factory.comment(id, { ...body, text: chats.keep(body) }),
   // The live view: pause, take over, press, type, open it again.
   'POST /api/tasks/:id/live': ({ id, body }) => factory.views.act(id, body),
   'GET /api/tasks/:id/tries/:at/file': ({ id, at }) => factory.views.copy(id, at),
@@ -345,7 +359,7 @@ const json = (response, status, value) => send(response, status, JSON.stringify(
 const same = (given) => given?.length === key.length && timingSafeEqual(Buffer.from(given), Buffer.from(key))
 
 // Files come in as base64, so reading them needs more room than anything else.
-const READS_FILES = /^\/api\/(standards\/read|designs\/read|chats(\/[\w-]+\/send)?)$/
+const READS_FILES = /^\/api\/(standards\/read|designs\/read|chats(\/[\w-]+\/send)?|tasks(\/[\w-]+\/comment)?)$/
 async function readBody(request, most) {
   let text = ''
   request.setEncoding('utf8') // so a letter split over two chunks stays whole
@@ -393,6 +407,7 @@ const server = http.createServer(async (request, response) => {
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
       response.write('data: hello\n\n')
       pages.add(response)
+      readPlans().catch((error) => console.error(new Date().toISOString(), error.message))
       return request.on('close', () => pages.delete(response))
     }
     if (url.pathname.startsWith('/api/')) {
@@ -490,6 +505,7 @@ server.on('listening', () => {
 
   const due = () => {
     try {
+      factory.wake()
       const count = runDue({
         remind: (item) => notify('Reminder', item.title),
         startTask: (item) => {
@@ -514,13 +530,14 @@ server.on('listening', () => {
     try {
       const config = getConfig()
       const next = SPACES.map((space) => toAsk(config, space)).filter((task) => task && !told.has(task.id))
-      for (const { id, title } of next) (told.add(id), notify('Can Claude start this task?', title))
+      for (const { id, title } of next) (told.add(id), notify('Can I start this task?', title))
       if (next.length) changed()
     } catch (error) {
       console.error(new Date().toISOString(), error.message)
     }
   }
   setInterval(asks, 20_000)
+  setInterval(() => readPlans().catch((error) => console.error(new Date().toISOString(), error.message)), 60_000)
 
   const scan = () => getConfig().claudeAi && scanArtifacts().then((count) => count && changed()).catch((error) => console.error(new Date().toISOString(), error.message))
   if (!process.env.ORKOVO_NO_SCAN) {

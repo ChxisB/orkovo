@@ -18,9 +18,9 @@ export default function CleanUpPage() {
 
   return (
     <Page
-      title="Clean up storage" trail={[['Overview', '/']]} className="max-w-[900px]"
+      title="Clean up storage" className="max-w-[760px]"
       about={`${gigabytes(machine.disk.free)} of ${gigabytes(machine.disk.total)} GB free. Claude finds what can go, you choose, and it goes to the ${trashName}.`}
-      actions={status === 'ready' && <Button variant="outline" onClick={look}>Look again</Button>}
+      actions={status === 'ready' && <Button variant="outline" size="sm" onClick={look}>Look again</Button>}
     >
       {inTrash + removed > 0 && (
         <Section>

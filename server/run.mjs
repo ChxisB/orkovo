@@ -23,6 +23,15 @@ export function findProgram(name, windows = WINDOWS) {
   return name
 }
 
+/** npm on Windows makes a .cmd file of a program, which only runs in a shell. This gives what is behind it, so nothing has to go through one. */
+export function behind(file) {
+  if (!/\.cmd$/i.test(file)) return [file]
+  const [, target] = /"%dp0%\\([^"]+\.(?:[cm]?js|exe))"\s+%\*/i.exec(fs.readFileSync(file, 'utf8')) ?? []
+  if (!target) return [file]
+  const real = path.join(path.dirname(file), ...target.split('\\'))
+  return /\.exe$/i.test(real) ? [real] : [process.execPath, real]
+}
+
 /** A check that takes a second or two: an old answer is given at once, while a new one is fetched for the next time. */
 export function remembered(check) {
   const known = new Map() // account -> what the last check found

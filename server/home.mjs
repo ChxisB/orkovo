@@ -6,6 +6,8 @@ import { createHmac } from 'node:crypto'
 
 export const HOME = process.env.ORKOVO_HOME || path.join(os.homedir(), '.orkovo')
 export const file = (name) => path.join(HOME, name)
+/** Whether a folder is another one, or is in it. Windows writes the same folder as C:\ and as c:\, and `relative` knows that. */
+export const holds = (outer, inner) => !path.relative(outer, inner).startsWith('..') && !path.isAbsolute(path.relative(outer, inner))
 export const makeHome = () => fs.mkdirSync(HOME, { recursive: true, mode: 0o700 })
 
 // Where the running server can be found: its port, key and process.

@@ -8,4 +8,6 @@ export const AI = {
   openai: { ...openai, account: openai.openaiAccount, run: openai.runCodex },
   google: { ...google, account: google.googleAccount, run: google.runAgy },
 }
+/** How much of a plan is used: a name, the part in percent, and when it starts again. Google's program does not tell. */
+export const usage = async (provider, account) => (await AI[provider].usage?.(account)) ?? []
 export const runAI = ({ provider = 'claude', ...options }) => AI[provider].run(options)

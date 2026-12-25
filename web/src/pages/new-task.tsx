@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ChevronDownIcon, FolderIcon, LayersIcon, LinkIcon, PlayIcon, ShapesIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Label, Pick, Section } from '@/components/bits'
+import { drafts } from '@/components/message-box'
 import { Page } from '@/components/page'
 import { LinkArtifacts } from '@/components/project-artifacts'
 import { LEVEL } from '@/components/related'
@@ -11,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { artifactsOf, go, stepsOf, useStore, type Task, type Work } from '@/lib/api'
-import { guessWork, plural, SPACE, stepIcon, WORK, WORKS } from '@/lib/format'
+import { guessWork, plural, SPACE, titleOf, WORK, WORKS } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const NEXT: Record<string, string> = { plan: 'Writes a plan', build: 'Makes changes', review: 'Looks for bugs', security: 'Looks for ways in', test: 'Runs tests', docs: 'Updates the docs', ship: 'Asks, then ships',
@@ -20,7 +21,7 @@ const flip = (list: string[], id: string) => (list.includes(id) ? list.filter((i
 
 export default function NewTaskPage({ projectId, artifact }: { projectId?: string; artifact?: string }) {
   const { state, here, projects, send } = useStore()
-  const [text, setText] = useState('')
+  const [text, setText] = useState(() => drafts.get('home') ?? '')
   const [picked, setWork] = useState<Work>()
   const work = picked ?? guessWork(text) ?? 'code'
   const [chosen, setChosen] = useState(projectId && projectId !== '-' ? projectId : '')
@@ -30,7 +31,7 @@ export default function NewTaskPage({ projectId, artifact }: { projectId?: strin
   const [linking, setLinking] = useState(false)
   const [busy, setBusy] = useState(false)
   const project = here.find((item) => item.id === chosen) ?? projects[0]
-  if (!project) return <Page title="What do you want done?" crumb="New task" about="Add a project first, so Orkovo knows which folder to work in." className="max-w-[720px]" top={<span />}><div><Button asChild><a href="#/add">Add a project</a></Button></div></Page>
+  if (!project) return <Page title="New task" about="Add a project first, so Orkovo knows which folder to work in." className="max-w-[720px]"><div><Button asChild><a href="#/add">Add a project</a></Button></div></Page>
 
   const related = state.projects.filter((other) => project.links[other.id] && project.links[other.id].level !== 'none')
   const mine = artifactsOf(state, project)
@@ -41,32 +42,30 @@ export default function NewTaskPage({ projectId, artifact }: { projectId?: strin
   async function create(start: boolean) {
     if (!text.trim() || busy) return
     setBusy(true)
-    // The first line is the name of the task; everything goes to Claude.
-    const [first] = text.trim().split('\n')
-    const title = first.length > 90 ? `${first.slice(0, 88).replace(/\s+\S*$/, '')}…` : first
     const task = await send<Task>('POST', '/tasks', {
-      projectId: project.id, work, title, details: title === text.trim() ? '' : text.trim(), start, group: plan,
+      projectId: project.id, work, ...titleOf(text), start, group: plan,
       related: related.filter((other) => !off.includes(other.id)).map((other) => other.id),
       artifacts: mine.filter((item) => artifacts.includes(item.slug)).map(({ slug, title, url }) => ({ slug, title, url })),
     })
     setBusy(false)
     if (!task) return
+    drafts.delete('home')
     if (!start) toast.success('Added to Up next.')
     go(start ? `/tasks/${task.id}` : '/tasks')
   }
 
   return (
-    <Page title="What do you want done?" crumb="New task" trail={[['Tasks', '/tasks']]} about="Say it in your own words. It is planned first, and you get a question if something is unclear." className="max-w-[720px]" top={<span />}>
+    <Page title="New task" trail={[['Tasks', '/tasks']]} about="Say it in your own words. It is planned first, and you get a question if something is unclear." className="max-w-[720px]">
       <Section>
         <form onSubmit={(event) => (event.preventDefault(), create(true))}>
           <div className="flex flex-col gap-5 p-5">
-            <div className="flex flex-col gap-2"><Label htmlFor="nt-text">Task</Label><Textarea id="nt-text" autoFocus required value={text} onChange={(event) => setText(event.target.value)} placeholder="For example: warn me when a product has fewer than 5 left, or write our returns policy" className="min-h-28 md:text-base" /></div>
+            <div className="flex flex-col gap-2"><Label htmlFor="nt-text">Task</Label><Textarea id="nt-text" autoFocus required value={text} onChange={(event) => setText(event.target.value)} placeholder="For example: warn me when a product has fewer than 5 left, or write our returns policy" className="min-h-28" /></div>
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap justify-between gap-3"><span className="text-[13px] font-medium">Kind of work</span><span aria-live="polite" className="text-[13px] text-muted-foreground">{picked ? 'You picked this' : 'Picked from your words'}</span></div>
               <div role="group" aria-label="Kind of work" className="grid grid-cols-4 gap-2">
                 {WORKS.map((id) => {
                   const { name, about, icon: Icon } = WORK[id]
-                  return <button key={id} type="button" aria-pressed={id === work} onClick={() => setWork(id)} className={cn('flex flex-col items-start rounded-xl border p-3 text-left outline-none hover:border-ring focus-visible:ring-3 focus-visible:ring-ring/50', id === work && 'border-foreground ring-1 ring-foreground hover:border-foreground')}><Icon aria-hidden className="size-[18px]" /><span className="mt-2 font-medium">{name}</span><span className="text-xs text-muted-foreground">{about}</span></button>
+                  return <button key={id} type="button" title={about} aria-pressed={id === work} onClick={() => setWork(id)} className={cn('flex h-9 items-center justify-center gap-2 rounded-[10px] border text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50', id === work && 'border-ring bg-muted font-medium text-foreground')}><Icon aria-hidden className="size-4" />{name}</button>
                 })}
               </div>
             </div>
@@ -102,13 +101,14 @@ export default function NewTaskPage({ projectId, artifact }: { projectId?: strin
                 </div>
               </div>
             )}
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-2">
               <span className="text-[13px] font-medium">What happens next</span>
-              <ol className="grid grid-cols-[repeat(auto-fit,minmax(110px,1fr))] gap-2">
-                {steps.map((step) => {
-                  const Icon = stepIcon(step)
-                  return <li key={step.id} className="rounded-xl bg-muted/70 p-3"><Icon aria-hidden className="size-[18px]" /><span className="mt-2 block font-medium wrap-anywhere">{step.name}</span><span className="line-clamp-2 text-xs text-muted-foreground">{NEXT[`${work} ${step.id}`] ?? NEXT[step.id] ?? NEXT[step.kind] ?? step.about}</span></li>
-                })}
+              <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                {steps.map((step, at) => (
+                  <li key={step.id} title={NEXT[`${work} ${step.id}`] ?? NEXT[step.id] ?? NEXT[step.kind] ?? step.about} className="flex items-center gap-2 wrap-anywhere">
+                    {at > 0 && <span aria-hidden className="h-px w-4 bg-input" />}{step.name}
+                  </li>
+                ))}
               </ol>
               <p className="text-[13px] leading-5 text-muted-foreground">
                 {[...Map.groupBy(loops, (step) => `the task goes back to ${loopTarget(steps, step)!.name}, for up to ${plural(step.max, 'round')}. `)].map(([then, from]) => `If ${from.map((step) => step.name).join(' or ')} finds a problem, ${then}`)}

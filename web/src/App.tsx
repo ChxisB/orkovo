@@ -1,20 +1,20 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { AppSidebar } from '@/components/app-sidebar'
+import { Find } from '@/components/find'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { AskToStart } from '@/components/task-extras'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { Spinner } from '@/components/ui/spinner'
 import { go, request, StoreContext, type SpaceId, type State } from '@/lib/api'
-import { cn } from '@/lib/utils'
 import AddProjectPage from '@/pages/add-project'
 import ChatsPage from '@/pages/chats'
 import CleanUpPage from '@/pages/clean-up'
 import { DesignPage, DesignsPage, ImportDesignPage } from '@/pages/designs'
 import NewTaskPage from '@/pages/new-task'
-import OverviewPage from '@/pages/overview'
+import HomePage from '@/pages/home'
 import ProjectPage from '@/pages/project'
 import SchedulesPage from '@/pages/schedules'
-import { ComputerPage, SpacePage } from '@/pages/settings'
+import { AccountsPage, ComputerPage, FactoryPage } from '@/pages/settings'
 import { ImportStandardsPage, StandardsPage } from '@/pages/standards'
 import TaskPage from '@/pages/task'
 import TasksPage from '@/pages/tasks'
@@ -44,8 +44,8 @@ function Page({ path, space }: { path: string; space: SpaceId }) {
   if (name === 'add') return <AddProjectPage />
   if (name === 'schedules') return <SchedulesPage />
   if (name === 'clean-up') return <CleanUpPage />
-  if (name === 'settings') return id === 'computer' ? <ComputerPage /> : <SpacePage key={space} space={space} />
-  return <OverviewPage />
+  if (name === 'settings') return id === 'computer' ? <ComputerPage /> : id === 'factory' || tab === 'factory' ? <FactoryPage key={space} space={space} /> : <AccountsPage space={space} />
+  return <HomePage />
 }
 
 export default function App() {
@@ -77,12 +77,7 @@ export default function App() {
     listen()
     document.addEventListener('visibilitychange', listen)
     // Another tab of the same page keeps its place.
-    const moved = () => setPath((before) => {
-      const next = readPath()
-      const page = (path: string) => path.split('/').slice(0, path.startsWith('/settings') ? 4 : 3).join()
-      if (page(next) !== page(before)) window.scrollTo(0, 0)
-      return next
-    })
+    const moved = () => setPath(readPath())
     addEventListener('hashchange', moved)
     return () => (events?.close(), document.removeEventListener('visibilitychange', listen), removeEventListener('hashchange', moved))
   }, [refresh])
@@ -121,13 +116,14 @@ export default function App() {
   const problem = error || (state.version !== __VERSION__ && 'Orkovo was updated. To switch to the new version, close and open the Orkovo app. If a task is running, wait until it is done.')
   return (
     <StoreContext value={{ state, space, setSpace, tag: known, setTag, refresh }}>
-      <SidebarProvider>
+      <SidebarProvider style={{ '--sidebar-width': '17rem' } as CSSProperties}>
         <AppSidebar path={path} onSwap={swap} />
-        <SidebarInset className={cn('min-w-0', 'has-[[data-fill]]:h-[calc(100svh-1rem)] has-[[data-fill]]:min-h-[560px]', path.startsWith('/chats') && 'h-[calc(100svh-1rem)] min-h-[560px]')}>
+        <SidebarInset className="h-[calc(100svh-1rem)] min-h-[560px] min-w-0 overflow-hidden">
           {problem && <p role="alert" className="border-b border-tone-amber-line bg-tone-amber-bg px-6 py-2 text-sm text-tone-amber-fg">{problem}</p>}
           <Page path={path} space={space} />
         </SidebarInset>
         <AskToStart path={path} />
+        <Find />
       </SidebarProvider>
     </StoreContext>
   )

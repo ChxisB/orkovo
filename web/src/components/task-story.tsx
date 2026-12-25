@@ -1,0 +1,155 @@
+import { useState, type ReactNode } from 'react'
+import { CheckIcon, ChevronRightIcon, MinusIcon, XIcon } from 'lucide-react'
+import { Fold, LineRow, Quiet } from '@/components/bits'
+import { Place, reading } from '@/components/comments'
+import { Markdown } from '@/components/markdown'
+import { QuestionCard } from '@/components/question'
+import { Did, FilesRow, Mine, NowLine, Trouble } from '@/components/story'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Viewer, type Shown } from '@/components/viewer'
+import { useRead, useStore, type ChangedFile, type Comment, type FullTask, type Result, type Run, type Task } from '@/lib/api'
+import { aiName, aiOf, busyRuns, clock, duration, limitOf, plural, questionsOf, sentBack, stepName, workedMs, written } from '@/lib/format'
+
+/** Everything that was said and done, oldest first. */
+export function Told({ task, full }: { task: Task; full?: FullTask | null }) {
+  const [open, setOpen] = useState<Shown | null>(null)
+  const looped = new Set(task.runs.filter((run) => run.round).map((run) => run.step))
+  const runs = task.runs.filter((run) => run.startedAt && (run.childId || run.answers.length || run.status !== 'queued'))
+  const items: { at: string; run?: Run; comment?: Comment }[] = [
+    ...runs.map((run) => ({ at: run.startedAt!, run })),
+    ...(full?.comments ?? []).map((comment) => ({ at: comment.at, comment })),
+  ].sort((a, b) => a.at.localeCompare(b.at))
+  return (
+    <>
+      <Mine {...written(full?.details || task.title)} />
+      {items.map(({ run, comment }) => {
+        if (run) return <Ran key={run.id} task={task} run={run} name={[stepName(task, run.step), looped.has(run.step) && `round ${run.round + 1}`, runs.some((other) => other !== run && other.step === run.step && other.round === run.round) && run.title].filter(Boolean).join(', ')} />
+        if (!comment!.from) return <Mine key={comment!.id} {...written(comment!.text)} under={reading(task, comment!)}>{comment!.about && <Place task={task} about={comment!.about} onOpen={setOpen} />}</Mine>
+        return <div key={comment!.id}><span className="sr-only">{aiName(comment!.from)}: </span><Markdown text={comment!.text} /></div>
+      })}
+      <Viewer shown={open} onChange={setOpen} />
+    </>
+  )
+}
+
+/** One step: what was done in one line that opens, and what came out of it. */
+function Ran({ task, run, name }: { task: Task; run: Run; name: string }) {
+  const { projectName } = useStore()
+  const back = task.steps.find((step) => step.id === task.steps.find((item) => item.id === run.step)?.back)
+  return (
+    <div className="flex flex-col gap-2">
+      <Fold name={name} info={`${duration(workedMs([run]))}${run.status === 'running' ? ' so far' : ''}`}>{run.childId ? null : <Lines run={run} />}</Fold>
+      {run.found ? <Trouble><Markdown text={run.found} />{back && run.status === 'done' && <p className="mt-1 text-[13px] text-muted-foreground">This goes back to {back.name}.</p>}</Trouble> : run.summary && <Markdown text={run.summary} />}
+      {run.error && <Trouble><span className="text-tone-red-fg">{run.error}</span></Trouble>}
+      {run.childId && <p className="text-sm"><a className="underline underline-offset-4" href={`#/tasks/${run.childId}`}>See this work in {projectName(run.projectId!)}</a></p>}
+      {run.denied && run.denied.length > 0 && <p className="text-[13px] text-muted-foreground wrap-anywhere">Not allowed: {run.denied.join(', ')}</p>}
+      {run.answers.map((answer) => (
+        <div key={answer.at} className="flex flex-col gap-2">
+          <p className="text-[13px] text-muted-foreground wrap-anywhere">{answer.question}</p>
+          <Mine text={answer.answer} under={`You at ${clock(answer.at)}`} />
+        </div>
+      ))}
+    </div>
+  )
+}
+function Lines({ run }: { run: Run }) {
+  const { data, error } = useRead<{ at: string; text: string }[]>(`/runs/${run.id}/log`, run.activity)
+  if (error) return <p role="alert" className="text-[13px]">{error}</p>
+  return data ? <Did items={data.length ? data : [{ text: 'Nothing yet.' }]} /> : null
+}
+
+/** What happens at this moment, and what it waits for. */
+export function Now({ task, files, onPlan, onFiles, onDocument }: { task: Task; files: ChangedFile[]; onPlan?: () => void; onFiles: () => void; onDocument?: () => void }) {
+  const { send } = useStore()
+  const busy = busyRuns(task)
+  const limit = limitOf(task)
+  const again = sentBack(task)
+  return (
+    <>
+      <Work files={files} onFiles={onFiles} onDocument={onDocument} />
+      {questionsOf(task).map((run) => (
+        <div key={run.id + run.askedAt} id={run.question!.kind === 'ship' ? 'question' : undefined} className="flex flex-col gap-2">
+          {run.question!.kind === 'plan' && onPlan && <Quiet className="self-start" onClick={onPlan}>Read the plan<ChevronRightIcon /></Quiet>}
+          <QuestionCard task={task} run={run} />
+        </div>
+      ))}
+      {busy.map((run) => <NowLine key={run.id}>{again && run === busy[0] && `Fixing what ${again.name} found. `}{busy.length > 1 && run.title && `${run.title}: `}{run.activity || 'Starting'}</NowLine>)}
+      {limit && <NowLine live={false}><span className="flex flex-wrap items-center gap-1">Waiting for your {aiOf(task, task.step)} plan. Carries on by itself at {clock(limit)}.<Quiet onClick={() => send('POST', `/tasks/${task.id}/start`, {})}>Try now</Quiet></span></NowLine>}
+      {task.heldBy && <NowLine live={false}>Waiting its turn. This task works in the same folder as “{task.heldBy}”, so it starts when that one is done. Turn on worktrees to let them run side by side.</NowLine>}
+      {task.status === 'stopped' && <NowLine live={false}>Stopped. “Carry on” goes on from here, nothing is lost.</NowLine>}
+      {task.status === 'upcoming' && <NowLine live={false}>Not started yet.</NowLine>}
+      {task.status === 'dismissed' && <NowLine live={false}>{task.gone ? 'Closed, or given to someone else in Jira.' : 'You put this aside.'}</NowLine>}
+      {task.note && <p className="text-[13px] text-muted-foreground wrap-anywhere">{task.note}</p>}
+    </>
+  )
+}
+/** Opens what was made on the right. */
+function Work({ files, onFiles, onDocument }: { files: ChangedFile[]; onFiles: () => void; onDocument?: () => void }) {
+  if (onDocument) return <button type="button" onClick={onDocument} className="flex min-h-11 w-full items-center rounded-xl border px-3.5 py-2 text-left text-sm font-medium outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50">Read the document<ChevronRightIcon aria-hidden className="ml-auto size-3.5 text-muted-foreground" /></button>
+  return files.length > 0 && <FilesRow count={files.length} added={files.reduce((sum, file) => sum + file.added, 0)} removed={files.reduce((sum, file) => sum + file.removed, 0)} onClick={onFiles} />
+}
+
+const Head = ({ children, side }: { children: ReactNode; side?: ReactNode }) => <div className="mb-2 flex items-baseline justify-between gap-4"><h2 className="text-[15px] font-semibold">{children}</h2>{side && <span className="text-[13px] text-muted-foreground tabular-nums">{side}</span>}</div>
+const DONE = { done: 'Done', partly: 'Partly done', missing: 'Not done' }
+
+/** What came out of a finished task: in plain words first, the code last. */
+export function Outcome({ task, full, files, onFiles, onDocument, onShow, onFinish }: { task: Task; full?: FullTask | null; files: ChangedFile[]; onFiles: () => void; onDocument?: () => void; /** Opens the page where a check can be seen. */ onShow: (page: string) => void; /** Asks for a part that is missing. */ onFinish: (text: string) => void }) {
+  const { send } = useStore()
+  const last = task.runs.findLast((run) => run.summary && !run.found)
+  const out: Result = task.result ?? { title: task.title, text: '', before: [], same: '', checks: [], asked: [] }
+  const questions = questionsOf(task)
+  const steps = new Set(task.runs.filter((run) => run.startedAt).map((run) => `${run.step} ${run.round}`)).size
+  return (
+    <>
+      <section>
+        <h2 className="text-2xl leading-8 font-semibold tracking-tight text-pretty">{out.title}</h2>
+        <div className="mt-2 max-w-[62ch] text-[15px] leading-7">{task.result ? <p className="wrap-anywhere">{out.text}</p> : last ? <Markdown text={last.summary} /> : <p className="text-muted-foreground">All steps are done.</p>}</div>
+      </section>
+      {out.before.length > 0 && (
+        <table className="w-full table-fixed text-left text-sm leading-6">
+          <thead><tr className="text-[13px] text-muted-foreground"><th className="w-[27%] pb-2 font-medium"><span className="sr-only">What</span></th><th className="w-[36%] pr-4 pb-2 font-medium">Before</th><th className="pb-2 font-medium">Now</th></tr></thead>
+          <tbody>
+            {out.before.map((row) => <tr key={row.what} className="border-t align-top wrap-anywhere"><th scope="row" className="py-2.5 pr-4 font-normal text-muted-foreground">{row.what}</th><td className="py-2.5 pr-4 text-muted-foreground">{row.was}</td><td className="py-2.5 font-medium">{row.now}</td></tr>)}
+            {out.same && <tr className="border-t align-top wrap-anywhere"><th scope="row" className="py-2.5 pr-4 font-normal text-muted-foreground">Stays the same</th><td colSpan={2} className="py-2.5 text-muted-foreground">{out.same}</td></tr>}
+          </tbody>
+        </table>
+      )}
+      {out.checks.length > 0 && (
+        <section>
+          <Head side={`${out.checks.filter((check) => check.ok).length} of ${out.checks.length}`}>Check it yourself</Head>
+          <ul>
+            {out.checks.map((check, at) => (
+              <li key={at} className="flex min-h-11 items-center gap-3 text-sm">
+                <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 py-2 leading-6"><Checkbox className="mt-[3px] size-[17px]" checked={Boolean(check.ok)} onCheckedChange={(on) => send('POST', `/tasks/${task.id}/ticked`, { at, on: on === true })} /><span className={check.ok ? 'text-muted-foreground' : undefined}>{check.text}</span></label>
+                {check.page && <Quiet onClick={() => onShow(check.page)}>Show me</Quiet>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {out.asked.length > 0 && (
+        <section>
+          <Head side={`${out.asked.filter((item) => item.state === 'done').length} of ${out.asked.length} done`}>What {task.jira?.key ?? 'you'} asked for</Head>
+          <ul>
+            {out.asked.map((item) => (
+              <li key={item.text} className="flex min-h-11 items-center gap-3 text-sm">
+                <span className="flex min-w-0 flex-1 items-start gap-3 py-2 leading-6">
+                  {item.state === 'done' ? <CheckIcon aria-hidden className="mt-1 size-4 shrink-0 text-tone-green-fg" /> : item.state === 'partly' ? <MinusIcon aria-hidden className="mt-1 size-4 shrink-0 text-tone-amber-fg" /> : <XIcon aria-hidden className="mt-1 size-4 shrink-0 text-tone-red-fg" />}
+                  <span className="min-w-0 wrap-anywhere"><span className="sr-only">{DONE[item.state]}: </span>{item.text}{item.note && <span className="block text-[13px] text-muted-foreground">{item.note}</span>}</span>
+                </span>
+                {item.state !== 'done' && <Quiet onClick={() => onFinish(`Finish this: ${item.text}${item.note ? `\n${item.note}` : ''}`)}>Finish this</Quiet>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {questions.map((run) => <div key={run.id + run.askedAt} id="question"><QuestionCard task={task} run={run} /></div>)}
+      <section>
+        {(files.length > 0 || onDocument) && (
+          <LineRow><button type="button" onClick={onDocument ?? onFiles} className="flex-1 text-left font-medium outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-3 focus-visible:after:ring-ring/50">{onDocument ? 'Read the document' : plural(files.length, 'changed file')}</button><ChevronRightIcon aria-hidden className="size-4 text-muted-foreground" /></LineRow>
+        )}
+        <Fold className="mt-2" name="How it was made" info={`${duration(workedMs(task.runs))} in ${plural(steps, 'step')}`}><div className="mt-4 flex flex-col gap-3.5"><Told task={task} full={full} /></div></Fold>
+      </section>
+    </>
+  )
+}

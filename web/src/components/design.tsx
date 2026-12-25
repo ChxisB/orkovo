@@ -63,14 +63,14 @@ const levelOf = (pair: Pair) => LEVELS.find(({ from }) => pair.ratio >= from)!
 /** Whether people can read the text colours on the colours behind them. */
 export function Pairs({ pairs }: { pairs: Pair[] }) {
   const [, large, hard] = LEVELS.map((level) => pairs.filter((pair) => levelOf(pair) === level).length)
-  if (!pairs.length) return <p className="text-muted-foreground">Claude found no text and background colours that go together, so there is nothing to check.</p>
+  if (!pairs.length) return <p className="text-muted-foreground">No text and background colours here go together, so there is nothing to check.</p>
   return (
     <>
       <p>
         <span className="font-medium">{pairs.length - large - hard} of {plural(pairs.length, 'pair')} {pairs.length === 1 ? 'is' : 'are'} easy to read.</span>{' '}
         <span className="text-muted-foreground">
           {large > 0 && `${large} ${large === 1 ? 'is' : 'are'} only for large text. `}
-          {hard > 0 && `${hard} ${hard === 1 ? 'is' : 'are'} too hard to read, so Claude does not use ${hard === 1 ? 'it' : 'them'} for text. `}
+          {hard > 0 && `${hard} ${hard === 1 ? 'is' : 'are'} too hard to read, so the AI does not use ${hard === 1 ? 'it' : 'them'} for text. `}
           {large + hard > 0 && 'Review checks for it.'}
         </span>
       </p>

@@ -1,0 +1,107 @@
+import { useEffect, useState } from 'react'
+import { SearchIcon } from 'lucide-react'
+import { Word } from '@/components/bits'
+import { drafts } from '@/components/message-box'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { go, request, useStore, type Chat } from '@/lib/api'
+import { ago, wordOf, type Tone } from '@/lib/format'
+import { cn } from '@/lib/utils'
+
+const OPEN = 'orkovo-find'
+export const openFind = () => dispatchEvent(new Event(OPEN))
+
+type Found = { group: string; name: string; also?: string; word: string; tone?: Tone; live?: boolean; to: string; act?: () => void }
+const PLACES: [string, string, string][] = [
+  ['AI accounts', 'settings sign in claude openai google default plan', '/settings'], ['Factory settings', 'steps model effort permissions worktrees subagents', '/settings/factory'], ['Coding standards', 'rules marketing seo', '/settings/standards'], ['Design systems', 'colours fonts', '/settings/design'],
+  ['Connections and this computer', 'settings claude.ai obsidian vs code start login', '/settings/computer'], ['Schedules', 'reminder repeat', '/schedules'], ['Add a project', 'folder', '/add'], ['Clean up storage', 'disk space', '/clean-up'],
+]
+
+/** Finds a task, chat, project or page of this side, and starts a new task from the same words. */
+export function Find() {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    const show = () => setOpen(true)
+    const key = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setOpen((before) => !before)
+      }
+    }
+    addEventListener(OPEN, show)
+    addEventListener('keydown', key)
+    return () => (removeEventListener(OPEN, show), removeEventListener('keydown', key))
+  }, [])
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent showCloseButton={false} className="top-[14vh] w-[620px] max-w-[calc(100%-2rem)] translate-y-0 gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-[620px]">
+        <DialogTitle className="sr-only">Search</DialogTitle>
+        <DialogDescription className="sr-only">Type to find something, or to describe a new task. The arrow keys and Enter choose.</DialogDescription>
+        <Finder close={() => setOpen(false)} />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function Finder({ close }: { close: () => void }) {
+  const { state, tasks, projects, projectName } = useStore()
+  const [text, setText] = useState('')
+  const [at, setAt] = useState(0)
+  const [chats, setChats] = useState<Chat[]>([])
+  useEffect(() => { request<{ chats: Chat[] }>('GET', '/chats').then((answer) => setChats(answer.chats)).catch(() => undefined) }, [])
+
+  const ids = new Set(projects.map((project) => project.id))
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean)
+  const fits = ({ name, also = '' }: Found) => words.every((word) => `${name} ${also}`.toLowerCase().includes(word))
+  const most = words.length ? 8 : 5
+  const pick = (list: Found[], count = most) => list.filter(fits).slice(0, count)
+  const found: Found[] = [
+    ...pick([...tasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map((task) => { const { label, tone, live } = wordOf(task); return { group: 'Tasks', name: task.title, also: `${projectName(task.projectId)} ${task.group} ${task.jira?.key ?? ''}`, word: label, tone, live, to: `/tasks/${task.id}` } })),
+    ...pick(chats.filter((chat) => ids.has(chat.projectId) && !chat.task).map((chat) => ({ group: 'Chats', name: chat.title, also: chat.project, word: ago(chat.at), to: `/chats/${chat.id}` }))),
+    ...pick(projects.map((project) => ({ group: 'Projects', name: project.name, also: project.tags.join(' '), word: '', to: `/projects/${project.id}` }))),
+    ...(words.length ? pick(PLACES.filter(([, , to]) => to !== '/clean-up' || state.trashName).map(([name, also, to]) => ({ group: 'Go to', name, also, word: '', to }))) : []),
+    ...(words.length && projects.length ? [{ group: 'New', name: `Start a task: “${text.trim()}”`, word: '', to: '/', act: () => drafts.set('home', text.trim()) }] : []),
+  ]
+  const now = Math.min(at, found.length - 1)
+  const choose = (item?: Found) => {
+    if (!item) return
+    item.act?.()
+    close()
+    go(item.to)
+    if (item.act) dispatchEvent(new Event('orkovo-draft'))
+  }
+  const move = (by: number) => setAt((now + by + found.length) % Math.max(1, found.length))
+
+  return (
+    <>
+      <div className="flex items-center gap-3 border-b px-4.5">
+        <SearchIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <input
+          autoFocus role="combobox" aria-expanded aria-controls="found" aria-activedescendant={found.length ? `found-${now}` : undefined} aria-label="Search, or describe a new task" placeholder="Search, or describe a new task" value={text}
+          onChange={(event) => { setText(event.target.value); setAt(0) }}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); move(event.key === 'ArrowDown' ? 1 : -1) }
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); choose(found[now]) }
+          }}
+          className="h-[52px] min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-muted-foreground"
+        />
+        <kbd className="rounded-md bg-muted px-1.5 py-0.5 font-sans text-xs text-muted-foreground">Esc</kbd>
+      </div>
+      <div id="found" role="listbox" aria-label="Found" className="max-h-[min(420px,60vh)] overflow-y-auto p-2 [scrollbar-width:thin]">
+        {[...Map.groupBy(found, (item) => item.group)].map(([group, items]) => (
+          <div key={group} role="group" aria-label={group} className="pb-2 last:pb-0">
+            <p aria-hidden className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">{group}</p>
+            {items.map((item) => {
+              const index = found.indexOf(item)
+              return (
+                <div key={index} id={`found-${index}`} role="option" aria-selected={index === now} ref={(row) => { if (index === now) row?.scrollIntoView({ block: 'nearest' }) }} onMouseMove={() => index !== now && setAt(index)} onClick={() => choose(item)} className={cn('flex min-h-[38px] cursor-default items-center gap-3 rounded-[10px] px-2.5 text-sm', index === now && 'bg-muted')}>
+                  <span className="min-w-0 flex-1 truncate">{item.name}</span>{item.word && <Word tone={item.tone} live={item.live} className={item.tone ? '' : 'font-normal'}>{item.word}</Word>}
+                </div>
+              )
+            })}
+          </div>
+        ))}
+        {!found.length && <p className="px-2.5 py-3 text-sm text-muted-foreground">Nothing found.</p>}
+      </div>
+    </>
+  )
+}

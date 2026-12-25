@@ -1,7 +1,8 @@
 import { Fragment, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Columns2Icon, FileCodeIcon, Maximize2Icon, XIcon } from 'lucide-react'
+import { ChevronRightIcon, Columns2Icon, FileCodeIcon, Maximize2Icon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { plural } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /** `line` is the number in the new file, or in the old one for a removed line. `old` is where a line that stayed was before. */
@@ -114,8 +115,7 @@ function inOrder(pairs: Pair[]): Shown[] {
 export function CodeBox({ file, title, lines, nav, className }: { file: string; title?: string; lines: CodeLine[]; nav?: ReactNode; className?: string }) {
   const [big, setBig] = useState(false)
   const wanted = useSplit()
-  // A new file, or code that nothing happened to, has only one side.
-  const two = new Set(lines.map(({ kind = 'same' }) => kind).filter((kind) => kind !== 'gap')).size > 1
+  const two = hasTwo(lines)
   const split = wanted && two
   const toggle = two && <Button variant={split ? 'outline' : 'ghost'} size="sm" aria-pressed={split} title="Show before and after next to each other" onClick={() => setSplit(!split)}><Columns2Icon />Split</Button>
   const name = <span className="flex min-w-0 flex-1 items-center gap-2"><FileCodeIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" /><span className="truncate font-mono text-[13px]" title={file}>{file}</span></span>
@@ -140,6 +140,39 @@ export function CodeBox({ file, title, lines, nav, className }: { file: string; 
           <div className="min-h-0 flex-1 overflow-y-auto" tabIndex={0} role="region" aria-label={`Code in ${file}`}><Lines lines={lines} split={split} big /></div>
         </DialogContent>
       </Dialog>
+    </div>
+  )
+}
+
+/** A new file, or code that nothing happened to, has only one side. */
+const hasTwo = (lines: CodeLine[]) => new Set(lines.map(({ kind = 'same' }) => kind).filter((kind) => kind !== 'gap')).size > 1
+
+export type DiffFile = { path: string; added: number; removed: number; lines: CodeLine[]; /** Why there is nothing to show. */ note?: string }
+/** Every changed file, one below the other. The first ones are open. */
+export function Diff({ files }: { files: DiffFile[] }) {
+  const split = useSplit()
+  if (!files.length) return <p className="px-5 py-6 text-sm text-muted-foreground">Nothing changed yet.</p>
+  const sum = (key: 'added' | 'removed') => files.reduce((total, file) => total + file[key], 0)
+  return (
+    <div className="pb-4">
+      <div className="flex min-h-10 items-center justify-between gap-3 pr-3 pb-1.5 pl-5 text-[13px] text-muted-foreground">
+        <span className="flex gap-2.5">{plural(files.length, 'file')}<Added added={sum('added')} removed={sum('removed')} /></span>
+        <Button variant="ghost" size="sm" aria-pressed={split} title="Show before and after next to each other" onClick={() => setSplit(!split)} className="text-[13px] aria-pressed:bg-muted aria-pressed:text-foreground"><Columns2Icon />Side by side</Button>
+      </div>
+      {files.map((file, at) => <DiffPart key={file.path} file={file} split={split} start={at < 2} />)}
+    </div>
+  )
+}
+export const Added = ({ added, removed }: { added: number; removed: number }) => <span className="flex shrink-0 gap-2 text-[13px] tabular-nums">{added > 0 && <span className="text-tone-green-fg">+{added}</span>}{removed > 0 && <span className="text-tone-red-fg">−{removed}</span>}</span>
+function DiffPart({ file, split, start }: { file: DiffFile; split: boolean; start: boolean }) {
+  const [open, setOpen] = useState(start)
+  return (
+    <div className="border-t">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-[42px] w-full items-center gap-2 px-5 py-1.5 text-left text-[13px] outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset">
+        <ChevronRightIcon aria-hidden className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+        <span className="min-w-0 flex-1 truncate font-mono" title={file.path}>{file.path}</span><Added {...file} />
+      </button>
+      {open && (file.lines.length ? <Lines lines={file.lines} split={split && hasTwo(file.lines)} /> : <p className="px-10 pb-4 text-[13px] text-muted-foreground">{file.note ?? 'Nothing to show here.'}</p>)}
     </div>
   )
 }

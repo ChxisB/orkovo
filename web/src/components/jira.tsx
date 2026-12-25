@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { ArrowUpRightIcon, RefreshCwIcon, SearchIcon, TicketIcon, UserIcon } from 'lucide-react'
+import { ArrowUpRightIcon, RefreshCwIcon, SearchIcon, TicketIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import { Chip, Nothing, Row, Rows, Section, Setting, Tile } from '@/components/bits'
+import { Chip, Nothing, Row, Rows, Section, Setting } from '@/components/bits'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -34,7 +34,6 @@ export function JiraSection({ project }: { project: Project }) {
       {(!ready || (link && !changing)) && <Rows>
         {!ready && (
           <Row className="flex-wrap py-4">
-            <Tile icon={UserIcon} />
             <span className="min-w-0 flex-1 basis-56">
               <span className="block font-medium">{account ? 'Your sign-in has ended' : 'Sign in with your own Jira account'}</span>
               <span className="mt-0.5 block text-[13px] leading-5 text-muted-foreground">{page ? <>Finish on Atlassian’s page in your browser. Did it not open? <a href={page} target="_blank" rel="noreferrer" className="underline underline-offset-4">Open it here</a></> : `Atlassian’s own page opens in your browser. It counts for all your ${side} projects.`}</span>
@@ -46,7 +45,6 @@ export function JiraSection({ project }: { project: Project }) {
         {link && !changing && (
           <>
             <Row className="flex-wrap py-4">
-              <Tile icon={TicketIcon} />
               <span className="min-w-0 flex-1 basis-56">
                 <a href={`${link.url}/browse/${link.key}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium wrap-anywhere hover:underline">{link.name} ({link.key})<ArrowUpRightIcon aria-hidden className="size-3.5 text-muted-foreground" /></a>
                 <span role="status" className="mt-0.5 block text-[13px] leading-5 text-muted-foreground wrap-anywhere">{sync?.busy ? 'Getting the issues…' : sync?.error ? <span className="text-tone-red-fg">{sync.error}</span> : sync?.at ? `Synced ${ago(sync.at)}. It syncs every 5 minutes.` : 'Not synced yet.'}</span>

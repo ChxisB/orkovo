@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from 'react'
-import { CloudIcon, ComponentIcon, ExternalLinkIcon, FileUpIcon, ListChecksIcon, PaletteIcon, RefreshCwIcon, RulerIcon, ScanEyeIcon, Trash2Icon, TypeIcon, type LucideIcon } from 'lucide-react'
+import { ComponentIcon, ExternalLinkIcon, FileUpIcon, ListChecksIcon, PaletteIcon, RefreshCwIcon, RulerIcon, ScanEyeIcon, Trash2Icon, TypeIcon, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import { Chip, Label, Nothing, PageTabs, Section, Tile } from '@/components/bits'
+import { Chip, Label, Nothing, PageTabs, Section } from '@/components/bits'
 import { Confirm } from '@/components/confirm'
 import { Block, fontStyle, hasFont, headingFont, inkOn, mainColour, Pairs, Rules, Sample, SourceChip, Strip, textFont } from '@/components/design'
 import { DropFiles, useReading } from '@/components/drop-files'
 import { Page } from '@/components/page'
-import { SettingsTabs, SideChoice, useSettings } from '@/components/settings-tabs'
+import { SettingsPage, SideChoice, useSettings } from '@/components/settings-tabs'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -37,33 +37,28 @@ const SyncButton = ({ syncing, onClick, ...props }: { syncing: boolean; onClick:
 export function DesignsPage() {
   const { state, designs, send } = useStore()
   const { designsSynced, claudeAi } = state
-  const { title, trail } = useSettings()
   const { syncing, sync } = useSync()
   return (
-    <Page title={title} crumb="Design systems" trail={trail} about="The colours, fonts and components Claude uses when it builds screens. Each project picks one.">
-      <SettingsTabs value="/design" />
-      <Section aria-label="claude.ai">
-        <div className="flex flex-wrap items-center gap-3 px-5 py-3.5">
-          <CloudIcon aria-hidden className={cn('size-[18px]', claudeAi ? 'text-tone-green-fg' : 'text-muted-foreground')} />
-          <p className="flex-1 basis-80"><span className="font-medium">{claudeAi ? 'Connected to claude.ai.' : 'Not connected to claude.ai.'}</span> <span className="text-muted-foreground">{claudeAi ? 'Design systems you make or change there come in when you sync.' : 'Connect it to bring in the design systems you have there.'}</span></p>
-          {claudeAi ? (
-            <>
-              <span role="status" className="text-[13px] text-muted-foreground">{syncing ? 'Claude is reading them. This takes a minute or two.' : designsSynced ? `Synced ${ago(designsSynced)}` : 'Not synced yet'}</span>
-              <SyncButton size="sm" syncing={syncing} onClick={sync} />
-            </>
-          ) : <Button size="sm" onClick={() => send('PATCH', '/settings', { claudeAi: true })}>Connect</Button>}
-        </div>
-      </Section>
+    <SettingsPage part="/design">
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 px-1 text-sm">
+        <div className="min-w-0 flex-1 basis-80"><h2 className="font-medium">Design systems</h2><p className="mt-0.5 text-[13px] leading-5 text-muted-foreground">The colours, fonts and components the AI uses when it builds screens. Each project picks one.</p></div>
+        {claudeAi ? (
+          <span className="flex items-center gap-3">
+            <span role="status" className="text-[13px] text-muted-foreground">{syncing ? 'Claude is reading them. This takes a minute or two.' : designsSynced ? `Synced with claude.ai ${ago(designsSynced)}` : 'Not synced with claude.ai yet'}</span>
+            <SyncButton size="sm" syncing={syncing} onClick={sync} />
+          </span>
+        ) : <Button variant="outline" size="sm" title="Brings in the design systems you have on claude.ai" onClick={() => send('PATCH', '/settings', { claudeAi: true })}>Connect claude.ai</Button>}
+      </div>
       <ul aria-label="Design systems" className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,250px),1fr))] gap-4">
         {designs.map((design) => <li key={design.id}><DesignCard design={design} /></li>)}
         <li>
-          <a href="#/settings/design/import" className="flex h-full min-h-56 flex-col items-center justify-center gap-3 rounded-[14px] border border-dashed border-control bg-card p-5 text-center text-sm hover:bg-muted/40">
-            <span aria-hidden className="grid size-11 place-items-center rounded-[12px] bg-primary text-primary-foreground"><FileUpIcon className="size-5" /></span>
-            <span><span className="block text-base font-medium">Import a design system</span><span className="text-[13px] text-muted-foreground">.json, .md, .html, .css or .txt</span></span>
+          <a href="#/settings/design/import" className="flex h-full min-h-56 flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed border-control bg-card p-5 text-center text-sm hover:bg-muted/40">
+            <FileUpIcon aria-hidden className="size-5 text-muted-foreground" />
+            <span><span className="block font-medium">Import a design system</span><span className="text-[13px] text-muted-foreground">.json, .md, .html, .css or .txt</span></span>
           </a>
         </li>
       </ul>
-    </Page>
+    </SettingsPage>
   )
 }
 
@@ -75,7 +70,7 @@ function DesignCard({ design }: { design: Design }) {
   const font = headingFont(design)
   const users = state.projects.filter((project) => project.design === design.id).map(({ name }) => name)
   return (
-    <a href={`#/settings/design/${design.id}`} className="flex h-full flex-col overflow-hidden rounded-[14px] border bg-card text-sm hover:border-ring">
+    <a href={`#/settings/design/${design.id}`} className="flex h-full flex-col overflow-hidden rounded-xl border bg-card text-sm hover:border-ring">
       <span aria-hidden className="flex h-[148px] items-end justify-between gap-4 px-5 pb-4" style={{ background: back, color: ink, ...(font && fontStyle(font.name)) }}>
         <span className="text-7xl leading-none" style={{ fontWeight: font?.weight ?? 600 }}>Aa</span>
         <span className="line-clamp-2 text-right text-[15px] leading-5 wrap-anywhere">{font?.name}</span>
@@ -98,7 +93,7 @@ export function DesignPage({ id, part = '' }: { id: string; part?: string }) {
   const trail = [...useSettings().trail, LIST]
   const { syncing, sync } = useSync(id)
   const design = state.designs.find((item) => item.id === id)
-  if (!design) return <Page title="This design system is gone" crumb="Design system" trail={trail} about="It was removed here or on claude.ai."><div><Button asChild variant="outline"><a href="#/settings/design">See all design systems</a></Button></div></Page>
+  if (!design) return <Page title="This design system is gone" trail={trail} about="It was removed here or on claude.ai."><div><Button asChild variant="outline"><a href="#/settings/design">See all design systems</a></Button></div></Page>
   const { colours, fonts, sizes, spacing, corners, components, rules, pairs } = design
   const { back, ink } = mainColour(design)
   const [heading, plain] = [headingFont(design), textFont(design)]
@@ -142,7 +137,7 @@ export function DesignPage({ id, part = '' }: { id: string; part?: string }) {
               </ul>
             )}
           </div>
-          {missing.length > 0 && <p className="mt-3 text-[13px] text-muted-foreground">{names(missing)} {missing.length === 1 ? 'is' : 'are'} not on this computer, so you see another font here. Claude still uses the right one.</p>}
+          {missing.length > 0 && <p className="mt-3 text-[13px] text-muted-foreground">{names(missing)} {missing.length === 1 ? 'is' : 'are'} not on this computer, so you see another font here. The AI still uses the right one.</p>}
         </>
       ),
     },
@@ -156,7 +151,7 @@ export function DesignPage({ id, part = '' }: { id: string; part?: string }) {
       ),
     },
     {
-      id: 'components', name: 'Components', about: 'The parts Claude builds screens from. The samples are drawn from the description, so they are close but not exact.', icon: ComponentIcon, count: components.length,
+      id: 'components', name: 'Components', about: 'The parts the AI builds screens from. The samples are drawn from the description, so they are close but not exact.', icon: ComponentIcon, count: components.length,
       body: (
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-x-4 gap-y-5">
           {components.map((item) => <li key={item.name} className="flex flex-col gap-2"><span className="font-medium wrap-anywhere">{item.name}</span><Sample part={item} design={design} /><span className="text-[13px] text-muted-foreground wrap-anywhere">{item.about}</span></li>)}
@@ -199,10 +194,7 @@ export function DesignPage({ id, part = '' }: { id: string; part?: string }) {
         <p className="text-[13px] text-muted-foreground">{fromFiles ? <>This one comes from your files. To change it, <a className="underline underline-offset-4" href="#/settings/design/import">import newer ones</a> with the same name.</> : 'This one lives on claude.ai. Change it there and it changes here at the next sync.'}</p>
       </div>
       {there.filter((item) => !at || item.id === at).map((item) => (
-        <Section key={item.id} aria-labelledby={item.id}>
-          <div className="flex items-center gap-3 px-5 pt-5 pb-4"><Tile icon={item.icon} /><div className="min-w-0"><h2 id={item.id} className="text-base leading-5 font-medium">{item.name}</h2><p className="text-[13px] text-muted-foreground wrap-anywhere">{item.about}</p></div></div>
-          <div className="px-5 pb-6">{item.body}</div>
-        </Section>
+        <Section key={item.id} title={item.name} about={item.about}><div className="p-5">{item.body}</div></Section>
       ))}
     </Page>
   )
@@ -245,7 +237,7 @@ export function ImportDesignPage() {
   const replaces = designs.some((item) => item.source === 'files' && item.name.toLowerCase() === name.trim().toLowerCase())
 
   return (
-    <Page title="Import a design system" crumb="Import files" trail={trail} about="Claude reads your files and sorts what it finds into colours, fonts and the rest. You check it before it is saved.">
+    <Page title="Import a design system" className="max-w-[960px]" trail={trail} about="Claude reads your files and sorts what it finds into colours, fonts and the rest. You check it before it is saved.">
       <DropFiles types={TYPES} files={files} reading={reading} onFiles={read} found={(file) => result?.files.find((item) => item.name === file)?.holds ?? ''} />
       {empty && <Section title="Claude found no design in these files"><Nothing>There are no colours, fonts, components or rules in them. Try other files.</Nothing></Section>}
       {design && !empty && (
@@ -285,7 +277,7 @@ export function ImportDesignPage() {
               </form>
             }
           >
-            <div className="grid gap-3 px-5 pb-5 md:grid-cols-2">
+            <div className="grid gap-3 p-5 md:grid-cols-2">
               {design.colours.length > 0 && (
                 <Block icon={PaletteIcon} title="Colours" count={design.colours.length} className="md:col-span-2">
                   <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,160px),1fr))] gap-3.5">

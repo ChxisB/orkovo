@@ -1,0 +1,122 @@
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import { ChevronRightIcon, FileIcon, Maximize2Icon, Minimize2Icon, PanelRightIcon, TriangleAlertIcon } from 'lucide-react'
+import { Tab } from '@/components/bits'
+import { Added } from '@/components/code'
+import { Button } from '@/components/ui/button'
+import { Pictures, WithLinks } from '@/components/viewer'
+import type { ChatPicture } from '@/lib/api'
+import { plural } from '@/lib/format'
+import { cn } from '@/lib/utils'
+
+export type Panel = { id: string; name: string; /** Needs more room, like code next to code. */ roomy?: boolean; /** Does its own scrolling. */ whole?: boolean; view: ReactNode }
+
+/** Which part of the panel on the right is open. */
+export function useSide(start: string, isOpen = true) {
+  const [side, setSide] = useState({ tab: start, open: isOpen, big: false })
+  return {
+    ...side,
+    show: (tab: string) => setSide((now) => ({ ...now, tab, open: true })),
+    flip: () => setSide((now) => ({ ...now, open: !now.open, big: false })),
+    grow: () => setSide((now) => ({ ...now, big: !now.big })),
+  }
+}
+export type Side = ReturnType<typeof useSide>
+
+export const SideButton = ({ side }: { side: Side }) => (
+  <Button variant="ghost" size="icon-sm" aria-pressed={side.open} aria-label={side.open ? 'Close the side panel' : 'Open the side panel'} title={side.open ? 'Close the side panel' : 'Open the side panel'} onClick={side.flip} className="rounded-[9px] text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"><PanelRightIcon /></Button>
+)
+
+/** What was said and done on the left, and the thing itself on the right. */
+export function Split({ side, panels, label, children }: { side: Side; panels: Panel[]; label: string; children: ReactNode }) {
+  const panel = panels.find(({ id }) => id === side.tab) ?? panels[0]
+  const open = side.open && panel
+  return (
+    <div className="flex min-h-0 flex-1">
+      <section aria-label={label} className={cn('flex min-w-0 flex-1 flex-col', open && side.big && 'hidden')}>{children}</section>
+      {open && (
+        <aside aria-label="Result" className={cn('flex min-w-0 flex-col border-l', side.big ? 'flex-1 border-l-0' : panel.roomy ? 'w-[min(640px,56%)]' : 'w-[min(520px,50%)]')}>
+          <div className="flex shrink-0 items-center gap-0.5 px-3 pt-1 pb-2">
+            {panels.map(({ id, name }) => <Tab key={id} on={id === panel.id} onClick={() => side.show(id)}>{name}</Tab>)}
+            <Button variant="ghost" size="icon-sm" aria-label={side.big ? 'Make smaller' : 'Enlarge'} title={side.big ? 'Make smaller' : 'Enlarge'} onClick={side.grow} className="ml-auto rounded-[9px] text-muted-foreground">{side.big ? <Minimize2Icon /> : <Maximize2Icon />}</Button>
+          </div>
+          <div key={panel.id} tabIndex={0} role="region" aria-label={panel.name} className={cn('min-h-0 flex-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset', !panel.whole && 'overflow-y-auto [scrollbar-width:thin]')}>{panel.view}</div>
+        </aside>
+      )}
+    </div>
+  )
+}
+/** Keeps the newest line in view, until the person scrolls up to read. */
+export function useEnd(on = true) {
+  const box = useRef<HTMLDivElement>(null)
+  const inner = useRef<HTMLDivElement>(null)
+  const atEnd = useRef(on)
+  const measure = () => {
+    const { current } = box
+    if (on && current) atEnd.current = current.scrollHeight - current.scrollTop - current.clientHeight < 60
+  }
+  useEffect(() => {
+    if (!on || !box.current || !inner.current) return
+    const { current } = box
+    atEnd.current = true
+    const follow = new ResizeObserver(() => atEnd.current && (current.scrollTop = current.scrollHeight))
+    follow.observe(current)
+    follow.observe(inner.current)
+    return () => follow.disconnect()
+  }, [on])
+  return { box, inner, atEnd, measure }
+}
+export type End = ReturnType<typeof useEnd>
+
+const COLUMN = 'mx-auto w-full max-w-[720px]'
+/** Keeps the story and the message box in line, with or without a scroll bar. */
+const EDGES = 'px-6 [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]'
+export function Log({ end, gap = 'gap-3.5 pt-3 pb-6', onClick, children }: { end: End; gap?: string; onClick?: (event: MouseEvent<HTMLElement>) => void; children: ReactNode }) {
+  return (
+    <div
+      ref={end.box as RefObject<HTMLDivElement>} role="log" aria-label="Conversation" tabIndex={0} onScroll={end.measure}
+      // Opening something in here must not make the page jump to the end.
+      onClickCapture={() => { end.atEnd.current = false; setTimeout(end.measure, 100) }}
+      onClick={onClick}
+      className={cn(EDGES, 'min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset')}
+    >
+      <div ref={end.inner as RefObject<HTMLDivElement>} className={cn(COLUMN, 'flex flex-col', gap)}>{children}</div>
+    </div>
+  )
+}
+/** Under the story, where the person writes. */
+export const Foot = ({ children }: { children: ReactNode }) => <div className={cn(EDGES, 'shrink-0 overflow-hidden pt-1 pb-4')}><div className={COLUMN}>{children}</div></div>
+export const Top = ({ children }: { children: ReactNode }) => <div className={cn(EDGES, 'shrink-0 overflow-hidden pt-1 pb-3')}><div className={COLUMN}>{children}</div></div>
+
+const LONG = 1500
+/** What the person said. */
+export function Mine({ text, files, pictures, under, children }: { text: string; files?: string[]; pictures?: ChatPicture[]; under?: ReactNode; /** Above the words. */ children?: ReactNode }) {
+  const [all, setAll] = useState(text.length <= LONG)
+  return (
+    // The pictures and links from here to the next one of these belong together.
+    <div data-mine className="flex flex-col items-end gap-1">
+      {children}
+      {pictures && <Pictures items={pictures} className={pictures.length > 1 ? 'max-w-[82%]' : 'max-w-[82%] justify-end'} />}
+      <div hidden={!text && !files} className="max-w-[82%] rounded-2xl rounded-br-[5px] bg-muted px-[15px] py-2.5 text-sm leading-6">
+        <p className="wrap-anywhere whitespace-pre-wrap"><span className="sr-only">You: </span><WithLinks text={all ? text : `${text.slice(0, LONG).trimEnd()}…`} /></p>
+        {!all && <button type="button" className="mt-1 text-[13px] font-medium underline underline-offset-4" onClick={() => setAll(true)}>Show all of it</button>}
+        {files?.map((name, at) => <p key={at} className="mt-1 flex items-center gap-1.5 text-[13px]"><FileIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" /><span className="wrap-anywhere">{name}</span></p>)}
+      </div>
+      {under && <span className="text-xs text-muted-foreground">{under}</span>}
+    </div>
+  )
+}
+/** What an AI did, one line each. */
+export const Did = ({ items }: { items: { text: string; failed?: boolean }[] }) => <ul className="mt-1.5 mb-1 ml-1.5 flex flex-col gap-1.5 border-l pl-4 text-[13px] text-muted-foreground">{items.map((item, at) => <li key={at} className={cn('wrap-anywhere', item.failed && 'text-tone-red-fg')}>{item.text}</li>)}</ul>
+/** Something that went wrong, in the story. */
+export const Trouble = ({ children }: { children: ReactNode }) => <div className="flex gap-2.5 text-sm leading-6"><TriangleAlertIcon aria-hidden className="mt-1 size-4 shrink-0 text-tone-amber-fg" /><div className="min-w-0 flex-1 wrap-anywhere">{children}</div></div>
+/** What happens at this moment. */
+export const NowLine = ({ live = true, children }: { live?: boolean; children: ReactNode }) => <div className="flex min-h-7 items-center gap-2.5 text-[13px] text-muted-foreground"><span aria-hidden className={cn('size-2 shrink-0 rounded-full', live ? 'bg-tone-blue motion-safe:animate-pulse' : 'bg-ring')} /><div className="min-w-0 wrap-anywhere">{children}</div></div>
+/** Opens the changes on the right. */
+export function FilesRow({ count, added, removed, onClick }: { count: number; added: number; removed: number; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="flex min-h-11 w-full items-center gap-3 rounded-xl border px-3.5 py-2 text-left text-sm outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50">
+      <span className="font-medium">{plural(count, 'changed file')}</span><Added added={added} removed={removed} />
+      <span className="ml-auto flex items-center gap-1.5 text-[13px] text-muted-foreground">See changes<ChevronRightIcon aria-hidden className="size-3.5" /></span>
+    </button>
+  )
+}

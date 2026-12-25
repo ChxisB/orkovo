@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils'
 
 export const LEVEL: Record<Level, string> = { none: 'No access', look: 'Look only', change: 'Look and change' }
 const list = new Intl.ListFormat('en-GB')
-const says = (from: string, to: string, level: Level) => `Working on ${from}, Claude ${{ none: 'cannot see', look: 'can only read', change: 'can read and change' }[level]} ${to}.`
+const says = (from: string, to: string, level: Level) => `Working on ${from}, the AI ${{ none: 'cannot see', look: 'can only read', change: 'can read and change' }[level]} ${to}.`
 
 export function RelatedProjects({ project }: { project: Project }) {
   const { state, send } = useStore()
@@ -22,7 +22,7 @@ export function RelatedProjects({ project }: { project: Project }) {
 
   return (
     <>
-      <Section title="Related projects" about="The arrows show which project Claude may go into, and what it may do there. Press a cog to change it." className="@container">
+      <Section title="Related projects" about="The arrows show which project the AI may go into, and what it may do there. Press a cog to change it." className="@container">
         {related.length > 0 ? (
           <div className="tree">
             <div className="tree-box tree-root">
@@ -37,7 +37,7 @@ export function RelatedProjects({ project }: { project: Project }) {
                   <li key={other.id} className={cn('twig', related.length === 1 ? 'tw-only' : !at ? 'tw-first' : at === related.length - 1 ? 'tw-last' : 'tw-mid')}>
                     <Wire link={back} to={project.name} back />
                     <Popover open={open === other.id} onOpenChange={(next) => setOpen(next ? other.id : '')}>
-                      <PopoverTrigger className="cog" aria-label={`Change what Claude may do between ${project.name} and ${other.name}`}><SettingsIcon className="size-[17px]" /></PopoverTrigger>
+                      <PopoverTrigger className="cog" aria-label={`Change what the AI may do between ${project.name} and ${other.name}`}><SettingsIcon className="size-[17px]" /></PopoverTrigger>
                       <PopoverContent className="w-[430px] max-w-[calc(100vw-2rem)] gap-0 p-0" aria-label={`${project.name} and ${other.name}`}>
                         <div className="flex items-center justify-between gap-3 py-3 pr-2.5 pl-[18px]">
                           <h3 className="text-[15px] font-medium wrap-anywhere">{project.name} and {other.name}</h3>
@@ -65,7 +65,7 @@ export function RelatedProjects({ project }: { project: Project }) {
               })}
             </ul>
           </div>
-        ) : <Nothing>Nothing yet. Claude only sees {project.name}. {rest.length ? 'Add a project below, or give two projects the same tag.' : 'Add another project first.'}</Nothing>}
+        ) : <Nothing>Nothing yet. The AI only sees {project.name}. {rest.length ? 'Add a project below, or give two projects the same tag.' : 'Add another project first.'}</Nothing>}
         {rest.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 border-t bg-muted/55 px-5 py-3.5">
             <span className="mr-1.5 font-medium">Add a related project</span>
@@ -95,7 +95,7 @@ export function RelatedProjects({ project }: { project: Project }) {
   )
 }
 
-/** One way along the line: what Claude may do in the project it points at. */
+/** One way along the line: what the AI may do in the project it points at. */
 function Wire({ link, to, back }: { link: Link; to: string; back?: boolean }) {
   return (
     <span className={`wire w-${link.level}`}>
@@ -114,7 +114,7 @@ function Way({ from, to, link, onChange }: { from: Project; to: Project; link: L
         <p className="flex flex-wrap items-center gap-1.5 font-medium">{from.name}<ArrowRightIcon aria-label="to" className="size-3.5 text-muted-foreground" />{to.name}</p>
         <p className="text-[13px] text-muted-foreground">{says(from.name, to.name, link.level)}</p>
       </div>
-      <Choice label={`What Claude may do in ${to.name} when working on ${from.name}`} value={link.level} options={Object.entries(LEVEL) as [Level, string][]} onChange={(level) => onChange({ level })} />
+      <Choice label={`What the AI may do in ${to.name} when working on ${from.name}`} value={link.level} options={Object.entries(LEVEL) as [Level, string][]} onChange={(level) => onChange({ level })} />
       {link.level === 'change' && (
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1"><Label htmlFor={id}>Ask me before it changes {to.name}</Label><p className="text-[13px] text-muted-foreground">Changes go on their own branch, and pass the Review and Test of {to.name}.</p></div>

@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { CheckIcon, CircleCheckIcon, FileUpIcon, PencilIcon, PlusIcon, SearchIcon, Trash2Icon, XIcon } from 'lucide-react'
-import { Chip, Label, Nothing, Section, Ticks } from '@/components/bits'
+import { Chip, Label, Nothing, PageTabs, Section, Ticks } from '@/components/bits'
 import { Confirm } from '@/components/confirm'
 import { DropFiles, useReading } from '@/components/drop-files'
 import { Page } from '@/components/page'
-import { SettingsTabs, SideChoice, useSettings } from '@/components/settings-tabs'
+import { SettingsPage, SideChoice, useSettings } from '@/components/settings-tabs'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -43,7 +43,6 @@ function ReadBy({ id, value, onChange }: { id: string; value: string; onChange: 
 
 export function StandardsPage() {
   const { state: { standardKinds }, standards } = useStore()
-  const { title, trail } = useSettings()
   const [search, setSearch] = useState('')
   const [kind, setKind] = useState('')
   const [tag, setTag] = useState('')
@@ -56,21 +55,18 @@ export function StandardsPage() {
   const close = () => setEditing('')
 
   return (
-    <Page title={title} crumb="Standards" trail={trail} about="Rules that your projects read. Build follows them and Review checks them.">
-      <SettingsTabs value="/standards">
-        <Button asChild variant="outline"><a href="#/settings/standards/import"><FileUpIcon />Import files</a></Button>
-        <Button onClick={() => setEditing('new')}><PlusIcon />Add a row</Button>
-      </SettingsTabs>
-      <Section aria-label="Standards">
+    <SettingsPage part="/standards">
+      <Section
+        title="Standards" about="Rules that your projects read. Build follows them and Review checks them."
+        action={<span className="flex gap-1.5"><Button asChild variant="ghost" size="sm"><a href="#/settings/standards/import"><FileUpIcon />Import files</a></Button><Button variant="outline" size="sm" onClick={() => setEditing('new')}><PlusIcon />Add a row</Button></span>}
+      >
         {standards.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b px-3 py-2.5">
             <div className="flex flex-1 basis-60 flex-wrap items-center gap-2">
-              <div className="relative w-full sm:w-80"><SearchIcon aria-hidden className="absolute top-2.5 left-3 size-4 text-muted-foreground" /><Input type="search" aria-label="Search standards and tags" placeholder="Search standards and tags" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-9" /></div>
+              <div className="relative w-64"><SearchIcon aria-hidden className="absolute top-2 left-3 size-4 text-muted-foreground" /><Input type="search" aria-label="Search standards and tags" placeholder="Search standards and tags" value={search} onChange={(event) => setSearch(event.target.value)} className="h-8 pl-9 text-[13px]" /></div>
               {tag && <Chip className="h-7 pr-1">{tag}<button type="button" aria-label={`Show other tags than ${tag} too`} className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => setTag('')}><XIcon /></button></Chip>}
             </div>
-            <div role="group" aria-label="Kind" className="flex flex-wrap gap-1">
-              {[{ name: '', count: standards.length }, ...kinds].map(({ name, count }) => <Button key={name} variant={name === at ? 'default' : 'ghost'} size="sm" aria-pressed={name === at} onClick={() => setKind(name)}>{name || 'All'}<span className="text-xs tabular-nums opacity-75">{count}</span></Button>)}
-            </div>
+            <PageTabs label="Kind" value={at} onChange={setKind} tabs={[{ id: '', name: 'All', count: standards.length }, ...kinds.map(({ name, count }) => ({ id: name, name, count }))]} />
           </div>
         )}
         <div className="@container relative">
@@ -93,7 +89,7 @@ export function StandardsPage() {
         </div>
         {!shown.length && editing !== 'new' && <Nothing>{standards.length ? 'No standards here. Try another kind, tag or search.' : 'No standards yet. Import the files you already have, or add a row by hand.'}</Nothing>}
       </Section>
-    </Page>
+    </SettingsPage>
   )
 }
 
@@ -112,7 +108,7 @@ function Editor({ standard, onClose }: { standard?: Standard; onClose: () => voi
       <td colSpan={6} className="bg-muted/40 p-0!">
         <form className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4" onKeyDown={(event) => event.key === 'Escape' && onClose()} onSubmit={(event) => { event.preventDefault(); save(new FormData(event.currentTarget)) }}>
           <div className="flex flex-col gap-1.5 sm:col-span-2"><Label htmlFor="rule">The rule</Label><Input id="rule" name="rule" required autoFocus maxLength={300} defaultValue={standard?.rule} placeholder="For example: every fix gets a test" className="bg-background" /></div>
-          <div className="flex flex-col gap-1.5 sm:col-span-2"><Label htmlFor="why">Why, or how</Label><Input id="why" name="why" maxLength={1000} defaultValue={standard?.why} placeholder="Not needed, but it helps Claude" className="bg-background" /></div>
+          <div className="flex flex-col gap-1.5 sm:col-span-2"><Label htmlFor="why">Why, or how</Label><Input id="why" name="why" maxLength={1000} defaultValue={standard?.why} placeholder="Not needed, but it helps the AI" className="bg-background" /></div>
           <div className="flex flex-col gap-1.5"><Label htmlFor="kind">Kind</Label><Input id="kind" name="kind" list="kinds" maxLength={40} defaultValue={standard?.kind} placeholder="Pick one or type a new one" className="bg-background" /><datalist id="kinds">{kindsOf(state.standards, state.standardKinds).map((name) => <option key={name} value={name} />)}</datalist></div>
           <div className="flex flex-col gap-1.5"><Label htmlFor="row-tags">Tags</Label><Input id="row-tags" name="tags" defaultValue={standard?.tags.join(', ')} placeholder="With commas in between" className="bg-background" /></div>
           <div className="flex flex-col gap-1.5"><Label htmlFor="read-by">Read by</Label><ReadBy id="read-by" value={readBy} onChange={setReadBy} /></div>
@@ -147,7 +143,7 @@ export function ImportStandardsPage() {
   }
 
   return (
-    <Page title="Import standards" crumb="Import files" trail={[...trail, ['Standards', '/settings/standards']]} about="Claude reads your files, splits them into rows and tags each one. Nothing is added until you say so.">
+    <Page title="Import standards" className="max-w-[960px]" trail={[...trail, ['Standards', '/settings/standards']]} about="Claude reads your files, splits them into rows and tags each one. Nothing is added until you say so.">
       {added > 0 ? (
         <Section>
           <div role="status" className="flex flex-wrap items-center gap-3 px-5 py-4">

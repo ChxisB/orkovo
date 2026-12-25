@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import test from 'node:test'
+import test, { mock } from 'node:test'
 import http from 'node:http'
 import { once } from 'node:events'
 import { execFile, execFileSync, execSync, spawn } from 'node:child_process'
@@ -10,9 +10,15 @@ import { execFile, execFileSync, execSync, spawn } from 'node:child_process'
 process.env.ORKOVO_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'orkovo-test-'))
 // The fake sign-in pages must never open in the person's real browser.
 process.env.ORKOVO_NO_BROWSER = '1'
+// A pretend program, made the way npm does it on Windows, which works everywhere.
+function pretend(name, code) {
+  const file = path.join(process.env.ORKOVO_HOME, name)
+  fs.writeFileSync(`${file}.js`, code)
+  fs.writeFileSync(`${file}.cmd`, `"%dp0%\\${name}.js" %*`)
+  return `${file}.cmd`
+}
 // Stands in for the real claude command: asks for one permission, then reports what it was given.
-process.env.ORKOVO_CLAUDE = path.join(process.env.ORKOVO_HOME, 'claude')
-fs.writeFileSync(process.env.ORKOVO_CLAUDE, `#!${process.execPath}
+process.env.ORKOVO_CLAUDE = pretend('claude', `
 if (process.argv[2] === 'auth') {
   const fs = require('node:fs')
   const target = process.env.CLAUDE_CONFIG_DIR + '/signed-in'
@@ -28,6 +34,10 @@ let prompt
 let asked = 0
 lines.on('line', (line) => {
   const event = JSON.parse(line)
+  if (event.request?.subtype === 'get_usage') {
+    const limits = [{ kind: 'session', percent: 61.6, resets_at: '2030-01-01T14:10:00Z' }, { kind: 'weekly_all', percent: 30 }, { kind: 'weekly_scoped', percent: 0, scope: { model: { display_name: 'Fable' } } }]
+    return say({ type: 'control_response', response: { subtype: 'success', request_id: event.request_id, response: { rate_limits: { limits } } } })
+  }
   if (event.type === 'user') {
     prompt = event.message.content
     if (process.env.FAKE_LIST) {
@@ -45,14 +55,11 @@ lines.on('line', (line) => {
   }
   say({ type: 'result', session_id: 's', structured_output: { prompt, behavior, key: process.env.ANTHROPIC_API_KEY ?? '', settings: process.argv[process.argv.indexOf('--settings') + 1] } })
 })
-`, { mode: 0o755 })
+`)
 // And for Codex and Antigravity. Where they keep the account of this computer is the folder in FAKE_AI.
 process.env.FAKE_AI = path.join(process.env.ORKOVO_HOME, 'computer')
 fs.mkdirSync(process.env.FAKE_AI)
-for (const name of ['CODEX', 'AGY']) {
-  process.env[`ORKOVO_${name}`] = path.join(process.env.ORKOVO_HOME, name.toLowerCase())
-  fs.writeFileSync(process.env[`ORKOVO_${name}`], `#!${process.execPath}\nimport(${JSON.stringify(import.meta.resolve('./fake-ai.mjs'))})\n`, { mode: 0o755 })
-}
+for (const name of ['CODEX', 'AGY']) process.env[`ORKOVO_${name}`] = pretend(name.toLowerCase(), `import(${JSON.stringify(import.meta.resolve('./fake-ai.mjs'))})`)
 // Where Claude Code keeps its chats, so the tests never see the real ones.
 process.env.CLAUDE_CONFIG_DIR = path.join(process.env.ORKOVO_HOME, 'claude-code')
 // Stands in for the computer's own Trash.
@@ -88,7 +95,13 @@ const { isHere, shotFile } = await import('./live.mjs')
 const { browserProgram } = await import('./browser.mjs')
 const { startFiles } = await import('./phones.mjs')
 const { cleanDesign, contrast, getDesigns, listOnClaudeAi, readDesign, saveDesign } = await import('./designs.mjs')
-test.after(() => fs.rmSync(process.env.ORKOVO_HOME, { recursive: true }))
+test.after(() => {
+  try {
+    fs.rmSync(process.env.ORKOVO_HOME, { recursive: true, maxRetries: 5 }) // a stopped chat may still be writing
+  } catch (error) {
+    if (process.platform !== 'win32') throw error // Windows keeps the database, which is still open
+  }
+})
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 25))
 
@@ -105,6 +118,7 @@ const folder = (repo) => {
   if (repo) {
     fs.writeFileSync(path.join(dir, 'a.txt'), 'one\ntwo\n')
     git('init', '-q')
+    git('config', 'core.autocrlf', 'false') // on Windows, Git may change the line endings
     git('add', '.')
     git('commit', '-q', '-m', 'start')
   }
@@ -112,7 +126,7 @@ const folder = (repo) => {
 }
 
 // A pretend Claude: every call waits until the test gives it an answer.
-function setup(factory = {}, { repo = false, more = [] } = {}) {
+function setup(factory = {}, { repo = false, more = [], plans } = {}) {
   for (const task of store.listTasks()) store.removeTask(task.id)
   const { steps, ...limits } = factory
   const config = store.getConfig()
@@ -120,16 +134,18 @@ function setup(factory = {}, { repo = false, more = [] } = {}) {
   config.projects = [{ id: 'p', name: 'P', space: 'work', path: folder(repo), tags: [], links: {}, overrides: store.overrideFactory(config.spaces.work.factory, {}, { ...limits, ...(steps && { steps }) }) }, ...more]
   store.saveConfig(config)
   const calls = []
+  const told = []
   const engine = createFactory({
     changed() {},
-    notify() {},
+    notify: (title) => told.push(title),
+    usage: async () => plans ?? [],
     drawArtifacts() {},
     pause: 0,
     runAI(options) {
       const call = { ...options, stopped: false, said: [] }
       const done = new Promise((resolve, reject) => {
         call.reply = async (output) => (resolve({ sessionId: 's', output: { summary: 'ok', ...output }, denied: [] }), await settled())
-        call.fail = async (message) => (reject(new Error(message)), await settled())
+        call.fail = async (message, limit) => (reject(Object.assign(new Error(message), { limit })), await settled())
       })
       calls.push(call)
       options.onSession('s')
@@ -137,7 +153,7 @@ function setup(factory = {}, { repo = false, more = [] } = {}) {
     },
   })
   const task = (title) => store.listTasks().find((item) => !title || item.title === title)
-  return { engine, calls, task, waiting: (title) => task(title).runs.find((run) => run.status === 'waiting') }
+  return { engine, calls, task, told, waiting: (title) => task(title).runs.find((run) => run.status === 'waiting') }
 }
 
 test('a project follows the factory of its side until it sets a step, and can go back', () => {
@@ -355,7 +371,7 @@ test('a changed factory counts for new tasks only', async () => {
 })
 
 test('a command that must pass decides, whatever Claude says', async () => {
-  const { engine, calls, task } = setup({ steps: [step('build'), step('test', { must: 'echo broken here; test -f fixed' })] })
+  const { engine, calls, task } = setup({ steps: [step('build'), step('test', { must: `"${process.execPath}" -e "console.log('broken here'); process.exit(+!fs.existsSync('fixed'))"` })] })
   engine.add({ projectId: 'p', title: 'Must', start: true })
   await settled()
   await calls[0].reply({ status: 'done' })
@@ -396,9 +412,9 @@ test('a related project is changed only by a task of its own, after a yes', asyn
   engine.add({ projectId: 'p', title: 'Both', start: true })
   await until(() => calls.length === 1)
   assert.ok(calls[0].addDirs.includes(other.path))
-  assert.ok(calls[0].deny.includes(`Edit(/${other.path}/**)`), 'never changed from here')
-  assert.ok(!calls[0].deny.includes(`Read(/${other.path}/**)`))
-  assert.ok(calls[0].deny.includes(`Read(/${secret.path}/**)`), 'other projects stay closed')
+  assert.ok(calls[0].deny.includes(`Edit(/${rulePath(other.path)}/**)`), 'never changed from here')
+  assert.ok(!calls[0].deny.includes(`Read(/${rulePath(other.path)}/**)`))
+  assert.ok(calls[0].deny.includes(`Read(/${rulePath(secret.path)}/**)`), 'other projects stay closed')
   await calls[0].reply({ status: 'done', subtasks: [{ title: 'Add the call', details: '', project: 'shop api' }, { title: 'Use it', details: '', dependsOn: [0] }] })
   await until(() => waiting('Both'))
   assert.match(waiting('Both').question.text, /Shop API/)
@@ -430,6 +446,130 @@ test('stopping ends Claude, and carrying on resumes it', async () => {
   await calls[1].fail('no network')
   assert.equal(task().status, 'failed')
   assert.equal(task().runs[0].error, 'no network')
+  engine.dismiss(task().id)
+  engine.restore(task().id)
+  assert.equal(task().status, 'failed', 'bringing it back changes nothing')
+})
+
+test('work waits for a plan that has run out, and carries on by itself', async () => {
+  const { engine, calls, task, told } = setup({ steps: [step('build')], maxSubagents: 5 }, { plans: [] })
+  engine.add({ projectId: 'p', title: 'First', start: true })
+  await settled()
+  const later = new Date(Date.now() + 3_600_000)
+  await calls[0].fail('You have hit your limit', later.toISOString())
+  const [run] = task('First').runs
+  assert.equal(task('First').status, 'active', 'it did not fail')
+  assert.equal(run.status, 'queued')
+  assert.ok(new Date(run.limit) > later)
+  assert.match(told.at(-1), /Claude plan has run out/)
+  // Other work on the same plan does not even try.
+  engine.add({ projectId: 'p', title: 'Second', start: true })
+  await settled()
+  engine.wake()
+  await settled()
+  assert.equal(calls.length, 1)
+  // After a restart it still knows.
+  assert.equal(Object.keys(store.load('resting')).length, 1)
+  mock.timers.enable({ apis: ['Date'], now: later.getTime() + 120_000 })
+  engine.wake()
+  mock.timers.reset()
+  await settled()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].resume, 's')
+  assert.match(calls[1].prompt, /^You were interrupted/)
+  // There is room again before the time that was given.
+  await calls[1].fail('You have hit your limit', later.toISOString())
+  engine.start(task('First').id)
+  await settled()
+  assert.equal(task('First').runs[0].limit, undefined)
+  await calls[2].reply({ status: 'done' })
+  assert.equal(task('First').status, 'done')
+  engine.stopAll()
+})
+
+test('a limit without a time is looked up, and fails like anything else when there is none', async () => {
+  const resets = new Date(Date.now() + 86_400_000).toISOString()
+  const plans = [{ name: '5 hours', used: 20, resets: new Date().toISOString() }, { name: 'This week', used: 100, resets }]
+  const { engine, calls, task } = setup({ steps: [step('build')] }, { plans })
+  engine.add({ projectId: 'p', title: 'First', start: true })
+  await settled()
+  await calls[0].fail('Out of usage', true)
+  assert.ok(new Date(task().runs[0].limit) > new Date(resets))
+  engine.start(task().id)
+  await settled()
+  plans[1].used = 40
+  await calls[1].fail('Monthly spend limit', true)
+  assert.equal(task().status, 'failed')
+  assert.equal(task().runs[0].error, 'Monthly spend limit')
+})
+
+test('the last step sums the task up, and the person has a look at it', async () => {
+  const result = { title: 'It is faster', text: 'Now it is.', before: [{ what: 'Time', was: '4 s', now: '1 s' }], checks: [{ text: 'Open it', page: 'javascript:alert(1)' }], asked: [{ text: 'Fast', state: 'done' }, { text: 'Pretty', state: 'nearly' }] }
+  const { engine, calls, task, told } = setup({ steps: [step('build'), step('test', { back: 'build' })] })
+  engine.add({ projectId: 'p', title: 'First', start: true })
+  await settled()
+  assert.equal(calls[0].schema.properties.result, undefined)
+  assert.doesNotMatch(calls[0].prompt, /When it is done/)
+  await calls[0].reply({ status: 'done', result })
+  assert.ok(calls[1].schema.properties.result)
+  assert.match(calls[1].prompt, /When it is done/)
+  await calls[1].reply({ status: 'done', result })
+  assert.equal(task().ready, true)
+  assert.equal(told.at(-1), 'Ready to check')
+  assert.deepEqual(task().result.checks, [{ text: 'Open it', page: '' }], 'only a web address can be opened')
+  assert.equal(task().result.asked[1].state, 'missing')
+  engine.ticked(task().id, 0, true)
+  assert.equal(task().result.checks[0].ok, true)
+  engine.checked(task().id)
+  assert.equal(task().ready, undefined)
+  engine.checked(task().id, false)
+  assert.equal(task().ready, true)
+  // Another round makes the old words untrue.
+  engine.comment(task().id, { text: 'Also make it blue' })
+  assert.equal(task().result, undefined)
+  assert.equal(task().ready, undefined)
+  await settled()
+  engine.stop(task().id)
+})
+
+test('a question can wait until tomorrow', async () => {
+  const { engine, calls, task, told, waiting } = setup({ steps: [step('build')] })
+  engine.add({ projectId: 'p', title: 'First', start: true })
+  await settled()
+  await calls[0].reply({ status: 'question', question: 'Red or blue?', options: ['Red', 'Blue'] })
+  engine.snooze(task().id, waiting().id)
+  const until = new Date(waiting().snooze)
+  assert.equal(until.getHours(), 9)
+  assert.ok(until > new Date())
+  told.length = 0
+  engine.wake()
+  assert.equal(told.length, 0)
+  mock.timers.enable({ apis: ['Date'], now: until.getTime() + 1000 })
+  engine.wake()
+  mock.timers.reset()
+  assert.equal(waiting().snooze, undefined)
+  assert.deepEqual(told, ['Your answer is needed'])
+  engine.snooze(task().id, waiting().id)
+  engine.answer(task().id, waiting().id, 'Red')
+  assert.equal(task().runs[0].snooze, undefined)
+  await settled()
+  engine.stop(task().id)
+})
+
+test('each AI says how much of its plan is used', async () => {
+  const { usage } = await import('./providers.mjs')
+  assert.deepEqual(await usage('claude', ''), [{ name: '5 hours', used: 62, resets: '2030-01-01T14:10:00Z' }, { name: 'This week', used: 30, resets: null }])
+  assert.deepEqual(await usage('openai', ''), [{ name: '5 hours', used: 40, resets: '2030-01-01T14:10:00.000Z' }])
+  assert.deepEqual(await usage('google', ''), [])
+})
+
+test('a program from npm on Windows is started without a shell', async () => {
+  const { behind } = await import('./run.mjs')
+  const dir = folder()
+  const cmd = (name, target) => (fs.writeFileSync(path.join(dir, name), `@ECHO off\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\${target}" %*\r\n`), path.join(dir, name))
+  assert.deepEqual(behind(cmd('codex.cmd', '@openai\\codex\\bin\\codex.js')), [process.execPath, path.join(dir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js')])
+  assert.deepEqual(behind(cmd('agy.cmd', 'agy\\agy.exe')), [path.join(dir, 'node_modules', 'agy', 'agy.exe')])
+  assert.deepEqual(behind('/usr/bin/agy'), ['/usr/bin/agy'])
 })
 
 test('a comment reaches Claude while it works, and the answer is on the task before the step ends', async () => {
@@ -943,12 +1083,13 @@ test('on Linux things go to the Trash of the desktop, and stay when that fails',
 
 // A home folder of its own, so the real login items are never touched.
 async function awayFromHome(job) {
-  const real = process.env.HOME
-  const home = (process.env.HOME = fs.mkdtempSync(path.join(process.env.ORKOVO_HOME, 'it\'s & home-')))
+  const name = process.platform === 'win32' ? 'USERPROFILE' : 'HOME'
+  const real = process.env[name]
+  const home = (process.env[name] = fs.mkdtempSync(path.join(process.env.ORKOVO_HOME, 'it\'s & home-')))
   try {
     return await job(home)
   } finally {
-    process.env.HOME = real
+    process.env[name] = real
   }
 }
 const gone = (pid) => {
@@ -1019,7 +1160,7 @@ test('starting at login works without anything from a terminal', { skip: process
 test('the login files fit Linux and Windows too', () =>
   awayFromHome((home) => {
     const linux = loginFiles({ platform: 'linux', env: {}, shell: '/usr/bin/bash', home, data: '/home/a "b" 5%/.orkovo' })
-    assert.equal(linux.login.path, path.join(home, '.config/autostart/com.orkovo.dashboard.desktop'))
+    assert.equal(linux.login.path, path.posix.join(home, '.config/autostart/com.orkovo.dashboard.desktop'))
     assert.match(linux.login.text, /^Exec="\/home\/a \\\\"b\\\\" 5%%\/\.orkovo\/Orkovo"$/m)
     assert.match(linux.script.text, /^exec '\/usr\/bin\/bash' -lic /m)
     assert.doesNotMatch(linux.script.text, /ORKOVO_HOME/)
@@ -1434,6 +1575,8 @@ test('a new chat asks the person, takes one answer to each question, and can be 
   assert.deepEqual([call.cwd, call.session, call.resume, call.permissionMode], [dir, id, undefined, 'auto'])
   const added = call.prompt.match(/- (.+)$/)[1]
   assert.ok(added.startsWith(path.join(HOME, 'files') + path.sep) && fs.readFileSync(added, 'utf8') === 'hi', 'a file never leaves its folder')
+  const kept = chats.keep({ text: 'Like this', files: [{ name: 'c.png', data: Buffer.from('ho').toString('base64') }] })
+  assert.deepEqual([kept.startsWith('Like this\n'), fs.readFileSync(kept.match(/- (.+)$/)[1], 'utf8'), chats.keep({ text: 'No files' })], [true, 'ho', 'No files'], 'files with a task or a comment too')
   assert.match(fs.readFileSync(call.notes, 'utf8'), /started this chat from the Orkovo dashboard/)
   assert.deepEqual([look(id).title, look(id).waiting], ['Look', [{ text: 'Look', pictures: [{ src: `/picture/added/${path.basename(path.dirname(added))}/a%20b.png`, name: 'a b.png' }] }]])
 
@@ -1652,7 +1795,7 @@ test('each side can sign in to its own account, and out again', async () => {
     await call('POST', 'spaces/personal/sign-in')
     for (let i = 0; i < 100 && !(await spaces()).personal.ownAccount; i++) await settled()
     const { work, personal } = await spaces()
-    assert.deepEqual([personal.ai.claude, personal.folder], [{ installed: true, signedIn: true, plan: 'max', email: 'personal@example.com', own: true, signingIn: false }, path.join(home, 'accounts/personal')])
+    assert.deepEqual([personal.ai.claude, personal.folder], [{ installed: true, signedIn: true, plan: 'max', email: 'personal@example.com', own: true, limits: [], signingIn: false }, path.join(home, 'accounts/personal')])
     assert.deepEqual([work.ownAccount, work.ai.claude.signedIn], [false, false], 'the other side stays as it was')
     await call('PATCH', 'spaces/personal', { factory: { maxSubagents: 2 } })
     assert.deepEqual(Object.values(await spaces()).map((space) => space.factory.maxSubagents === 2), [false, true])
@@ -1986,7 +2129,7 @@ test('a step can be done by OpenAI, and answers a comment in its result', async 
   const { comments } = store.getTask(id)
   assert.deepEqual([comments[1].from, comments[1].text], ['openai', 'Blue it is.'])
   assert.deepEqual([calls[2].provider, calls[2].permissionMode, calls[2].onAsk], ['google', 'dontAsk', undefined])
-  assert.match(calls[2].record(), new RegExp(`chats/p/${store.getTask(id).runs.at(-1).chat}`))
+  assert.ok(calls[2].record().includes(path.join('chats', 'p', store.getTask(id).runs.at(-1).chat)))
 })
 
 test('a chat with OpenAI is written down, and goes on where it was', async () => {
@@ -2259,4 +2402,51 @@ test('a Flutter app gets a start file outside its own folder', { skip: process.p
   if (!found.length) return assert.equal(fs.existsSync(out), false)
   assert.deepEqual(found, [{ app: path.join('apps', 'court'), file: path.join(out, 'court_main.dart') }])
   assert.match(fs.readFileSync(found[0].file, 'utf8'), /package:court\/main\.dart/)
+})
+
+test('a step where nobody was chosen follows the default AI of its side', async () => {
+  const { calls, engine } = setup({ steps: [step('plan'), step('build', { effort: 'max' }), step('review', { provider: 'claude' }), step('test', { model: 'opus' })], approvePlan: false })
+  const config = store.getConfig()
+  assert.deepEqual(config.projects[0].overrides.steps.test.provider, 'claude', 'a Claude model belongs to Claude')
+  config.spaces.work.provider = 'openai'
+  store.saveConfig(config)
+  try {
+    const { id } = engine.add({ projectId: 'p', title: 'Follow', start: true })
+    await until(() => calls.length === 1)
+    assert.deepEqual(store.getTask(id).steps.map(({ provider, effort }) => [provider, effort]).slice(0, 3), [['openai', step('plan').effort], ['openai', 'max'], ['claude', step('review').effort]])
+    assert.equal(calls[0].provider, 'openai')
+    // Another default later does not change a task that has started, nor what is saved.
+    const later = store.getConfig()
+    assert.equal(later.projects[0].overrides.steps.build.provider, undefined)
+    later.spaces.work.provider = 'google'
+    store.saveConfig(later)
+    await calls[0].reply({ status: 'done', plan: 'x' })
+    assert.equal(calls[1].provider, 'openai')
+    engine.add({ projectId: 'p', kind: 'map', title: 'Flow', start: true })
+    await until(() => calls.length === 3)
+    assert.equal(calls[2].provider, 'google')
+  } finally {
+    const back = store.getConfig()
+    back.spaces.work.provider = 'claude'
+    store.saveConfig(back)
+  }
+})
+
+test('a step from before there was a default stays with Claude when it has a model or an agent of its own', () => {
+  setup()
+  const config = store.getConfig()
+  const before = structuredClone(config)
+  config.projects[0].overrides = { steps: { build: step('build', { agent: 'tester' }) }, works: { document: { steps: { write: { ...config.spaces.work.factory.works.document[0], id: 'write', model: 'opus' } } }, other: { order: ['do'] } } }
+  config.spaces.work.factory.steps[0].model = 'opus'
+  store.saveConfig(config)
+  const { projects: [{ overrides }], spaces } = store.getConfig()
+  assert.deepEqual([overrides.steps.build.provider, overrides.works.document.steps.write.provider, spaces.work.factory.steps[0].provider, spaces.work.factory.steps[1].provider], ['claude', 'claude', 'claude', undefined])
+  store.saveConfig(before)
+})
+
+test('an AI gets the nearest effort it has', () => {
+  assert.deepEqual(['low', 'medium', 'max'].map((effort) => store.nearest(effort, ['low', 'high', 'xhigh'])), ['low', 'high', 'xhigh'])
+  assert.deepEqual([store.nearest('ultra'), store.nearest('high', [])], ['max', 'high'])
+  const models = [{ id: 'a', efforts: ['low'] }, { id: 'b', main: true, efforts: ['high'] }]
+  assert.deepEqual([store.effortsOf(models, 'a'), store.effortsOf(models, ''), store.effortsOf(models, 'c'), store.effortsOf([models[0]], '')], [['low'], ['high'], [], ['low']])
 })

@@ -6,7 +6,8 @@ import readline from 'node:readline'
 import { spawn } from 'node:child_process'
 import { writer } from './accounts.mjs'
 import { file } from './home.mjs'
-import { WINDOWS, endAll, findProgram, openBrowser, remembered } from './run.mjs'
+import { WINDOWS, behind, endAll, findProgram, openBrowser, remembered } from './run.mjs'
+import { effortsOf, nearest } from './store.mjs'
 
 const program = () => process.env.ORKOVO_CODEX || findProgram('codex')
 // Codex keeps an account in one folder. '' is the one that it uses on this computer, and Orkovo never signs that one in or out.
@@ -19,10 +20,8 @@ function envOf(account) {
 
 function connect(account, { cwd, onNote, onRequest } = {}) {
   if (account) fs.mkdirSync(openaiDir(account), { recursive: true, mode: 0o700 })
-  const bin = program()
-  // npm on Windows makes a .cmd file of it, which only runs in a shell. Nothing from the outside is in this line.
-  const shell = WINDOWS && bin.endsWith('.cmd')
-  const child = spawn(shell ? `"${bin}"` : bin, ['app-server'], { cwd, env: envOf(account), stdio: 'pipe', detached: !WINDOWS, windowsHide: true, shell })
+  const [bin, ...first] = behind(program())
+  const child = spawn(bin, [...first, 'app-server'], { cwd, env: envOf(account), stdio: 'pipe', detached: !WINDOWS, windowsHide: true })
   const waiting = new Map()
   let last = 0
   let errors = ''
@@ -76,7 +75,7 @@ export const openaiAccount = remembered(async (account) => {
     const { account: who } = await codex.ask('account/read')
     if (who?.type !== 'chatgpt') return { ...value, withKey: who?.type === 'apiKey' }
     const { data = [] } = await codex.ask('model/list').catch(() => ({}))
-    const models = data.filter((item) => !item.hidden).map((item) => ({ id: item.model, name: item.displayName, efforts: item.supportedReasoningEfforts.map((one) => one.reasoningEffort) }))
+    const models = data.filter((item) => !item.hidden).map((item) => ({ id: item.model, name: item.displayName, main: item.isDefault === true, efforts: item.supportedReasoningEfforts.map((one) => one.reasoningEffort) }))
     return { ...value, signedIn: true, plan: String(who.planType ?? ''), email: String(who.email ?? ''), models }
   } catch {
     codex.close()
@@ -86,6 +85,22 @@ export const openaiAccount = remembered(async (account) => {
     codex.close()
   }
 })
+
+const windowName = (minutes) => (minutes === 300 ? '5 hours' : minutes === 10_080 ? 'This week' : minutes >= 1440 ? `${Math.round(minutes / 1440)} days` : `${Math.round(minutes / 60)} hours`)
+/** How much of the plan is used, and when it starts again. */
+export async function usage(account) {
+  const codex = connect(account)
+  const late = setTimeout(codex.close, 15_000)
+  try {
+    await codex.ready
+    const { rateLimits } = await codex.ask('account/rateLimits/read')
+    return [rateLimits?.primary, rateLimits?.secondary].filter((item) => item?.windowDurationMins)
+      .map(({ usedPercent, windowDurationMins, resetsAt }) => ({ name: windowName(windowDurationMins), used: Math.round(usedPercent), resets: resetsAt ? new Date(resetsAt * 1000).toISOString() : null }))
+  } finally {
+    clearTimeout(late)
+    codex.close()
+  }
+}
 
 const signIns = new Map() // account -> the Codex that waits until the person has signed in
 export const signingIn = (account) => signIns.has(account)
@@ -189,6 +204,7 @@ export function runCodex({ account, cwd, prompt, resume, brief, model, effort, s
   let words = ''
   let final = ''
   let stopped = false
+  let near = effort
   let ended = () => {}
 
   const begin = (item) => {
@@ -234,7 +250,7 @@ export function runCodex({ account, cwd, prompt, resume, brief, model, effort, s
   // Starts a turn, and waits until it has ended.
   async function take(text) {
     const over = new Promise((resolve) => (ended = resolve))
-    const started = await codex.ask('turn/start', { threadId: thread, input: input(text), sandboxPolicy, approvalPolicy, ...(model && { model }), ...(effort && { effort }), ...(schema && { outputSchema: strict(schema) }) })
+    const started = await codex.ask('turn/start', { threadId: thread, input: input(text), sandboxPolicy, approvalPolicy, ...(model && { model }), ...(effort && { effort: near }), ...(schema && { outputSchema: strict(schema) }) })
     turn = started.turn.id
     const result = await Promise.race([over, codex.closed])
     turn = ''
@@ -245,6 +261,7 @@ export function runCodex({ account, cwd, prompt, resume, brief, model, effort, s
     await codex.ready
     const { account: who } = await codex.ask('account/read')
     if (who?.type !== 'chatgpt') throw new Error('OpenAI is not signed in with a ChatGPT plan. Sign in under Settings, then try again.')
+    if (effort) near = nearest(effort, effortsOf((await openaiAccount(account)).models, model))
     const rules = { cwd, sandbox, approvalPolicy, ...(model && { model }), ...(brief && { developerInstructions: brief }), ...(service && { config: { mcp_servers: { [service.name]: { url: service.url, tool_timeout_sec: 900 } } } }) }
     const begun = await codex.ask(resume ? 'thread/resume' : 'thread/start', { ...rules, ...(resume && { threadId: resume }) })
     thread = begun.thread.id
@@ -258,7 +275,7 @@ export function runCodex({ account, cwd, prompt, resume, brief, model, effort, s
       if (result.status !== 'completed') break
     }
     if (result.status === 'interrupted') return chat.stopped(), { sessionId: thread, denied }
-    if (result.status !== 'completed') throw new Error(String(result.error?.message ?? 'OpenAI reported an error.').slice(0, 1000))
+    if (result.status !== 'completed') throw Object.assign(new Error(String(result.error?.message ?? 'OpenAI reported an error.').slice(0, 1000)), { limit: result.error?.codexErrorInfo === 'usageLimitExceeded' })
     if (!schema) return { sessionId: thread, denied }
     let output
     try {

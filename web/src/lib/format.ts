@@ -47,32 +47,48 @@ export const EFFORT: Record<string, string> = { low: 'Low', medium: 'Medium', hi
 export const modelName = (model: string) => (model ? model.split('-').map(capital).join(' ').replace(/^Gpt /, 'GPT-') : 'Default model')
 export const stepSetup = (step: Step) => [aiName(step.provider), step.agent, step.model && modelName(step.model), EFFORT[step.effort]].filter(Boolean).join(' · ')
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
+/** The first line names a task; everything goes to the AI. */
+export function titleOf(text: string) {
+  const whole = text.trim()
+  const [first] = whole.split('\n')
+  const title = first.length > 90 ? `${first.slice(0, 88).replace(/\s+\S*$/, '')}…` : first
+  return { title, details: title === whole ? '' : whole }
+}
 export const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`
 
 export type Tone = 'plain' | 'amber' | 'blue' | 'green' | 'red'
-export type Status = 'answer' | 'working' | 'held' | 'upcoming' | 'stopped' | 'failed' | 'done' | 'dismissed'
+export type Status = 'answer' | 'check' | 'limit' | 'working' | 'held' | 'upcoming' | 'stopped' | 'failed' | 'done' | 'dismissed'
 export const STATUS: Record<Status, { label: string; tone: Tone }> = {
   answer: { label: 'Needs your answer', tone: 'amber' },
+  check: { label: 'Ready to check', tone: 'green' },
   working: { label: 'Working', tone: 'blue' },
+  limit: { label: 'Waiting for your plan', tone: 'plain' },
   held: { label: 'Waiting its turn', tone: 'plain' },
   upcoming: { label: 'Up next', tone: 'plain' },
   stopped: { label: 'Stopped', tone: 'plain' },
   failed: { label: 'Needs a look', tone: 'red' },
-  done: { label: 'Done', tone: 'green' },
+  done: { label: 'Done', tone: 'plain' },
   dismissed: { label: 'Dismissed', tone: 'plain' },
 }
 /** A related task asks through its own page, so the run that only waits for it has no question here. */
 export const questionsOf = (task: Task) => (task.status === 'active' ? task.runs.filter((run) => run.status === 'waiting' && run.question) : [])
+/** When the plan it waits for starts again. */
+export const limitOf = (task: Task) => (task.status === 'active' ? task.runs.find((run) => run.status === 'queued' && run.limit && Date.parse(run.limit) > Date.now())?.limit : undefined)
+export const isSnoozed = (run: Run) => Boolean(run.snooze && Date.parse(run.snooze) > Date.now())
 export function statusOf(task: Task): Status {
+  if (task.status === 'done' && task.ready) return 'check'
   if (task.status !== 'active') return task.status
-  if (questionsOf(task).length) return 'answer'
-  return task.heldBy ? 'held' : 'working'
+  const questions = questionsOf(task)
+  // The last question of a task is about its result, so answering it is the check.
+  if (questions.length) return questions.every((run) => run.question?.kind === 'ship') ? 'check' : 'answer'
+  if (task.heldBy) return 'held'
+  return limitOf(task) && !busyRuns(task).length ? 'limit' : 'working'
 }
+/** Not started, waiting for the person, or busy: everything that belongs in the list on the left. */
+export const isOpen = (task: Task) => ['active', 'stopped', 'failed'].includes(task.status) || statusOf(task) === 'check'
 export const busyRuns = (task: Task) => task.runs.filter((run) => run.status === 'running')
 /** Who does the step that this run is for. */
 export const aiOf = (task: Task, step: string) => aiName(task.steps.find((item) => item.id === step)?.provider)
-/** The newest thing it said it was doing. */
-export const activityOf = (task: Task) => busyRuns(task).at(-1)?.activity ?? ''
 const chatIn = (runs: Run[]) => runs.map((run) => run.chat ?? run.sessionId).findLast(Boolean)
 /** The chat that the work goes on in now, or else the last one. */
 export const chatOf = (task: Task) => chatIn(busyRuns(task)) ?? chatIn(task.runs)
@@ -86,7 +102,7 @@ export function stepState(task: Task, step: Step): StepState {
   if (at < 0) return 'done'
   if (at > 0 || ['upcoming', 'dismissed'].includes(task.status)) return 'later'
   if (task.status === 'failed') return 'failed'
-  return statusOf(task) === 'answer' ? 'answer' : 'now'
+  return ['answer', 'check'].includes(statusOf(task)) ? 'answer' : 'now'
 }
 /** The step that sent the work back to where it is now, and which round this is. */
 export function roundOf(task: Task) {
@@ -103,7 +119,19 @@ export function statusNow(task: Task): { label: string; tone: Tone } {
   const status = statusOf(task)
   if (status === 'working' && task.trying) return { label: 'Being tried out', tone: 'blue' }
   if (status === 'working' && sentBack(task)) return { label: 'Fixing a problem', tone: 'amber' }
+  if (status === 'limit') return { label: `Carries on at ${clock(limitOf(task)!)}`, tone: 'plain' }
   return STATUS[status]
+}
+/** The same in one word, for the list on the left. `live`: someone works on it now. */
+export function wordOf(task: Task): { label: string; tone: Tone; live?: boolean } {
+  const status = statusOf(task)
+  if (['answer', 'check'].includes(status)) {
+    if (task.status === 'active' && questionsOf(task).every(isSnoozed)) return { label: 'Tomorrow', tone: 'plain' }
+    return status === 'answer' ? { label: 'Answer', tone: 'amber' } : { label: 'Check', tone: 'green' }
+  }
+  if (status === 'working') return { label: stepNow(task)?.name ?? 'Working', tone: 'blue', live: true }
+  if (status === 'limit') return { label: `Until ${clock(limitOf(task)!)}`, tone: 'plain' }
+  return status === 'failed' ? { label: 'Problem', tone: 'red' } : { label: { held: 'Waiting', stopped: 'Stopped', upcoming: 'Up next', done: 'Done', dismissed: 'Dismissed' }[status as 'held'], tone: 'plain' }
 }
 export function progressText(task: Task) {
   if (task.status === 'upcoming') return 'Not started'
@@ -133,14 +161,19 @@ export function ago(iso?: string | null) {
   if (Math.abs(minutes) < 60 * 24) return relative.format(Math.round(minutes / 60), 'hour')
   return relative.format(Math.round(minutes / 60 / 24), 'day')
 }
+/** What someone wrote. The list of added files under it is for the AI (`FILES` in server/transcript.mjs), so people see their names. */
+export function written(all: string) {
+  const [text, list] = all.split('\n\nFiles I added, read them:\n')
+  return { text, ...(list && { files: list.split('\n').map((line) => folderName(line)) }) }
+}
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 export function when(iso?: string | null) {
   if (!iso) return ''
   const date = new Date(iso)
   const midnight = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime()
   const days = Math.round((midnight(date) - midnight(new Date())) / 864e5)
-  if (days === 0) return `Today ${clock(iso)}`
-  if (days === 1) return `Tomorrow ${clock(iso)}`
+  if (days === 0) return `today ${clock(iso)}`
+  if (days === 1) return `tomorrow ${clock(iso)}`
   if (days > 1 && days < 7) return `${date.toLocaleDateString('en-GB', { weekday: 'long' })} ${clock(iso)}`
   return `${date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${clock(iso)}`
 }

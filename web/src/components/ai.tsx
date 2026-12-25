@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { CheckIcon } from 'lucide-react'
 import { Chip, Row, Rows, Section } from '@/components/bits'
 import { Confirm } from '@/components/confirm'
+import { QuietTrigger } from '@/components/message-box'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
@@ -16,12 +17,12 @@ export const AiTile = ({ provider = 'claude', big }: { provider?: Provider; big?
 )
 
 /** Choose who does it, out of who is signed in. */
-export function AiSelect({ label, value, onChange, className }: { label: string; value: Provider; onChange: (provider: Provider) => void; className?: string }) {
+export function AiSelect({ label, value, onChange, quiet }: { label: string; value: Provider; onChange: (provider: Provider) => void; /** Only words, inside a message box. */ quiet?: boolean }) {
   const { state, space } = useStore()
   const { ai } = state.spaces[space]
   return (
     <Select value={value} onValueChange={(next) => onChange(next as Provider)}>
-      <SelectTrigger aria-label={label} className={cn('min-w-36 bg-card', className)}><SelectValue /></SelectTrigger>
+      {quiet ? <QuietTrigger aria-label={label}><SelectValue /></QuietTrigger> : <SelectTrigger aria-label={label} className="min-w-36 bg-card"><SelectValue /></SelectTrigger>}
       <SelectContent>{PROVIDERS.map((id) => <SelectItem key={id} value={id} disabled={!ai[id].signedIn && id !== value}><AiTile provider={id} />{AI[id].name}{!ai[id].signedIn && <span className="text-muted-foreground">not signed in</span>}</SelectItem>)}</SelectContent>
     </Select>
   )
@@ -53,7 +54,7 @@ function Account({ space, provider }: { space: SpaceId; provider: Provider }) {
       ? `${email || 'Signed in'} · ${own ? `only for your ${space} projects` : `through ${program} on this computer`}${own && email && email === state.spaces[other].ai[provider].email ? `. It is the same account your ${other} projects use.` : ''}`
       : withKey ? `${program} is signed in with an API key here. Orkovo does not use those, so sign in with your own plan.`
       : own ? `Sign in again to go on with the account that is only for your ${space} projects.`
-      : `Use your ${name} plan${provider === 'claude' ? '' : ' too'}. You sign in on ${name}’s own page.`
+      : `Use your ${name} plan. You sign in on ${name}’s own page.`
   return (
     <Row className="flex-wrap py-4">
       <AiTile provider={provider} big />
@@ -78,12 +79,17 @@ function Account({ space, provider }: { space: SpaceId; provider: Provider }) {
 
 export function AiAccounts({ space }: { space: SpaceId }) {
   const { state, send } = useStore()
+  const { ai, provider: first } = state.spaces[space]
+  const { signedIn, checking } = ai[first]
   return (
     <Section title="AI accounts" about={`Orkovo does your ${space} projects with these. Each one counts towards its own plan. No API key is used.`}>
       <Rows>{PROVIDERS.map((provider) => <Account key={provider} space={space} provider={provider} />)}</Rows>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/55 px-5 py-3">
-        <span className="font-medium">Use this one for new chats and new steps</span>
-        <AiSelect label="Use this one for new chats and new steps" value={state.spaces[space].provider} onChange={(provider) => send('PATCH', `/spaces/${space}`, { provider })} />
+        <div className="min-w-0 flex-1 basis-56">
+          <h3 className="font-medium">Default AI</h3>
+          <p className={cn('text-[13px] leading-5', signedIn || checking ? 'text-muted-foreground' : 'text-tone-amber-fg')}>{signedIn || checking ? 'It does every step, unless you choose another one for that step. New chats start with it too.' : `${AI[first].name} is not signed in here. Sign in above, or choose another one.`}</p>
+        </div>
+        <AiSelect label="Default AI" value={first} onChange={(provider) => send('PATCH', `/spaces/${space}`, { provider })} />
       </div>
     </Section>
   )

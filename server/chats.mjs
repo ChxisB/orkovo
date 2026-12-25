@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { HOME, WAITING, accountEnv, claudeAccounts, claudeDir, file } from './home.mjs'
+import { HOME, WAITING, accountEnv, claudeAccounts, claudeDir, file, holds } from './home.mjs'
 import { joinsChats } from './hooks.mjs'
 import { CHOICE, fences, forOthers, providerOf, relatedTo } from './factory.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
@@ -29,7 +29,6 @@ const names = (dir) => {
   }
 }
 const folderName = (dir) => path.basename(sessionsFolder(dir)).toLowerCase()
-const holds = (outer, inner) => !path.relative(outer, inner).startsWith('..') && !path.isAbsolute(path.relative(outer, inner))
 
 const alive = (pid) => {
   try {
@@ -261,7 +260,7 @@ export function createChats({ runAI, factory, notify }) {
     if (name === 'Bash' || name === 'PowerShell') return { id, kind: 'permission', text: `Can ${who} run this command?`, about: input.description, detail: String(input.command), options }
     if (name === 'Edit' || name === 'Write')
       return { id, kind: 'permission', text: `Can ${who} change this file?`, change: { file: inside(input.file_path, cwd), before: input.old_string ?? '', after: input.new_string ?? input.content ?? '' }, options }
-    if (name === 'ExitPlanMode') return { id, kind: 'plan', text: 'The plan is ready. Can Claude start on it?', detail: input.plan, options }
+    if (name === 'ExitPlanMode') return { id, kind: 'plan', text: `The plan is ready. Can ${who} start on it?`, detail: input.plan, options }
     return { id, kind: 'permission', text: `Can ${who} do this?`, about: describe(name, input), detail: JSON.stringify(input, null, 2), options }
   }
   function shownQuestion({ question }) {
@@ -460,6 +459,9 @@ export function createChats({ runAI, factory, notify }) {
     },
     // A message that never reached Claude, and that the person lets go.
     forget: (id) => void sent.set(id, (sent.get(id) ?? []).filter((message) => !message.lost)),
+
+    /** A text for a task, with the added files kept and named under it. */
+    keep: ({ text = '', files }) => withFiles(String(text), keepFiles(files)).whole,
 
     busy: () => [...here.values()].filter((own) => own.running).length,
     busyIn: (projectId) => [...here.values()].filter((own) => own.running && own.project.id === projectId).length,

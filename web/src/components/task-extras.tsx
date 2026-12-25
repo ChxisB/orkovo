@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ArchiveIcon, ArrowUpRightIcon, CheckIcon, LayersIcon, PlayIcon, PlusIcon, XIcon } from 'lucide-react'
+import { ArrowUpRightIcon, CheckIcon, LayersIcon, PlayIcon, PlusIcon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Chip } from '@/components/bits'
 import { Button } from '@/components/ui/button'
@@ -62,11 +62,6 @@ export function useDismiss() {
     if (await send('POST', `/tasks/${task.id}/dismiss`, {})) toast(`“${task.title}” is dismissed.`, { action: { label: 'Undo', onClick: () => send('POST', `/tasks/${task.id}/restore`, {}) } })
   }
 }
-export function Dismiss({ task, size = 'sm' }: { task: Task; size?: 'sm' | 'default' }) {
-  const dismiss = useDismiss()
-  if (['done', 'dismissed'].includes(task.status) || task.kind !== 'task') return null
-  return <Button size={size} variant="outline" onClick={() => dismiss(task)}><ArchiveIcon />No longer needed</Button>
-}
 
 const ALL = '*'
 /** Shows the tasks of one plan, and lets that plan run by itself. */
@@ -80,7 +75,7 @@ export function PlanBar({ project, tasks, value, onChange }: { project: Project;
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
       <Select value={value || ALL} onValueChange={(plan) => onChange(plan === ALL ? '' : plan)}>
-        <SelectTrigger aria-label="Plan" className="w-64"><LayersIcon aria-hidden className="text-muted-foreground" /><span className="min-w-0 flex-1 truncate text-left"><SelectValue /></span></SelectTrigger>
+        <SelectTrigger aria-label="Plan" className="h-8 w-auto max-w-72 gap-1.5 text-[13px]"><LayersIcon aria-hidden className="text-muted-foreground" /><span className="min-w-0 flex-1 truncate text-left"><SelectValue /></span></SelectTrigger>
         <SelectContent>
           <SelectItem value={ALL}>Every task</SelectItem>
           {plans.map((plan) => <SelectItem key={plan} value={plan}>{plan}</SelectItem>)}
@@ -89,15 +84,15 @@ export function PlanBar({ project, tasks, value, onChange }: { project: Project;
       {value && (
         <>
           <span className="text-[13px] text-muted-foreground tabular-nums">{mine.filter((task) => task.status === 'done').length} of {mine.length} done</span>
-          <label className="flex items-center gap-2 text-sm font-medium"><Switch checked={auto} onCheckedChange={(on) => send('PATCH', `/projects/${project.id}/plans`, { name: value, auto: on })} />Run this plan by itself</label>
-          <span className="text-[13px] text-muted-foreground">{stuck ? `The rest waits, because “${stuck.title}” ${stuck.status === 'failed' ? 'went wrong' : 'was stopped'}.` : auto ? 'Claude starts the next task when one is done. It still asks you its questions.' : 'Off: you start each task.'}</span>
+          <label className="flex items-center gap-2 text-[13px] font-medium"><Switch checked={auto} onCheckedChange={(on) => send('PATCH', `/projects/${project.id}/plans`, { name: value, auto: on })} />Run this plan by itself</label>
+          <span className="text-[13px] text-muted-foreground">{stuck ? `The rest waits, because “${stuck.title}” ${stuck.status === 'failed' ? 'went wrong' : 'was stopped'}.` : auto ? 'The next task starts when one is done. You still get its questions.' : 'Off: you start each task.'}</span>
         </>
       )}
     </div>
   )
 }
 
-/** A task that waits: may Claude start it? In the corner, so you can go on with what you do. */
+/** A task that waits: may it start? In the corner, so you can go on with what you do. */
 export function AskToStart({ path }: { path: string }) {
   const { state, space, send, projectName } = useStore()
   const dismiss = useDismiss()
@@ -106,7 +101,7 @@ export function AskToStart({ path }: { path: string }) {
   if (!task || busy === task.id || path.startsWith(`/tasks/${task.id}`)) return null
   const answer = async (act: () => Promise<unknown>) => { setBusy(task.id); await act(); setBusy('') }
   return (
-    <section aria-label="Can Claude start this task?" className="fixed right-4 bottom-4 z-40 flex w-[352px] flex-col gap-3 rounded-2xl border bg-popover p-4 text-popover-foreground shadow-lg">
+    <section aria-label="Can I start this task?" className="fixed right-4 bottom-4 z-40 flex w-[352px] flex-col gap-3 rounded-2xl border bg-popover p-4 text-popover-foreground shadow-lg">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <h2 className="text-[13px] font-medium text-muted-foreground">Can I start this task?</h2>
@@ -120,7 +115,7 @@ export function AskToStart({ path }: { path: string }) {
         <Button size="sm" variant="outline" title="Ask again in an hour or so" onClick={() => answer(() => send('POST', `/tasks/${task.id}/later`, {}))}>Not now</Button>
         <Button size="sm" variant="ghost" onClick={() => answer(() => dismiss(task))}>No longer needed</Button>
       </div>
-      <a href={SPACE[space].settings} className="text-xs text-muted-foreground underline-offset-4 hover:underline">Stop asking me this</a>
+      <a href={`${SPACE[space].settings}/factory`} className="text-xs text-muted-foreground underline-offset-4 hover:underline">Stop asking me this</a>
     </section>
   )
 }

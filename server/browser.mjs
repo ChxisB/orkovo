@@ -132,7 +132,7 @@ export async function openBrowserView({ size = 'computer', fence, onPicture, onC
   if (!program) throw new Error('A website can only be shown with Chrome, Edge, Brave or Chromium, and none of them is on this computer.')
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'orkovo-view-'))
   // It takes its orders through a pipe, so no other program can reach it, and it ends when Orkovo does.
-  const child = spawn(program, ['--headless=new', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--mute-audio', '--hide-scrollbars', 'about:blank'], {
+  const child = spawn(program, ['--headless=new', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--mute-audio', '--hide-scrollbars', '--use-mock-keychain', 'about:blank'], {
     stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
     detached: !WINDOWS,
     windowsHide: true,
@@ -179,6 +179,8 @@ export async function openBrowserView({ size = 'computer', fence, onPicture, onC
   let notes = [] // what went wrong in the page since the last look
   const note = (text) => notes.length < 30 && notes.push(String(text).replace(/\s+/g, ' ').slice(0, 400))
   let frame
+  let late = false
+  const slow = setTimeout(() => ((late = true), endAll(child)), 30_000)
   try {
     const { targetInfos } = await send('Target.getTargets', {}, true)
     const page = targetInfos.find((target) => target.type === 'page')?.targetId ?? (await send('Target.createTarget', { url: 'about:blank' }, true)).targetId
@@ -216,7 +218,9 @@ export async function openBrowserView({ size = 'computer', fence, onPicture, onC
     ])
   } catch (error) {
     endAll(child)
-    throw error
+    throw late ? new Error('The browser did not start. Try again.') : error
+  } finally {
+    clearTimeout(slow)
   }
 
   async function resize(name) {

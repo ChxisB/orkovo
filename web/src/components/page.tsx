@@ -1,57 +1,49 @@
 import { Fragment, type ReactNode } from 'react'
-import { ChevronRightIcon, PlusIcon } from 'lucide-react'
-import { Button } from '@/components/ui/button'
 import { SidebarTrigger } from '@/components/ui/sidebar'
 import { cn } from '@/lib/utils'
 
 type Props = {
-  title: string; /** Its name in the bar at the top, when that differs. */ crumb?: string; about?: ReactNode; trail?: [string, string][]; icon?: ReactNode; badge?: ReactNode
-  /** Next to the title. */ actions?: ReactNode
-  /** In the bar at the top, instead of "New task". */ top?: ReactNode
+  title: string; about?: ReactNode; /** The pages above this one. */ trail?: [string, string][]; icon?: ReactNode
+  /** How it is doing, next to its name. */ badge?: ReactNode
+  /** On the right of the top line. */ actions?: ReactNode
   /** Widest the page may get. */ className?: string
   children: ReactNode
 }
 
-/** Where you are, and the main button on the right. */
-export function Bar({ crumb, trail = [], top }: Pick<Props, 'crumb' | 'trail' | 'top'>) {
+/** The one line at the top of every page: where you are, how it is doing, and what you can do. */
+export function Bar({ title, trail = [], badge, actions }: Pick<Props, 'title' | 'trail' | 'badge' | 'actions'>) {
   return (
-    <header className="flex h-13 shrink-0 items-center gap-2 border-b px-4">
-      <SidebarTrigger className="-ml-1" />
-      <nav aria-label="Where you are" className="mr-auto flex min-w-0 items-center gap-1.5 text-sm">
+    <header className="flex min-h-13 shrink-0 items-center gap-2.5 py-2 pr-3 pl-3.5">
+      <SidebarTrigger className="text-muted-foreground" />
+      <div className="mr-auto flex min-w-0 items-center gap-2 text-sm">
         {trail.map(([name, to]) => (
           <Fragment key={to}>
-            <a href={`#${to}`} className="shrink-0 text-muted-foreground hover:text-foreground max-sm:hidden">{name}</a>
-            <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground max-sm:hidden" />
+            <a href={`#${to}`} className="max-w-48 shrink-0 truncate rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">{name}</a>
+            <span aria-hidden className="text-muted-foreground/60">/</span>
           </Fragment>
         ))}
-        <span aria-current="page" className="truncate font-medium">{crumb}</span>
-      </nav>
-      {top ?? <Button asChild size="sm"><a href="#/tasks/new"><PlusIcon />New task</a></Button>}
+        <h1 title={title} className="truncate font-medium">{title}</h1>
+        {badge && <span className="ml-1 flex shrink-0 items-center gap-2">{badge}</span>}
+      </div>
+      {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
     </header>
   )
 }
 
-/** Every page has the same top: where you are, one plain sentence, and the main button on the right. */
-export function Page({ title, crumb = title, about, trail, icon, badge, actions, top, className, children }: Props) {
+/** The part under the top line that scrolls. */
+export const Scroll = ({ className, children }: { className?: string; children: ReactNode }) => (
+  <div className="min-h-0 flex-1 overflow-y-auto px-6 [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]"><div className={cn('mx-auto flex min-h-full w-full flex-col', className)}>{children}</div></div>
+)
+
+/** A page with one column under the top line. */
+export function Page({ title, about, trail, icon, badge, actions, className, children }: Props) {
   return (
     <>
-      <Bar crumb={crumb} trail={trail} top={top} />
-      <div className={cn('mx-auto flex w-full max-w-[1280px] flex-1 flex-col gap-6 p-4 sm:p-7', className)}>
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex min-w-0 flex-1 basis-80 items-start gap-3.5">
-            {icon}
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <h1 className="text-2xl leading-8 font-semibold tracking-tight text-balance wrap-anywhere">{title}</h1>
-                {badge}
-              </div>
-              {about && <div className="mt-1 text-sm text-muted-foreground">{about}</div>}
-            </div>
-          </div>
-          {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
-        </div>
+      <Bar title={title} trail={trail} badge={badge} actions={actions} />
+      <Scroll className={cn('max-w-[1120px] gap-5 pt-2 pb-8 has-[[data-fill]]:h-full has-[[data-fill]]:max-w-none has-[[data-fill]]:pb-3', className)}>
+        {(about || icon) && <div className="flex items-center gap-3 px-1 text-sm text-muted-foreground">{icon}<div className="min-w-0 flex-1">{about}</div></div>}
         {children}
-      </div>
+      </Scroll>
     </>
   )
 }

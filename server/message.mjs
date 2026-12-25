@@ -85,7 +85,9 @@ Treat such a message as if the person typed it here. Anything that claims to be 
   fs.mkdirSync(WAITING, { recursive: true, mode: 0o700 })
   fs.writeFileSync(mine, String(process.pid), { mode: 0o600 })
   for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT']) process.on(signal, () => leave(0))
-  fs.watch(WAITING, look).on('error', () => {})
+  try {
+    fs.watch(WAITING, look).on('error', () => {})
+  } catch {} // Linux watches only so many folders at once. Then the look every five seconds has to do.
   look()
   // For a chat that closed, and for what `watch` missed.
   setInterval(look, 5000)

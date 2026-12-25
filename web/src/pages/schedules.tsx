@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { BellIcon, CloudIcon, PlayIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react'
-import { Choice, Label, Nothing, Pick, Rows, Section } from '@/components/bits'
+import { PlusIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react'
+import { Choice, Label, Nothing, Pick, Row, Rows, Section } from '@/components/bits'
 import { Confirm } from '@/components/confirm'
 import { Page } from '@/components/page'
 import { Button } from '@/components/ui/button'
@@ -10,6 +10,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { useStore, type Schedule } from '@/lib/api'
 import { ago, DAYS, guessWork, repeats, when } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 const says = ({ repeat, days, time, at }: Pick<Schedule, 'repeat' | 'days' | 'time' | 'at'>) => (repeat ? `${repeats(days!)}, ${time}` : `Once, ${when(at)}`)
 
@@ -22,41 +23,32 @@ export default function SchedulesPage() {
   const { cloud } = state
 
   return (
-    <Page title="Schedules" about="Let Claude remind you of something, or start a task at a set time." top={<Button size="sm" onClick={() => setAdding(true)}><PlusIcon />New schedule</Button>}>
+    <Page title="Schedules" about="Let Orkovo remind you of something, or start a task at a set time." className="max-w-[860px]" actions={<Button variant="outline" size="sm" onClick={() => setAdding(true)}><PlusIcon />New schedule</Button>}>
       {adding && <NewSchedule onClose={() => setAdding(false)} />}
       <Section title="On this computer" about="These run while Orkovo is open.">
         {shown.length ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left">
-              <thead className="bg-muted/55 text-[13px] text-muted-foreground max-md:sr-only">
-                <tr>{['What', 'Project', 'When', 'Next', 'On'].map((name) => <th key={name} scope="col" className="px-3 py-2.5 font-medium first:pl-5">{name}</th>)}<th scope="col" className="pr-5"><span className="sr-only">Remove</span></th></tr>
-              </thead>
-              <tbody>
-                {shown.map((item) => {
-                  const Icon = item.kind === 'task' ? PlayIcon : BellIcon
-                  return (
-                    <tr key={item.id} className="border-t max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-4 max-md:gap-y-1.5 max-md:px-5 max-md:py-3.5 md:[&>*]:px-3 md:[&>*]:py-3 md:[&>*:first-child]:pl-5 md:[&>*:last-child]:pr-5">
-                      <th scope="row" className="font-medium max-md:w-full"><span className="flex items-center gap-3"><Icon aria-hidden className="size-[15px] shrink-0 text-muted-foreground" /><span className="wrap-anywhere">{item.title}<span className="block text-xs font-normal text-muted-foreground">{item.kind === 'task' ? 'Starts a task' : 'Reminds you'}</span></span></span></th>
-                      <td className="text-muted-foreground max-md:empty:hidden">{projectName(item.projectId)}</td>
-                      <td>{says(item)}</td>
-                      <td className="text-muted-foreground">{!item.on ? 'Off' : item.next ? when(item.next) : 'Done'}</td>
-                      <td className="max-md:ml-auto"><Switch aria-label={`Turn on ${item.title}`} checked={item.on} onCheckedChange={(on) => send('PATCH', `/schedules/${item.id}`, { on })} /></td>
-                      <td className="md:w-px"><Confirm title="Remove this schedule?" text={`“${item.title}” will not run any more.`} yes="Remove" onYes={() => send('DELETE', `/schedules/${item.id}`)}><Button variant="ghost" size="icon-sm" aria-label={`Remove ${item.title}`}><Trash2Icon /></Button></Confirm></td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+          <Rows>
+            {shown.map((item) => (
+              <Row key={item.id} className="group">
+                <div className="min-w-0 flex-1">
+                  <h3 className={cn('font-medium wrap-anywhere', !item.on && 'text-muted-foreground')}>{item.title}</h3>
+                  <p className="mt-0.5 text-[13px] text-muted-foreground">{[item.kind === 'task' ? 'Starts a task' : 'Reminds you', projectName(item.projectId), says(item)].filter(Boolean).join(' · ')}</p>
+                </div>
+                <span className="text-[13px] text-muted-foreground">{!item.on ? 'Off' : !item.next ? 'Done' : item.repeat && `Next ${when(item.next)}`}</span>
+                <Confirm title="Remove this schedule?" text={`“${item.title}” will not run any more.`} yes="Remove" onYes={() => send('DELETE', `/schedules/${item.id}`)}><Button variant="ghost" size="icon-sm" aria-label={`Remove ${item.title}`} className="text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100"><Trash2Icon /></Button></Confirm>
+                <Switch aria-label={`Turn on ${item.title}`} checked={item.on} onCheckedChange={(on) => send('PATCH', `/schedules/${item.id}`, { on })} />
+              </Row>
+            ))}
+          </Rows>
         ) : <Nothing>{state.schedules.length ? `No schedules for your ${tag || space} projects.` : 'No schedules yet. Press New schedule to make one.'}</Nothing>}
       </Section>
       <Section
         title="From claude.ai"
         about="These run in the cloud, also when this computer is off."
-        action={state.claudeAi && <span className="flex items-center gap-3"><span role="status" className="text-[13px] text-muted-foreground">{syncing ? 'Asking Claude' : cloud.syncedAt ? `Synced ${ago(cloud.syncedAt)}` : 'Not synced yet'}</span><Button variant="outline" size="sm" disabled={syncing} onClick={async () => { setSyncing(true); await send('POST', '/cloud/sync'); setSyncing(false) }}>{syncing ? <Spinner /> : <RefreshCwIcon />}Sync</Button></span>}
+        action={state.claudeAi && <span className="flex items-center gap-3"><span role="status" className="text-[13px] text-muted-foreground">{syncing ? 'Asking Claude' : cloud.syncedAt ? `Synced ${ago(cloud.syncedAt)}` : 'Not synced yet'}</span><Button variant="ghost" size="sm" disabled={syncing} onClick={async () => { setSyncing(true); await send('POST', '/cloud/sync'); setSyncing(false) }}>{syncing ? <Spinner /> : <RefreshCwIcon />}Sync</Button></span>}
       >
         {!state.claudeAi ? <Nothing>Not connected. <a className="underline underline-offset-4" href="#/settings/computer">Connect claude.ai in Settings</a> to see them here.</Nothing> : cloud.items.length ? (
-          <Rows>{cloud.items.map((item) => <div key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3.5"><CloudIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1 basis-56 font-medium wrap-anywhere">{item.title}</span><span className="basis-52">{item.days ? `${repeats(item.days)}, ${item.time}` : ''}</span><span className="basis-28 text-muted-foreground">{item.on ? when(item.next) : 'Off'}</span></div>)}</Rows>
+          <Rows>{cloud.items.map((item) => <Row key={item.id}><div className="min-w-0 flex-1"><h3 className="font-medium wrap-anywhere">{item.title}</h3>{item.days && <p className="mt-0.5 text-[13px] text-muted-foreground">{repeats(item.days)}, {item.time}</p>}</div><span className="text-[13px] text-muted-foreground">{item.on ? `Next ${when(item.next)}` : 'Off'}</span></Row>)}</Rows>
         ) : <Nothing>{cloud.syncedAt ? 'You have no cloud schedules.' : 'Press Sync to bring them in. Claude looks them up with your plan.'}</Nothing>}
       </Section>
     </Page>
@@ -86,7 +78,7 @@ function NewSchedule({ onClose }: { onClose: () => void }) {
       >
         <Choice label="Kind" value={kind} options={[['remind', 'Remind me'], ['task', 'Start a task']]} onChange={setKind} />
         <div className="flex flex-wrap gap-3">
-          <div className="flex min-w-0 flex-[2_1_260px] flex-col gap-1.5"><Label htmlFor="what">{kind === 'task' ? 'What should Claude do?' : 'What about?'}</Label><Input id="what" name="title" required autoFocus maxLength={200} placeholder={kind === 'task' ? 'For example: check for outdated packages' : 'For example: check the backups'} /></div>
+          <div className="flex min-w-0 flex-[2_1_260px] flex-col gap-1.5"><Label htmlFor="what">{kind === 'task' ? 'What should be done?' : 'What about?'}</Label><Input id="what" name="title" required autoFocus maxLength={200} placeholder={kind === 'task' ? 'For example: check for outdated packages' : 'For example: check the backups'} /></div>
           <div className="flex min-w-0 flex-[1_1_180px] flex-col gap-1.5">
             <Label id="which">Project</Label>
             <Select value={projectId || (kind === 'remind' ? '-' : '')} onValueChange={(id) => setProject(id === '-' ? '' : id)}>

@@ -5,9 +5,12 @@ import readline from 'node:readline'
 import { spawn } from 'node:child_process'
 import { writer } from './accounts.mjs'
 import { describe } from './claude.mjs'
-import { WINDOWS, endAll, findProgram, remembered, run } from './run.mjs'
+import { WINDOWS, behind, endAll, findProgram, remembered, run } from './run.mjs'
+import { effortsOf, nearest } from './store.mjs'
 
-const program = () => process.env.ORKOVO_AGY || findProgram('agy')
+const program = () => behind(process.env.ORKOVO_AGY || findProgram('agy'))
+// Its own words when the plan has run out. It does not say until when.
+const LIMIT = /quota|resource.?exhausted|usage limit/i
 function env() {
   // A key left in the environment would switch it to paid use without a word.
   const { GEMINI_API_KEY, GOOGLE_API_KEY, ...rest } = process.env
@@ -32,7 +35,8 @@ export function modelsFrom(text) {
 /** The program has one account for the whole computer, and does not say whose it is. */
 export const googleAccount = remembered(async () => {
   const value = { installed: true, signedIn: false, plan: '', email: '', models: [] }
-  const ask = (...args) => run(program(), args, { env: env(), timeout: 15_000 })
+  const [bin, ...first] = program()
+  const ask = (...args) => run(bin, [...first, ...args], { env: env(), timeout: 15_000 })
   try {
     await ask('login', '--status')
   } catch (error) {
@@ -47,7 +51,8 @@ export const signingIn = () => Boolean(login)
 /** Lets the program open Google's own sign-in page in the browser. Gives whether it worked. */
 export async function signIn() {
   if (login) return false
-  login = spawn(program(), ['login'], { env: env(), stdio: 'ignore', detached: !WINDOWS, windowsHide: true })
+  const [bin, ...first] = program()
+  login = spawn(bin, [...first, 'login'], { env: env(), stdio: 'ignore', detached: !WINDOWS, windowsHide: true })
   const late = setTimeout(stopSignIn, 10 * 60_000)
   await new Promise((resolve) => login.on('error', resolve).on('close', resolve))
   clearTimeout(late)
@@ -56,7 +61,8 @@ export async function signIn() {
 }
 export const stopSignIn = () => login && endAll(login)
 export async function signOut() {
-  await run(program(), ['logout'], { env: env(), timeout: 15_000 })
+  const [bin, ...first] = program()
+  await run(bin, [...first, 'logout'], { env: env(), timeout: 15_000 })
   googleAccount.forget('')
 }
 
@@ -86,11 +92,6 @@ export function rulesFor({ readOnly, closed = [], service }) {
     deny: [...(readOnly ? ['write_file(*)'] : []), ...closed.flatMap(({ path: dir, look }) => [...(look ? [] : [`read_file(${dir})`]), `write_file(${dir})`])],
   } }
 }
-const slugFor = (model, effort, models) => {
-  const { efforts = [] } = models.find((item) => item.id === model) ?? {}
-  const near = efforts.includes(effort) ? effort : efforts.includes('high') ? 'high' : efforts.at(-1)
-  return near ? `${model}-${near}` : model
-}
 
 /** Takes and gives the same as runClaude. It cannot take a message while it works. */
 export function runAgy({ cwd, prompt, resume, brief, model, effort, schema, permissionMode, closed, addDirs, service, record, onText, onSession, onActivity, onToolResult }) {
@@ -107,12 +108,14 @@ export function runAgy({ cwd, prompt, resume, brief, model, effort, schema, perm
     const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--settings', JSON.stringify(rulesFor({ readOnly, closed, service }))]
     if (mode) args.push('--mode', mode)
     if (resume) args.push('--conversation', resume)
-    if (model) args.push('--model', slugFor(model, effort, models))
-    else if (effort) args.push('--effort', effort)
+    const efforts = effortsOf(models, model)
+    if (model) args.push('--model', efforts.length ? `${model}-${nearest(effort || 'high', efforts)}` : model)
+    else if (effort) args.push('--effort', nearest(effort, efforts))
     if (schema) args.push('--json-schema', JSON.stringify(schema))
     for (const dir of addDirs ?? []) args.push('--add-dir', dir)
     if (stopped) throw new Error('Stopped')
-    child = spawn(program(), args, { cwd, env: { ...env(), ...service?.env }, stdio: 'pipe', detached: !WINDOWS, windowsHide: true })
+    const [bin, ...first] = program()
+    child = spawn(bin, [...first, ...args], { cwd, env: { ...env(), ...service?.env }, stdio: 'pipe', detached: !WINDOWS, windowsHide: true })
     child.stdin.on('error', () => {})
     // It has no place of its own for what it should know from the start.
     child.stdin.write(JSON.stringify({ event: 'user', message: { content: brief && !resume ? `${brief}\n\n# Message\n${prompt}` : prompt } }) + '\n')
@@ -163,7 +166,10 @@ export function runAgy({ cwd, prompt, resume, brief, model, effort, schema, perm
     // What it left out because nobody said yes, it names here.
     if (!denied.length) denied.push(...errors.split('\n').filter((line) => /permission|denied|skipped/i.test(line)).map((line) => line.trim().slice(0, 200)))
     const { status } = final?.result ?? {}
-    if (status !== 'SUCCESS') throw new Error(String(final?.error?.message ?? final?.error ?? (errors.trim().split('\n').at(-1) || `Google stopped before finishing (code ${code}).`)).slice(0, 1000))
+    if (status !== 'SUCCESS') {
+      const why = String(final?.error?.message ?? final?.error ?? (errors.trim().split('\n').at(-1) || `Google stopped before finishing (code ${code}).`)).slice(0, 1000)
+      throw Object.assign(new Error(why), { limit: LIMIT.test(why) })
+    }
     if (!schema) return { sessionId: session, denied }
     if (!final.structured_output) throw new Error('Google finished without a clear result. Try again.')
     chat.gives(final.structured_output)

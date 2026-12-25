@@ -151,7 +151,7 @@ export function filesFrom(answer, { slug: asked, id } = {}) {
   if (drawing) return { [asked]: { [id]: `data:image/svg+xml;base64,${Buffer.from(drawing).toString('base64')}` } }
   for (const [, link, saved, picture] of answer.matchAll(/^\[Resource from \S+ at (artifact(?:-asset)?:\/\/.+?)\]\s+(?:\S.*? saved to (.+)|\[Image: source: (.+)\])$/gm)) {
     const place = saved ?? picture
-    if (!/\/(artifact-files|tool-results)\//.test(place) || !fs.existsSync(place)) continue
+    if (!/[\\/](artifact-files|tool-results)[\\/]/.test(place) || !fs.existsSync(place)) continue
     const [, slug, name] = link.match(/:\/\/([^/]+)\/(.+)$/) ?? []
     const type = TYPES[path.extname(place).toLowerCase()]
     if (slug) (found[slug] ??= {})[decodeURIComponent(name)] = type ? `data:${type};base64,${fs.readFileSync(place, 'base64')}` : fs.readFileSync(place, 'utf8')

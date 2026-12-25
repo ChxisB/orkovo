@@ -57,6 +57,7 @@ function codex() {
       return { type: 'chatgpt', loginId: 'l', authUrl: 'https://auth.example.com' }
     },
     'account/logout': () => (fs.rmSync(signedIn), {}),
+    'account/rateLimits/read': () => ({ rateLimits: { primary: { usedPercent: 40, windowDurationMins: 300, resetsAt: Date.parse('2030-01-01T14:10:00Z') / 1000 }, secondary: null } }),
     'model/list': () => ({ nextCursor: null, data: [
       { id: 'gpt-6.3-astra', model: 'gpt-6.3-astra', displayName: 'GPT-6.3 Astra', hidden: false, supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'ultra'].map((reasoningEffort) => ({ reasoningEffort })) },
       { id: 'gpt-6-luna', model: 'gpt-6-luna', displayName: 'GPT-6 Luna', hidden: false, supportedReasoningEfforts: ['low', 'medium', 'high'].map((reasoningEffort) => ({ reasoningEffort })) },

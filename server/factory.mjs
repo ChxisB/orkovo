@@ -7,13 +7,13 @@ import { randomUUID } from 'node:crypto'
 import { HOME, accountEnv } from './home.mjs'
 import { chatFile } from './accounts.mjs'
 import { WINDOWS, endAll } from './run.mjs'
-import { NAMES, accountOf, activeTasks, addLog, factoryFor, getConfig, WORKS, getTask, line, listTasks, newId, removeTask, saveChanges, saveTask, stepsFor } from './store.mjs'
+import { NAMES, accountOf, activeTasks, addLog, factoryFor, getConfig, WORKS, getTask, line, listTasks, load, newId, removeTask, save, saveChanges, saveTask, stepsFor } from './store.mjs'
 import { agentsIn, bringChat, git, isRepo, userAgents } from './project.mjs'
 import { changedFiles, snapshot } from './changes.mjs'
 import { TOOL, artifactPath, artifactsFrom, linkArtifact, listArtifacts, remember } from './artifacts.mjs'
 import { notesFolder, savePlanNote } from './machine.mjs'
 import { describe } from './claude.mjs'
-import { schemaFor, commentsText, promptFor, spotText } from './prompts.mjs'
+import { cleanResult, schemaFor, commentsText, promptFor, spotText, sums } from './prompts.mjs'
 import { dueInPlans } from './next.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
@@ -31,6 +31,7 @@ const PLANNED = { code: 'The plan is ready. Should it be built?', document: 'The
 const READ_ONLY = ['plan', 'review', 'security', 'map']
 // The steps that try out what was made, where the person can watch.
 const triesOut = (task, { kind }) => kind === 'own' || kind === (isCode(task) ? 'test' : 'review')
+const CARRY_ON = 'You were interrupted. Carry on from where you stopped and return the result.'
 const REPLY = /(?:^|\n)\**Reply:\**\s*/i
 const now = () => new Date().toISOString()
 const since = (time) => (time ? Date.now() - new Date(time) : 0)
@@ -81,8 +82,26 @@ function inside(folder, name) {
 }
 
 // `pause` is how long a comment waits, so that a few in a row reach Claude together.
-export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4000 }) {
+export function createFactory({ runAI, changed, notify, drawArtifacts, usage = async () => [], pause = 4000 }) {
   const live = new Map() // run id -> { taskId, projectId, activity, stop, say, answer, asked }
+  // The plans that have run out, and when they start again. Kept, so work carries on after a restart too.
+  const resting = load('resting', {})
+  const planOf = (config, task, run) => {
+    const provider = providerOf(task, run.step)
+    return `${provider}:${accountOf(config, projectOf(config, task)?.space, provider)}`
+  }
+  const restsUntil = (plan) => (new Date(resting[plan] ?? 0) > new Date() ? resting[plan] : undefined)
+  // When a plan that has run out can be used again. Undefined when the AI gives no reason to think that it can.
+  async function untilReset(provider, account, limit) {
+    let until = typeof limit === 'string' ? limit : undefined
+    if (!until) {
+      const plans = await usage(provider, account)
+      if (plans.length) until = plans.filter((item) => item.used >= 99 && item.resets).map((item) => item.resets).sort().at(-1)
+      else if (provider !== 'claude') until = new Date(Date.now() + 30 * 60_000).toISOString() // it does not say, so try again in a while
+    }
+    // A minute later, as two clocks are never quite the same.
+    return until && new Date(Math.max(new Date(until), Date.now()) + 60_000).toISOString()
+  }
 
   const mustFind = (taskId) => {
     const task = getTask(taskId)
@@ -128,6 +147,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4
     run.waited += since(run.askedAt)
     delete run.question
     delete run.askedAt
+    delete run.snooze
   }
 
   function makeRuns(task, step, project, related) {
@@ -167,6 +187,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4
     task.found = found
     task.status = 'active'
     delete task.doneAt
+    delete task.ready
+    delete task.result
   }
   // Without a step of its own to go back to, a fix goes to the nearest build step before it.
   function sendBack(task, step, found) {
@@ -274,10 +296,13 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4
   function finish(task, config, project) {
     task.status = 'done'
     task.doneAt = now()
+    // The person still has a look at it. Who just said what should happen with the changes has done that already.
+    const looked = task.runs.some((run) => run.kind === 'ship' && run.round === task.round && run.answers.length)
+    if (task.kind !== 'map' && !task.from && !looked) task.ready = true
     writeNote(config, project, task)
     // Kept, so the changes can still be seen after the worktree is gone or the folder has moved on.
     if (task.base) changedFiles(task.worktree?.path ?? project.path, task.base).then((files) => (saveChanges(task.id, files), changed()), (error) => console.error(now(), error.message))
-    notify(task.kind === 'map' ? 'Map ready' : 'Task done', task.title)
+    notify(task.kind === 'map' ? 'Map ready' : task.ready ? 'Ready to check' : 'Task done', task.title)
   }
 
   function writeNote({ obsidian }, project, task) {
@@ -338,6 +363,10 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4
           else ask(task, run, 'other', `This part changes ${config.projects.find((item) => item.id === run.projectId)?.name ?? 'another project'}: ${run.title}. Is that all right?`, [CHOICE.yes, CHOICE.skip])
           continue
         }
+        const until = restsUntil(planOf(config, task, run))
+        if (until) run.limit = until
+        else delete run.limit
+        if (until) continue
         if ([...live.values()].filter((item) => item.projectId === project.id).length >= factory.maxSubagents) break
         begin(run)
         live.set(run.id, { taskId: task.id, projectId: project.id, activity: 'Starting', stop() {} })
@@ -434,7 +463,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4
       const prompt = run.next ? [run.next, open.length && commentsText(open, step.kind, provider, taskId)].filter(Boolean).join('\n\n') : promptFor(step.kind, {
         task, step, run, project, agents, diff, notes, artifacts, related, comments: comments(task), provider,
         standards: standardsText(standardsFor(project)), design: design && designText(design),
-        live: service && { command: provider === 'google' && service.command, phones: phonesHere(), starts: isCode(task) ? startFiles(cwd, liveDir(taskId)) : [] },
+        sums: sums(task, step), live: service && { command: provider === 'google' && service.command, phones: phonesHere(), starts: isCode(task) ? startFiles(cwd, liveDir(taskId)) : [] },
       })
       if (open.length) {
         entry.asked = true
@@ -473,7 +502,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4
         agent: step.agent || (agents.includes(run.agent) ? run.agent : ''),
         model: step.model,
         effort: step.effort,
-        schema: schemaFor(step.kind, task.work, provider),
+        schema: schemaFor(step.kind, task.work, provider, sums(task, step)),
         service,
         permissionMode: readOnly ? 'dontAsk' : factory.permissions,
         // A step that only reads can't ask, and facts are checked where they came from.
@@ -506,6 +535,11 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4
       }
       settle(taskId, runId, entry.stopped ? new Error('Stopped') : null, result)
     } catch (error) {
+      const task = getTask(taskId)
+      if (error.limit && task && !entry.stopped) {
+        const [provider, account] = planOf(config, task, task.runs.find((item) => item.id === runId)).split(':')
+        error.until = await untilReset(provider, account, error.limit).catch(() => undefined)
+      }
       settle(taskId, runId, error)
     } finally {
       service?.end()
@@ -526,6 +560,13 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4
       delete run.next
       delete run.question
       delete run.error
+      if (error?.until && !stopped) {
+        rest(run, 'queued')
+        run.limit = error.until
+        if (run.sessionId) run.next = CARRY_ON
+        save('resting', Object.assign(resting, { [planOf(config, task, run)]: error.until }))
+        return notify(`Your ${NAMES[providerOf(task, run.step)]} plan has run out for now`, `${task.title} carries on by itself after the reset.`)
+      }
       if (error) {
         rest(run, stopped ? 'stopped' : 'failed')
         if (!stopped) run.error = error.message
@@ -539,6 +580,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4
       Object.assign(run, { sessionId: result.sessionId, summary, denied: result.denied })
       if (status === 'question') return ask(task, run, 'claude', question || summary, options)
       if (map) task.map = map
+      if (status === 'done' && result.output.result && !result.failed) task.result = cleanResult(result.output.result)
       if (files?.length) task.files = [...new Set([...files.map((name) => line(name, 500)).filter(Boolean), ...(task.files ?? [])])].slice(0, 30)
       if (sources?.length) {
         const known = (task.sources ?? []).filter((item) => item.step !== step.id || item.round === run.round)
@@ -577,7 +619,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4
     const name = String(title ?? '').trim().slice(0, 300)
     if (!name) throw new Error('Say what you want done.')
     const task = {
-      id: newId(), projectId, kind: kind === 'map' ? 'map' : 'task', work: kind !== 'map' && WORKS.includes(work) ? work : 'code', title: name, details: String(details ?? '').slice(0, 20_000),
+      id: newId(), projectId, kind: kind === 'map' ? 'map' : 'task', work: kind !== 'map' && WORKS.includes(work) ? work : 'code', title: name, details: String(details ?? '').slice(0, 50_000),
       artifacts: (Array.isArray(artifacts) ? artifacts : []).slice(0, 20).map(({ slug, title: label, url }) => ({ slug: String(slug), title: String(label), url: String(url) })),
       ...(Array.isArray(related) && { related: related.map(String) }), ...(from && { from }), ...(jira && { jira }), group: line(group, 80),
       status: 'upcoming', step: '', steps: [], round: 0, loops: {}, runs: [], createdAt: now(), updatedAt: now(),
@@ -596,9 +638,11 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4
   function prepare(taskId) {
     update(taskId, (task) => {
       const config = getConfig()
-      const steps = stepsFor(factoryFor(config, projectOf(config, task)), task.work)
+      const project = projectOf(config, task)
+      const { provider } = config.spaces[project.space]
+      const steps = stepsFor(factoryFor(config, project), task.work).map((step) => ({ ...step, provider: step.provider ?? provider }))
       const plan = steps.find((step) => step.kind === 'plan')
-      if (task.kind === 'map') task.steps = [{ effort: 'high', model: '', agent: '', ...plan, id: 'map', kind: 'map', name: 'Draw the flow', about: '', back: '', must: '' }]
+      if (task.kind === 'map') task.steps = [{ effort: 'high', model: '', agent: '', provider, ...plan, id: 'map', kind: 'map', name: 'Draw the flow', about: '', back: '', must: '' }]
       // Work handed over from another project has been planned there already.
       else task.steps = task.from && steps.some((step) => step.kind !== 'plan') ? steps.filter((step) => step.kind !== 'plan') : steps
       Object.assign(task, { step: task.steps[0].id, status: 'active', startedAt: now() })
@@ -619,8 +663,16 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4
 
     // Starts a new task, or carries on with one that stopped or failed.
     start(taskId) {
-      const { status, runs } = mustFind(taskId)
+      const task = mustFind(taskId)
+      const { status, runs } = task
       if (status === 'upcoming') return begins(taskId)
+      // It waits for a plan, and the person says that there is room again.
+      if (status === 'active') {
+        const config = getConfig()
+        for (const run of runs) if (run.limit) delete resting[planOf(config, task, run)]
+        save('resting', resting)
+        return tick()
+      }
       if (status !== 'stopped' && status !== 'failed') return
       for (const run of runs) if (run.childId && run.status === 'running' && child(run)) engine.start(run.childId)
       update(taskId, (task) => {
@@ -628,7 +680,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4
         for (const run of task.runs)
           if (run.status === 'stopped' || run.status === 'failed') {
             run.status = 'queued'
-            if (run.sessionId) run.next = 'You were interrupted. Carry on from where you stopped and return the result.'
+            if (run.sessionId) run.next = CARRY_ON
           }
       })
       tick()
@@ -694,7 +746,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4
     // A comment on a task, or on one of its later steps. A finished task goes back to Build for it.
     // `about` is the place in the live view that it points at.
     comment(taskId, { text: input, step, about }) {
-      const text = String(input ?? '').trim().slice(0, 10_000)
+      const text = String(input ?? '').trim().slice(0, 50_000)
       if (!text) throw new Error('Write a comment first.')
       mustFind(taskId)
       if (about) return views.pin(taskId, about).then((place) => addComment(taskId, text, step, place))
@@ -713,20 +765,60 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, pause = 4
       update(taskId, (task) => (task.later = now()))
     },
 
+    // "Looks good", or not after all.
+    checked(taskId, on = true) {
+      update(taskId, (task) => {
+        if (task.status !== 'done') return
+        if (on) delete task.ready
+        else task.ready = true
+      })
+    },
+    // What the person has checked themselves, on the list that came with the result.
+    ticked(taskId, at, on) {
+      update(taskId, (task) => {
+        const check = task.result?.checks[at]
+        if (check) check.ok = Boolean(on)
+      })
+    },
+    // "Ask me tomorrow": the question comes back at nine.
+    snooze(taskId, runId, on = true) {
+      update(taskId, (task) => {
+        const run = task.runs.find((item) => item.id === runId)
+        if (!run?.question) throw new Error('That question has already been answered.')
+        const day = new Date()
+        if (on) run.snooze = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1, 9).toISOString()
+        else delete run.snooze
+      })
+    },
+    // Looked at now and then: a plan that started again, and a question that was put off.
+    wake() {
+      const past = (time) => new Date(time) <= new Date()
+      const over = Object.keys(resting).filter((plan) => past(resting[plan]))
+      for (const plan of over) delete resting[plan]
+      if (over.length) save('resting', resting)
+      for (const { id, title, runs } of activeTasks()) {
+        if (!runs.some((run) => run.snooze && past(run.snooze))) continue
+        update(id, (task) => task.runs.forEach((run) => run.snooze && past(run.snooze) && delete run.snooze))
+        notify('Your answer is needed', title)
+      }
+      if (over.length) tick()
+    },
+
     // No longer needed. The work stops, and what is there is kept, so it can be brought back.
     dismiss(taskId, { gone = false } = {}) {
       const { status } = mustFind(taskId)
       if (status === 'done' || status === 'dismissed') return
       if (status === 'active') engine.stop(taskId)
-      const { runs } = update(taskId, (task) => Object.assign(task, { status: 'dismissed', ...(gone && { gone }) }))
+      const { runs } = update(taskId, (task) => Object.assign(task, { status: 'dismissed', was: status, ...(gone && { gone }) }))
       for (const run of runs) if (run.childId && run.status === 'running' && child(run)) engine.dismiss(run.childId)
       tick()
     },
     restore(taskId) {
       if (mustFind(taskId).status !== 'dismissed') return
       const { runs } = update(taskId, (task) => {
+        task.status = task.was === 'failed' ? 'failed' : task.startedAt ? 'stopped' : 'upcoming'
         delete task.gone
-        task.status = task.startedAt ? 'stopped' : 'upcoming'
+        delete task.was
       })
       for (const run of runs) if (run.childId && run.status === 'running' && child(run)) engine.restore(run.childId)
       tick()

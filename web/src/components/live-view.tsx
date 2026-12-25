@@ -1,12 +1,11 @@
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
-import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, HandIcon, MapPinIcon, Maximize2Icon, Minimize2Icon, PauseIcon, PlayIcon, RotateCcwIcon, RotateCwIcon } from 'lucide-react'
-import { Chip, Label, PageTabs, Pick } from '@/components/bits'
+import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, HandIcon, MapPinIcon, PauseIcon, PlayIcon, RotateCcwIcon, RotateCwIcon } from 'lucide-react'
+import { Chip, Label, PageTabs, Pick, Quiet, Word } from '@/components/bits'
 import { reading } from '@/components/comments'
 import { Call, Lanes, Mark } from '@/components/live-api'
 import { DocumentView } from '@/components/live-document'
 import { isPhone, PHONE, Stage, type Target } from '@/components/live-stage'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
@@ -35,12 +34,11 @@ function useFresh(at: string | undefined, ms: number) {
   return left > 0
 }
 
-/** The place on the task page where an AI tries out what it made, and the person looks along, points and takes over. */
-export function LiveView({ task, tries, comments = [] }: { task: Task; tries: Try[]; comments?: Comment[] }) {
+/** Where an AI tries out what it made, and the person looks along, points and takes over. `big`: there is room for the checks next to it. */
+export function LiveView({ task, tries, comments = [], big, onNext }: { task: Task; tries: Try[]; comments?: Comment[]; big: boolean; /** To the question about the result. */ onNext?: () => void }) {
   const { send } = useStore()
   const [picked, setPicked] = useState<Stop | null>(null)
   const [playing, setPlaying] = useState(false)
-  const [big, setBig] = useState(false)
   const [pointing, setPointing] = useState(false)
   const [pin, setPin] = useState<Pin | null>(null)
   const [phone, setPhone] = useState<Phone | 'both'>('both')
@@ -138,28 +136,25 @@ export function LiveView({ task, tries, comments = [] }: { task: Task; tries: Tr
     : item.kind === 'api' ? <Lanes item={item} chosen={step?.id} big={big} onChoose={(id) => choose({ try: item.id, id })} />
       : <Stage task={task} item={item} check={kept} open={windows} hands={hands && !pointing} empty={waiting} />
 
-  const card = (
-    <section aria-label="Live view" className={cn('flex min-h-0 flex-col overflow-hidden bg-card text-sm', big ? 'h-full' : 'rounded-[14px] border')} style={{ '--tall': big ? 'calc(92svh - 230px)' : '520px' } as CSSProperties}>
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 border-b py-[11px] pr-3 pl-[18px]">
-        <h2 className="text-base font-medium">Live view</h2>
-        <Chip>{KIND[item.kind]}</Chip>
-        <Chip tone={tone} dot>{label}</Chip>
-        <span className="min-w-0 truncate text-muted-foreground">{item.name}</span>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+  return (
+    <section aria-label="Live view" className="flex min-h-full flex-col text-sm" style={{ '--tall': big ? 'calc(100svh - 260px)' : '460px' } as CSSProperties}>
+      <div className="flex min-h-10 items-center gap-2.5 pr-3 pb-2 pl-5">
+        <Word tone={tone} live={label === 'Live'}>{label}</Word>
+        <span className="min-w-0 truncate text-[13px] text-muted-foreground" title={item.name}>{KIND[item.kind]}, {item.name}</span>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           {live?.ai && open.length > 0 && (live.taken
             ? <Button size="sm" onClick={() => act('take', { on: false })}><RotateCcwIcon />Give back to {who}</Button>
             : <Button variant="outline" size="sm" onClick={() => { choose(null); act('take', { on: true }) }}><HandIcon />Take over</Button>)}
-          <Button variant="outline" size="sm" aria-pressed={pointing} className={cn(pointing && 'bg-muted')} onClick={() => { setPin(null); setPointing(!pointing) }}><MapPinIcon />Point at a problem</Button>
-          <Button variant="outline" size="sm" onClick={() => { setPin(null); setBig(!big) }}>{big ? <><Minimize2Icon />Make smaller</> : <><Maximize2Icon />Enlarge</>}</Button>
+          <Quiet aria-pressed={pointing} className="aria-pressed:bg-muted aria-pressed:text-foreground" onClick={() => { setPin(null); setPointing(!pointing) }}><MapPinIcon />Point at a problem</Quiet>
         </div>
       </div>
 
-      <div className={cn('flex min-h-0 flex-wrap', big && 'flex-1 overflow-y-auto')}>
-        <div className="canvas flex min-w-0 flex-[999_1_560px] flex-col gap-3 p-4">
+      <div className={cn('flex min-h-0 flex-1', !big && 'flex-col')}>
+        <div className={cn('flex min-w-0 flex-col gap-3 border-t p-4', big && 'flex-1')}>
           {item.kind === 'website' && <WebBar key={windows[0]?.url} item={item} window={windows[0]} hands={hands} size={isPhone(kept?.view) ? undefined : kept?.view} act={act}>{lookAt}{tryIt}</WebBar>}
           {item.kind === 'app' && <PhoneBar open={open} phone={phone} onPhone={setPhone} windows={windows} hands={hands} act={act}>{lookAt}{tryIt}</PhoneBar>}
           {item.kind === 'api' && <p className="flex flex-wrap items-center gap-2 text-[13px]"><span className="text-muted-foreground">Runs on</span>{/^https?:\/\/(localhost|127\.|\[::1|0\.0\.0\.0|[^/]*\.localhost)/.test(item.address!) ? 'this computer' : 'a test server'}<span className="font-mono text-xs text-muted-foreground wrap-anywhere">{short(item.address)}</span></p>}
-          <div ref={stage} className="relative flex min-h-[440px] flex-1 flex-wrap content-start justify-center gap-x-11 gap-y-5">
+          <div ref={stage} className="relative flex min-h-72 flex-1 flex-wrap content-start justify-center gap-x-11 gap-y-5">
             {scene}
             {pointing && (
               <button type="button" onClick={point} onKeyDown={(event) => event.key === 'Escape' && setPointing(false)} className="absolute -inset-4 z-20 cursor-crosshair bg-black/8">
@@ -170,7 +165,7 @@ export function LiveView({ task, tries, comments = [] }: { task: Task; tries: Tr
           </div>
         </div>
 
-        <aside aria-label="What is checked" className="flex min-w-0 flex-[1_1_320px] flex-col border-l">
+        <aside aria-label="What is checked" className={cn('flex min-w-0 flex-col border-t', big ? 'w-[340px] shrink-0 border-l' : 'flex-1')}>
           {pin && <PinForm who={who} words={pin.words} onCancel={() => setPin(null)} onSend={tell} />}
           <div className="flex-1">
             {step ? <Call key={`${item.id} ${step.id}`} task={task} item={item} step={step} /> : (
@@ -199,16 +194,16 @@ export function LiveView({ task, tries, comments = [] }: { task: Task; tries: Tr
           </div>
           <div aria-live="polite" className="flex flex-wrap items-center gap-3 border-t bg-muted/55 px-[18px] py-3">
             <p className="min-w-0 flex-1 basis-40"><span className="block font-medium">{head}</span><span className="block text-[13px] leading-5 text-muted-foreground">{text}</span></p>
-            {ship && !problems && !trying && item === newest && <Button size="sm" onClick={() => { setBig(false); setTimeout(() => document.getElementById('question')?.scrollIntoView({ behavior: 'smooth', block: 'center' })) }}>Looks good, go on</Button>}
+            {ship && onNext && !problems && !trying && item === newest && <Button size="sm" onClick={onNext}>Looks good, go on</Button>}
           </div>
         </aside>
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 border-t px-3 py-[11px]">
+      <div className="sticky bottom-0 flex flex-wrap items-center gap-x-3 gap-y-2.5 border-t bg-background px-3 py-[11px]">
         {trying && live?.ai && !picked
-          ? <Button className="min-w-[118px]" onClick={() => act(live.taken ? 'take' : 'pause', { on: !live.paused && !live.taken })}>{live.paused || live.taken ? <><PlayIcon />Play</> : <><PauseIcon />Pause</>}</Button>
-          : picked && !playing && trying ? <Button className="min-w-[118px]" onClick={() => choose(null)}><PlayIcon />Go to now</Button>
-            : <Button className="min-w-[118px]" disabled={!stops.length} onClick={() => { if (!playing && !picked) setPicked(stops[0]); setPlaying(!playing) }}>{playing ? <><PauseIcon />Pause</> : <><PlayIcon />Play again</>}</Button>}
+          ? <Button size="sm" className="min-w-[110px]" onClick={() => act(live.taken ? 'take' : 'pause', { on: !live.paused && !live.taken })}>{live.paused || live.taken ? <><PlayIcon />Play</> : <><PauseIcon />Pause</>}</Button>
+          : picked && !playing && trying ? <Button size="sm" className="min-w-[110px]" onClick={() => choose(null)}><PlayIcon />Go to now</Button>
+            : <Button size="sm" className="min-w-[110px]" disabled={!stops.length} onClick={() => { if (!playing && !picked) setPicked(stops[0]); setPlaying(!playing) }}>{playing ? <><PauseIcon />Pause</> : <><PlayIcon />Play again</>}</Button>}
         <span className="flex gap-1">
           <Button variant="outline" size="icon" aria-label="One back" disabled={at <= 0} onClick={() => { setPlaying(false); move(-1) }}><ChevronLeftIcon /></Button>
           <Button variant="outline" size="icon" aria-label="One on" disabled={!picked} onClick={() => { setPlaying(false); move(1) }}><ChevronRightIcon /></Button>
@@ -217,20 +212,6 @@ export function LiveView({ task, tries, comments = [] }: { task: Task; tries: Tr
         <Timeline tries={tries} picked={picked} fixing={fixing} onPick={choose} />
       </div>
     </section>
-  )
-
-  if (!big) return card
-  return (
-    <>
-      <div className="grid h-24 place-items-center rounded-[14px] border text-muted-foreground">The live view is open large.</div>
-      <Dialog open onOpenChange={() => setBig(false)}>
-        {/* Escape belongs to the website or app while the person types in it. */}
-        <DialogContent showCloseButton={false} onEscapeKeyDown={(event) => (document.activeElement?.matches('canvas') || pointing) && event.preventDefault()} className="block h-[92svh] w-[calc(100vw-2rem)] max-w-[1680px] overflow-hidden p-0 sm:max-w-[1680px]">
-          <DialogTitle className="sr-only">Live view</DialogTitle><DialogDescription className="sr-only">{item.name}</DialogDescription>
-          {card}
-        </DialogContent>
-      </Dialog>
-    </>
   )
 }
 

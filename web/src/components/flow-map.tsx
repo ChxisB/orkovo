@@ -7,7 +7,7 @@ import type { FlowMap as Flow, MapNode } from '@/lib/api'
 import { folderName, type Tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-const COLUMN = 220, WIDTH = 172, HEIGHT = 60, ROW = 88, TOP = 44, LEFT = 24
+const COLUMN = 210, WIDTH = 166, HEIGHT = 60, ROW = 88, TOP = 44, LEFT = 22
 const CHANGE: Record<MapNode['change'], { label: string; tone: Tone; box: string; line: string }> = {
   same: { label: 'Same as now', tone: 'plain', box: 'border-input bg-card', line: 'var(--ring)' },
   added: { label: 'New', tone: 'green', box: 'border-tone-green bg-tone-green-bg text-tone-green-fg', line: 'var(--green)' },
@@ -34,9 +34,33 @@ function line(from: Spot, to: Spot) {
   return `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`
 }
 
-/** The picture of a flow. Press a box to see the code behind it, under the picture. */
-export function FlowMap({ map }: { map: Flow }) {
+type Light = 'now' | 'touched' | 'affected'
+const LIGHTS: Record<Light, { label: string; dot: string }> = {
+  now: { label: 'Being worked on', dot: 'bg-tone-blue ring-4 ring-tone-blue/25 motion-safe:animate-pulse' },
+  touched: { label: 'Files changed', dot: 'bg-tone-blue' },
+  affected: { label: 'Also affected', dot: 'border-2 border-tone-blue bg-card' },
+}
+/** Which boxes this task touches: what is worked on now, what it changed, and everything that comes after those in the flow. */
+function lightsOf({ nodes, edges }: Flow, files: string[], busy: string[]) {
+  const lights = new Map<string, Light>()
+  const same = (path: string, file: string) => path === file || path.endsWith(`/${file}`) || file.endsWith(`/${path}`)
+  for (const { id, file } of nodes) {
+    if (!file) continue
+    if (busy.some((text) => text.includes(folderName(file)))) lights.set(id, 'now')
+    else if (files.some((path) => same(path, file))) lights.set(id, 'touched')
+  }
+  const next = [...lights.keys()]
+  while (next.length) {
+    const from = next.pop()
+    for (const edge of edges) if (edge.from === from && !lights.has(edge.to)) { lights.set(edge.to, 'affected'); next.push(edge.to) }
+  }
+  return lights
+}
+
+/** The picture of a flow. Press a box to see the code behind it, under the picture. `files`: what a task changed, `busy`: what it does now. */
+export function FlowMap({ map, files = [], busy = [] }: { map: Flow; files?: string[]; busy?: string[] }) {
   const id = useId()
+  const lights = lightsOf(map, files, busy)
   const plans = [...map.nodes, ...map.edges].some((item) => item.change && item.change !== 'same')
   const [view, setView] = useState<'now' | 'planned'>(plans ? 'planned' : 'now')
   const [picked, setPicked] = useState(map.nodes.find((node) => node.change !== 'same')?.id ?? map.nodes[0]?.id)
@@ -67,9 +91,10 @@ export function FlowMap({ map }: { map: Flow }) {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
         {plans ? <PageTabs value={view} label="Which version" onChange={(next) => setView(next as 'now')} tabs={[{ id: 'now', name: 'Current' }, { id: 'planned', name: 'Planned' }]} /> : <Chip>Current</Chip>}
-        <span className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-muted-foreground">
+          {(['now', 'touched', 'affected'] as const).filter((kind) => nodes.some((item) => lights.get(item.id) === kind)).map((kind) => <span key={kind} className="flex items-center gap-1.5"><span aria-hidden className={cn('size-2 rounded-full', LIGHTS[kind].dot)} />{LIGHTS[kind].label}</span>)}
           {planned && (['added', 'changed', 'removed'] as const).map((kind) => <Chip key={kind} tone={CHANGE[kind].tone} dot>{CHANGE[kind].label}</Chip>)}
           Press a box to see its code.
         </span>
@@ -98,10 +123,11 @@ export function FlowMap({ map }: { map: Flow }) {
               type="button"
               aria-pressed={item === node}
               onClick={() => setPicked(item.id)}
-              title={[item.label, planned && changeOf(item.change).label].filter(Boolean).join(', ')}
+              title={[item.label, planned && changeOf(item.change).label, lights.has(item.id) && LIGHTS[lights.get(item.id)!].label].filter(Boolean).join(', ')}
               style={{ left: spots.get(item.id)!.x, top: spots.get(item.id)!.y, width: WIDTH, height: HEIGHT }}
-              className={cn('absolute flex flex-col justify-center rounded-[10px] border px-3 text-left text-[13px] outline-none hover:border-foreground focus-visible:ring-3 focus-visible:ring-ring/50', (planned ? changeOf(item.change) : CHANGE.same).box, item === node && 'border-foreground shadow-[0_0_0_2px_var(--foreground)]')}
+              className={cn('absolute flex flex-col justify-center rounded-[10px] border px-3 text-left text-[13px] outline-none hover:border-foreground focus-visible:ring-3 focus-visible:ring-ring/50', (planned ? changeOf(item.change) : CHANGE.same).box, lights.get(item.id) === 'now' && 'border-tone-blue', item === node && 'border-foreground shadow-[0_0_0_2px_var(--foreground)]')}
             >
+              {lights.has(item.id) && <span className={cn('absolute -top-1 -right-1 size-2.5 rounded-full', LIGHTS[lights.get(item.id)!].dot)}><span className="sr-only">{LIGHTS[lights.get(item.id)!].label}</span></span>}
               <span className={cn('line-clamp-2 leading-[18px] font-medium wrap-anywhere', planned && item.change === 'removed' && 'line-through')}>{item.label}</span>
               {item.file && <span className="truncate font-mono text-[11px] opacity-80">{folderName(item.file)}</span>}
             </button>

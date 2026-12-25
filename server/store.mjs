@@ -64,10 +64,18 @@ export const saveChanges = (taskId, files) => void (files ? sql.saveChanges.run(
 // ---- settings --------------------------------------------------------------
 export const KINDS = ['plan', 'build', 'review', 'security', 'test', 'docs', 'ship', 'own']
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+const ALL_EFFORTS = [...EFFORTS, 'ultra']
+/** The effort someone chose, or else the next one up that this AI has, or else the most it has. */
+export function nearest(effort, has = EFFORTS) {
+  const can = ALL_EFFORTS.filter((name) => has.includes(name))
+  return !can.length || can.includes(effort) ? effort : (can.find((name) => ALL_EFFORTS.indexOf(name) > ALL_EFFORTS.indexOf(effort)) ?? can.at(-1))
+}
+/** What a model can do. Without a model: what the main one can, or else what any of them can. */
+export const effortsOf = (models, model) => models.find((item) => (model ? item.id === model : item.main))?.efforts ?? (model ? [] : models.flatMap((item) => item.efforts))
 export const MODELS = ['', 'haiku', 'sonnet', 'opus', 'fable']
 export const PERMISSIONS = ['manual', 'acceptEdits', 'auto']
 export const LEVELS = ['none', 'look', 'change']
-// Who can do a step or a chat. One that names nobody is Claude's.
+// Who can do a step or a chat. A step that names nobody is done by the one that its side, Work or Personal, starts with.
 export const NAMES = { claude: 'Claude', openai: 'OpenAI', google: 'Google' }
 export const PROVIDERS = Object.keys(NAMES)
 // What a task can be about. Each has steps of its own.
@@ -124,6 +132,10 @@ export function getConfig() {
     config.spaces[space].factory.works = { ...structuredClone(WORK_STEPS), ...config.spaces[space].factory.works }
   }
   for (const project of config.projects) project.space ??= project.tags.some((tag) => /^personal$/i.test(tag)) ? 'personal' : 'work'
+  // Until 0.3.0 a step that named nobody was Claude's. One with a model or an agent still is.
+  for (const { steps, works = {} } of [...SPACES.map((space) => config.spaces[space].factory), ...config.projects.map((project) => project.overrides ?? {})])
+    for (const step of [steps, ...Object.values(works).map((own) => own.steps ?? own)].flatMap((some) => Object.values(some ?? {})))
+      if (!step.provider && (step.model || step.agent)) step.provider = 'claude'
   return config
 }
 // What says that a side has an account of its own. Google's program knows only one for the whole computer.
@@ -221,18 +233,19 @@ function cleanSteps(input) {
   return input.map((item) => {
     if (!/^[\w-]{1,40}$/.test(item?.id ?? '') || seen.includes(item.id)) throw new Error('Two steps have the same id.')
     const kind = oneOf(item.kind, KINDS, 'Step')
-    const provider = oneOf(item.provider ?? 'claude', PROVIDERS, 'Provider')
+    // Without one it follows the default of its side. A model or an agent belongs to one of them.
+    const provider = oneOf(item.provider ?? (item.model || item.agent ? 'claude' : ''), ['', ...PROVIDERS], 'Provider')
     const claude = provider === 'claude'
     const clean = {
       id: item.id, kind, name: line(item.name, 60) || 'Step', about: line(item.about, 2000),
       // An agent name becomes a command argument, so it can't start with a dash.
       agent: claude && /^(?!-)[\w:.\- ]{0,120}$/.test(item.agent ?? '') ? (item.agent ?? '') : '',
       model: claude ? oneOf(item.model ?? '', MODELS, 'Model') : cleanModel(item.model),
-      effort: oneOf(item.effort, provider === 'openai' ? [...EFFORTS, 'ultra'] : EFFORTS, 'Effort'),
+      effort: oneOf(item.effort, ALL_EFFORTS, 'Effort'),
       // Work can only go back to a step that comes before this one.
       back: seen.includes(item.back) ? item.back : '',
       max: within(item.max, 2, 9), must: line(item.must, 300),
-      ...(!claude && { provider }),
+      ...(provider && { provider }),
     }
     seen.push(item.id)
     return clean

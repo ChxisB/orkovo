@@ -1,72 +1,67 @@
 import { useState } from 'react'
-import { BotIcon, ListTodoIcon, CloudIcon, GitForkIcon, HandIcon, MessagesSquareIcon, NotebookTextIcon, PowerIcon, ShieldCheckIcon, WaypointsIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { AiAbilities, AiAccounts } from '@/components/ai'
 import { Chip, Rows, Section, Setting, Stepper } from '@/components/bits'
 import { FactoryEditor } from '@/components/factory-editor'
-import { Page } from '@/components/page'
-import { SettingsTabs, useSettings } from '@/components/settings-tabs'
+import { SettingsPage } from '@/components/settings-tabs'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { request, useStore, type Space, type SpaceId } from '@/lib/api'
-import { AI, folderName } from '@/lib/format'
+import { AI, folderName, gigabytes } from '@/lib/format'
 
-/** Work and Personal each have their own page, with their own accounts and factory. */
-export function SpacePage({ space }: { space: SpaceId }) {
+/** Work and Personal each have their own accounts. */
+export const AccountsPage = ({ space }: { space: SpaceId }) => <SettingsPage part="" className="max-w-[760px]"><AiAccounts space={space} /><AiAbilities /></SettingsPage>
+
+/** And their own steps, limits and safety. */
+export function FactoryPage({ space }: { space: SpaceId }) {
   const { state, send } = useStore()
   const { factory, relatedStart, agents, askToStart } = state.spaces[space]
   const save = (change: object) => send('PATCH', `/spaces/${space}`, { factory: change })
-  const { title } = useSettings()
   const own = state.projects.filter((project) => project.space === space && (project.overrides.steps || project.overrides.order || project.overrides.works))
 
   return (
-    <Page title={title} about={`These count for every ${space} project. A project can change any step for itself.`}>
-      <SettingsTabs value="" />
-      <AiAccounts space={space} />
+    <SettingsPage part="/factory" className="max-w-[860px]">
       <FactoryEditor
-        title="Factory"
-        about={<>Every task goes through these steps. Pick who does each one, and with which model.{own.map((project) => <span key={project.id}> <a className="underline underline-offset-4" href={`#/projects/${project.id}/factory`}>{project.name} has its own steps</a></span>)}</>}
+        title="Steps"
+        about={<>Every task of your {space} projects goes through these. A project can change any step for itself.{own.map((project) => <span key={project.id}> <a className="underline underline-offset-4" href={`#/projects/${project.id}/factory`}>{project.name} has its own steps</a></span>)}</>}
         factory={factory}
         agents={agents}
         onChange={save}
       />
       <Section title="Limits and safety">
         <Rows>
-          <Setting icon={BotIcon} title="Subagents at once" about="The most that may work on one project together."><Stepper label="Subagents at once" value={factory.maxSubagents} min={1} max={20} onChange={(maxSubagents) => save({ maxSubagents })} /></Setting>
-          <Setting icon={GitForkIcon} title="Worktrees" htmlFor="worktrees" about="Each task gets its own copy of the code. Turn it off to work in the folder itself."><Switch id="worktrees" checked={factory.worktrees} onCheckedChange={(worktrees) => save({ worktrees })} /></Setting>
-          <Setting icon={HandIcon} title="Wait for my OK after the plan" htmlFor="approve" about="Nothing is built until you agree with the plan."><Switch id="approve" checked={factory.approvePlan} onCheckedChange={(approvePlan) => save({ approvePlan })} /></Setting>
-          <Setting icon={ListTodoIcon} title="Ask me to start waiting tasks" htmlFor="ask-to-start" about="When a project has nothing to do, Orkovo asks if it can start the next task that waits. It never starts one without your yes, unless you let its plan run by itself."><Switch id="ask-to-start" checked={askToStart} onCheckedChange={(next) => send('PATCH', `/spaces/${space}`, { askToStart: next })} /></Setting>
-          <Setting icon={ShieldCheckIcon} title="Permissions" about="What may happen without asking you. What you already allow in your own Claude settings stays allowed for Claude.">
+          <Setting title="Subagents at once" about="The most that may work on one project together."><Stepper label="Subagents at once" value={factory.maxSubagents} min={1} max={20} onChange={(maxSubagents) => save({ maxSubagents })} /></Setting>
+          <Setting title="Worktrees" htmlFor="worktrees" about="Each task gets its own copy of the code. Turn it off to work in the folder itself."><Switch id="worktrees" checked={factory.worktrees} onCheckedChange={(worktrees) => save({ worktrees })} /></Setting>
+          <Setting title="Wait for my OK after the plan" htmlFor="approve" about="Nothing is built until you agree with the plan."><Switch id="approve" checked={factory.approvePlan} onCheckedChange={(approvePlan) => save({ approvePlan })} /></Setting>
+          <Setting title="Ask me to start waiting tasks" htmlFor="ask-to-start" about="When a project has nothing to do, Orkovo asks if it can start the next task. Without your yes it only goes on with plans that you let run by themselves."><Switch id="ask-to-start" checked={askToStart} onCheckedChange={(next) => send('PATCH', `/spaces/${space}`, { askToStart: next })} /></Setting>
+          <Setting title="Permissions" about="What may happen without asking you. What you already allow in your own Claude settings stays allowed for Claude.">
             <Select value={factory.permissions} onValueChange={(permissions) => save({ permissions })}>
               <SelectTrigger aria-label="Permissions" className="w-[230px]"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="manual">Ask before every change</SelectItem><SelectItem value="acceptEdits">Ask before risky commands</SelectItem><SelectItem value="auto">Only ask at Ship</SelectItem></SelectContent>
             </Select>
           </Setting>
-          <Setting icon={WaypointsIcon} title="Related projects" about="What a task may do at first in a new related project. To let it change things, you choose that per project. Between Work and Personal it always starts with no access.">
+          <Setting title="New related projects" about="What a task may do in them at first. You can allow more per project. Between Work and Personal it always starts with no access.">
             <Select value={relatedStart} onValueChange={(next) => send('PATCH', `/spaces/${space}`, { relatedStart: next })}>
-              <SelectTrigger aria-label="Related projects" className="w-[230px]"><SelectValue /></SelectTrigger>
+              <SelectTrigger aria-label="New related projects" className="w-[230px]"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="none">No access</SelectItem><SelectItem value="look">Look only</SelectItem></SelectContent>
             </Select>
           </Setting>
         </Rows>
       </Section>
-      <AiAbilities />
-    </Page>
+    </SettingsPage>
   )
 }
 
 export function ComputerPage() {
   const { state, send } = useStore()
-  const { obsidian } = state
-  const { title, trail } = useSettings()
+  const { obsidian, machine } = state
   return (
-    <Page title={title} crumb="This computer" trail={trail} about="This part is the same for Work and Personal.">
-      <SettingsTabs value="/computer" />
+    <SettingsPage part="/computer" className="max-w-[760px]" about="This part is the same for Work and Personal.">
       <Section title="Connections" about="Things Orkovo found on this computer or in your Claude accounts.">
         <Rows>
-          <Setting icon={CloudIcon} title="claude.ai" about={<>Brings in your artifacts, design systems and cloud schedules, and lets Claude make artifacts for a project.{state.claudeAi && <Accounts />}</>}>
+          <Setting title="claude.ai" about={<>Brings in your artifacts, design systems and cloud schedules, and lets Claude make artifacts for a project.{state.claudeAi && <Accounts />}</>}>
             {state.claudeAi && <Chip tone="green" dot>Connected</Chip>}
             <Button variant={state.claudeAi ? 'ghost' : 'default'} size="sm" onClick={() => send('PATCH', '/settings', { claudeAi: !state.claudeAi })}>{state.claudeAi ? 'Disconnect' : 'Connect'}</Button>
           </Setting>
@@ -76,7 +71,7 @@ export function ComputerPage() {
       </Section>
       <Section title="Chats in other programs">
         <Rows>
-          <Setting icon={MessagesSquareIcon} title="Write in chats that are open in VS Code or a terminal" htmlFor="join" about="What you send from the Chats page then goes into that same chat, instead of a copy. For this, Orkovo adds itself to the hooks in Claude Code’s settings, and takes itself out when you switch this off. It works in chats you open from then on.">
+          <Setting title="Write in chats that are open in VS Code or a terminal" htmlFor="join" about="What you send from the Chats page then goes into that same chat, instead of a copy. For this, Orkovo adds itself to the hooks in Claude Code’s settings, and takes itself out when you switch this off. It works in chats you open from then on.">
             <Switch id="join" checked={state.joinChats} onCheckedChange={(joinChats) => send('PATCH', '/settings', { joinChats })} />
           </Setting>
         </Rows>
@@ -84,14 +79,21 @@ export function ComputerPage() {
       {state.startAtLogin !== null && (
         <Section title="Opening Orkovo">
           <Rows>
-            <Setting icon={PowerIcon} title="Start when I log in" htmlFor="login" about="Tasks and schedules then go on without the Orkovo window being open.">
+            <Setting title="Start when I log in" htmlFor="login" about="Tasks and schedules then go on without the Orkovo window being open.">
               <Switch id="login" checked={state.startAtLogin} onCheckedChange={(startAtLogin) => send('PATCH', '/settings', { startAtLogin })} />
             </Setting>
           </Rows>
         </Section>
       )}
+      {state.trashName && (
+        <Section title="Storage">
+          <Rows>
+            <Setting title={`${gigabytes(machine.disk.free)} of ${gigabytes(machine.disk.total)} GB free`} about="Claude finds what can go, and you choose."><Button asChild variant="outline" size="sm"><a href="#/clean-up">Clean up storage</a></Button></Setting>
+          </Rows>
+        </Section>
+      )}
       <p className="text-[13px] text-muted-foreground">Your settings, tasks and history are kept on this computer only, in <span className="font-mono wrap-anywhere">{state.home}</span>. Orkovo {state.version}</p>
-    </Page>
+    </SettingsPage>
   )
 }
 
@@ -118,9 +120,9 @@ function Obsidian() {
     }
   }
   const vaults = obsidian.vaults
-  const about = obsidian.on ? `Claude can read your notes in ${folderName(obsidian.vault)}. Choose which folder on each project's Context page.` : vaults.length ? `Found on this computer, with ${vaults.length === 1 ? `one vault called ${vaults[0].name}` : `${vaults.length} vaults`}. Claude can read your notes and save plans there.` : 'Orkovo did not find a vault by itself. If you have one, choose its folder.'
+  const about = obsidian.on ? `The AI can read your notes in ${folderName(obsidian.vault)}. Choose which folder on each project's Context page.` : vaults.length ? `Found on this computer, with ${vaults.length === 1 ? `one vault called ${vaults[0].name}` : `${vaults.length} vaults`}. The AI can read your notes and save plans there.` : 'Orkovo did not find a vault by itself. If you have one, choose its folder.'
   return (
-    <Setting icon={NotebookTextIcon} title="Obsidian" about={about}>
+    <Setting title="Obsidian" about={about}>
       {obsidian.on ? (
         <><Chip tone="green" dot>Connected</Chip><Button variant="ghost" size="sm" onClick={() => send('PATCH', '/obsidian', { on: false })}>Disconnect</Button></>
       ) : typing ? (

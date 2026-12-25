@@ -4,9 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
 import { spawn } from 'node:child_process'
-import { accountEnv, claudeDir } from './home.mjs'
-import { WINDOWS, endAll, remembered, run } from './run.mjs'
-import { line } from './store.mjs'
+import { HOME, accountEnv, claudeDir } from './home.mjs'
+import { WINDOWS, behind, endAll, remembered, run } from './run.mjs'
+import { line, nearest } from './store.mjs'
 
 export function findClaude(windows = WINDOWS) {
   const local = path.join(os.homedir(), '.local/bin', windows ? 'claude.exe' : 'claude')
@@ -16,7 +16,7 @@ export function findClaude(windows = WINDOWS) {
     .map((dir) => path.join(dir, 'node_modules/@anthropic-ai/claude-code/bin/claude.exe')).find((file) => fs.existsSync(file))
   return npm || 'claude'
 }
-const BIN = process.env.ORKOVO_CLAUDE || findClaude()
+const [BIN, ...FIRST] = behind(process.env.ORKOVO_CLAUDE || findClaude())
 
 // Claude must use the person's own plan. A key left in the environment would switch it to paid use without a word.
 function ownPlan() {
@@ -26,7 +26,7 @@ function ownPlan() {
 
 /** Whether Claude is installed and signed in, on which plan, and as whom. The email tells two accounts apart. It is never saved. */
 export const claudeAccount = remembered(async (account) => {
-  const { stdout, code } = await run(BIN, ['auth', 'status'], { env: { ...ownPlan(), ...accountEnv(account) }, timeout: 15_000 }).catch((error) => error)
+  const { stdout, code } = await run(BIN, [...FIRST, 'auth', 'status'], { env: { ...ownPlan(), ...accountEnv(account) }, timeout: 15_000 }).catch((error) => error)
   let value = { installed: code !== 'ENOENT', signedIn: false, plan: '', email: '' }
   try {
     const { loggedIn, authMethod, subscriptionType, email } = JSON.parse(stdout)
@@ -35,13 +35,38 @@ export const claudeAccount = remembered(async (account) => {
   return value
 })
 
+/** How much of the plan is used, and when it starts again. Claude Code knows it by itself: no message is sent, so asking costs nothing. */
+export async function usage(account) {
+  const child = spawn(BIN, [...FIRST, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--tools', '', '--no-session-persistence', '--settings', '{"disableAllHooks":true}'],
+    { cwd: HOME, env: { ...ownPlan(), ...accountEnv(account) }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+  const late = setTimeout(() => endAll(child), 20_000)
+  child.stdin.on('error', () => {})
+  child.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'usage', request: { subtype: 'get_usage', skip_behaviors: true } }) + '\n')
+  let limits = []
+  readline.createInterface({ input: child.stdout }).on('line', (text) => {
+    try {
+      const event = JSON.parse(text)
+      if (event.type !== 'control_response') return
+      limits = event.response.response?.rate_limits?.limits ?? []
+      child.stdin.end()
+    } catch {}
+  })
+  await new Promise((resolve) => child.on('error', resolve).on('close', resolve))
+  clearTimeout(late)
+  return limits
+    .map(({ kind, percent, resets_at, scope }) => ({ name: kind === 'session' ? '5 hours' : ['This week', scope?.model?.display_name].filter(Boolean).join(', '), used: Math.round(percent), resets: resets_at ?? null }))
+    // A limit of one model only matters once some of it is used.
+    .filter((item) => item.used || !item.name.includes(', '))
+}
+const LIMIT = /(hit|reached) your .*limit|usage limit|out of (extra usage|usage credits)/i
+
 const signIns = new Map() // account -> the program that waits until the person has signed in
 export const signingIn = (account) => signIns.has(account)
 /** Lets Claude Code open its own sign-in page in the browser. Orkovo never sees the password or the key. Gives whether it worked. */
 export async function signIn(account) {
   if (signIns.has(account)) return false
   fs.mkdirSync(claudeDir(account), { recursive: true, mode: 0o700 })
-  const child = spawn(BIN, ['auth', 'login', '--claudeai'], { env: { ...ownPlan(), ...accountEnv(account) }, stdio: 'ignore', detached: !WINDOWS, windowsHide: true })
+  const child = spawn(BIN, [...FIRST, 'auth', 'login', '--claudeai'], { env: { ...ownPlan(), ...accountEnv(account) }, stdio: 'ignore', detached: !WINDOWS, windowsHide: true })
   signIns.set(account, child)
   const late = setTimeout(() => endAll(child), 10 * 60_000)
   await new Promise((resolve) => child.on('error', resolve).on('close', resolve))
@@ -51,7 +76,7 @@ export async function signIn(account) {
 }
 export const stopSignIn = (account) => signIns.has(account) && endAll(signIns.get(account))
 export async function signOut(account) {
-  await run(BIN, ['auth', 'logout'], { env: { ...ownPlan(), ...accountEnv(account) }, timeout: 15_000 })
+  await run(BIN, [...FIRST, 'auth', 'logout'], { env: { ...ownPlan(), ...accountEnv(account) }, timeout: 15_000 })
   claudeAccount.forget(account)
 }
 
@@ -94,7 +119,7 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
   if (onText) args.push('--include-partial-messages')
   if (agent) args.push('--agent', agent)
   if (model) args.push('--model', model)
-  if (effort) args.push('--effort', effort)
+  if (effort) args.push('--effort', nearest(effort))
   if (schema) args.push('--json-schema', JSON.stringify(schema))
   if (tools !== undefined) args.push('--tools', tools)
   if (tools === '') args.push('--strict-mcp-config')
@@ -106,7 +131,7 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
   if (deny) args.push('--settings', JSON.stringify({ permissions: { deny } }))
   for (const dir of addDirs ?? []) args.push('--add-dir', dir)
 
-  const child = spawn(BIN, args, {
+  const child = spawn(BIN, [...FIRST, ...args], {
     cwd,
     env: { ...ownPlan(), ...(service && { MCP_TOOL_TIMEOUT: '900000' }), ...env }, // a person can take over for a while
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -127,6 +152,7 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
 
   let errors = ''
   let final
+  let resets // when the plan starts again, once it has run out
   let written = ''
   const calls = new Map() // what each tool was asked, to go with its answer
   child.stderr.on('data', (chunk) => (errors = (errors + chunk).slice(-2000)))
@@ -141,6 +167,11 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
     }
     if (event.type === 'system' && event.subtype === 'init') onSession?.(event.session_id)
     if (event.type === 'control_request') return void ask(event)
+    if (event.type === 'rate_limit_event') {
+      const { status, resetsAt } = event.rate_limit_info ?? {}
+      resets = status === 'rejected' && resetsAt ? new Date(resetsAt * 1000).toISOString() : undefined
+      return
+    }
     if (event.type === 'stream_event') {
       if (event.parent_tool_use_id) return
       if (event.event.type === 'content_block_start') written = ''
@@ -174,7 +205,10 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
     )
     child.on('close', (code) => {
       if (!final) return reject(new Error(errors.trim() || `Claude stopped before finishing (code ${code}).`))
-      if (final.is_error) return reject(new Error(String(final.result || final.subtype || 'Claude reported an error.').slice(0, 1000)))
+      if (final.is_error) {
+        const why = String(final.result || final.subtype || 'Claude reported an error.').slice(0, 1000)
+        return reject(Object.assign(new Error(why), { limit: resets ?? LIMIT.test(why) }))
+      }
       if (schema && !final.structured_output) return reject(new Error('Claude finished without a clear result. Try again.'))
       resolve({
         sessionId: final.session_id,

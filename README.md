@@ -37,7 +37,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/overview-dark.webp">
-    <img src=".github/readme/overview-light.webp" alt="The Orkovo overview: two questions to answer, the tasks being worked on, what is up next, and the memory and storage of this computer" width="100%">
+    <img src=".github/readme/overview-light.webp" alt="The home page of Orkovo: a box to say what you want, a question to answer, tasks that are ready to check, and your projects with the step each task is in" width="100%">
   </picture>
 </p>
 
@@ -61,6 +61,7 @@ the question waits on one page.
 | Can I see a change before it is built? | Yes. A [flow map](#flow-maps) shows how it works now and how it will work |
 | Can I see and steer my chats? | Yes. Every Claude Code chat in your projects is [in one list](#chats) |
 | Can it work through a list by itself? | Yes. Put tasks in [a plan](#plans) and let the plan run |
+| What if my plan runs out? | The work waits, and [carries on by itself](#when-a-plan-runs-out) when your plan starts again |
 | Can it use my Jira issues? | Yes. They [come in as tasks](#jira), and nothing changes in Jira |
 | Can I say something about a task? | Yes. Write a [comment](#tasks), and the AI working on it reads it |
 | Can it work across projects? | Yes. You choose per project: [look only, or look and change](#look-around) |
@@ -77,18 +78,41 @@ installed and signed in:
 | **OpenAI** | [Codex](https://github.com/openai/codex) |
 | **Google** | [Antigravity](https://antigravity.google/) |
 
-At first, Claude does every step. If you do not use Claude, open Settings and
-choose [who does each step](#the-factory) before your first task. To see a website
-in the [live view](#live-view), you also need Chrome, Edge, Brave or Chromium.
+To see a website in the [live view](#live-view), you also need Chrome, Edge, Brave
+or Chromium.
 
-1. Download Orkovo from the
-   [releases page](https://github.com/ChxisB/orkovo/releases). If there is no
-   file for your computer yet, [build the app yourself](#change-the-code).
+1. Download Orkovo:
+
+   | Your computer | File |
+   | --- | --- |
+   | **Mac**, Apple or Intel chip | [Orkovo-macOS.dmg](https://github.com/ChxisB/orkovo/releases/latest/download/Orkovo-macOS.dmg) |
+   | **Windows** | [Orkovo-Windows.exe](https://github.com/ChxisB/orkovo/releases/latest/download/Orkovo-Windows.exe) |
+   | **Linux** | [Orkovo-Linux.AppImage](https://github.com/ChxisB/orkovo/releases/latest/download/Orkovo-Linux.AppImage) |
+   | **Debian or Ubuntu** | [Orkovo-Linux.deb](https://github.com/ChxisB/orkovo/releases/latest/download/Orkovo-Linux.deb) |
+
 2. Open it, press **Add a project** and choose its folder.
-3. Press **New task** and say what you want.
+3. On **Home**, say what you want in your own words.
 
-The files are not signed with a paid certificate, so macOS and Windows warn you
-the first time you open one you downloaded.
+Claude does every step, until you choose another **Default AI** in Settings. If
+Claude is not signed in on your computer, the first screen lets you choose.
+
+<details>
+<summary><b>Your computer warns you when you open it</b></summary>
+
+<br>
+
+The files are not signed with a paid certificate, so your computer does not know
+who made them. Only go on if you downloaded the file from this page.
+
+- **macOS:** drag Orkovo to **Applications** and open it once. Then go to **System
+  Settings**, **Privacy & Security**, scroll down and press **Open Anyway**.
+- **Windows:** press **More info** and then **Run anyway**.
+- **Linux:** allow the AppImage to run first, with
+  `chmod +x Orkovo-Linux.AppImage`.
+
+You can also [build the app yourself](#change-the-code).
+
+</details>
 
 <details>
 <summary><b>Closing Orkovo, and starting when you log in</b></summary>
@@ -118,7 +142,7 @@ work back, so it is fixed and checked again.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/factory-dark.webp">
-    <img src=".github/readme/factory-light.webp" alt="The factory of a project: Plan, Build, Review, Security check, Test and Ship, with who does each one, and arrows from Review, Security check and Test back to Build" width="100%">
+    <img src=".github/readme/factory-light.webp" alt="The factory: Claude plans and builds, OpenAI reviews, Google tests, and Claude ships, with arrows from Review and Test back to Build" width="100%">
   </picture>
 </p>
 
@@ -135,7 +159,8 @@ These are the steps for code you start with:
 - **Your own steps.** Add a second review, a security check, a step that writes
   the docs, or one you describe yourself.
 - **Each step has its own settings:** who does it, the model, the effort from low
-  to max, and a command that must pass.
+  to max, and a command that must pass. A step where you chose nobody follows your
+  [default AI](#claude-openai-and-google).
 - **Rounds have a limit.** A step checks the work in up to 3 rounds, or any
   number from 2 to 9. After that the task stops and asks you.
 - **Work and Personal each have a factory.** A project follows the one of
@@ -175,13 +200,13 @@ allow every command there, Orkovo will not ask about commands either.
 
 ## Live view
 
-When the AI tries out the work, you see it happen inside the task. The list next
-to it shows what is checked, what passed and what went wrong.
+When the AI tries out the work, you see it happen inside the task. The list below
+it shows what is checked, what passed and what went wrong.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/live-dark.webp">
-    <img src=".github/readme/live-light.webp" alt="The live view of a booking website: two checks passed, and a red mark on the page where two hours still cost the price of one" width="100%">
+    <img src=".github/readme/live-light.webp" alt="A task with the live view of a booking website next to it: two checks passed, and a red mark on the page where two hours still cost the price of one" width="100%">
   </picture>
 </p>
 
@@ -226,7 +251,8 @@ to it shows what is checked, what passed and what went wrong.
 
 ## Tasks
 
-The Tasks tab of a project shows the same tasks in three ways.
+The Tasks page shows your tasks in three ways. The Tasks tab of a project does the
+same for that project.
 
 | View | Good for |
 | --- | --- |
@@ -237,21 +263,27 @@ The Tasks tab of a project shows the same tasks in three ways.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/board-dark.webp">
-    <img src=".github/readme/board-light.webp" alt="A task board with a column for each step, and cards that show progress, questions and comments" width="100%">
+    <img src=".github/readme/board-light.webp" alt="A task board with a column for each step, and cards that show how long a task is in its step or that it needs an answer" width="100%">
   </picture>
 </p>
 
-Press a task to open it on the side. There you answer its question, or write a
-comment about the task or one step. If the task is being worked on, the AI reads
-the comment while it works and answers below it. Google reads it when it is done
-with the step. If the work was already finished, the AI looks at it again.
+Press a task to open it. It reads like a chat: what each step did, what it asks
+you, and what you said. Write a message about the task or one step at the bottom. If
+the task is being worked on, the AI reads it while it works. Google reads it when it
+is done with the step.
+
+When the work is done, you get a short summary: how it was before, how it is now,
+and a few things to check yourself. Press **Looks good**, or ask for a change.
+
+Everything that needs you is on **Home**. If a question can wait, press **Ask me
+tomorrow**. To find any task, chat or project, press ⌘K on a Mac, or Ctrl K.
 
 When a task waits and its project is free, Orkovo asks **Can I start this
 task?** Say yes, not now, or that it is no longer needed. You can switch the
 question off in Settings.
 
 A task you do not need any more goes away with **No longer needed**. It is kept
-under **Dismissed** in the list, and you can bring it back.
+at the bottom of the list, and you can bring it back.
 
 ### Plans
 
@@ -268,8 +300,8 @@ become a plan.
 
 - Orkovo looks for changes every five minutes while it runs.
 - Orkovo only reads, so nothing changes in Jira.
-- An issue that is finished in Jira goes to Dismissed, unless work on it had
-  already started.
+- An issue that is finished in Jira moves to **No longer needed**, unless work on it
+  had already started.
 - If signing in does not work, your company may have switched off this way of
   connecting. An Atlassian admin can allow it.
 
@@ -290,8 +322,22 @@ it, so one can build and another can review.
 
 Install the program, open Settings and press **Sign in** under **AI accounts**.
 You sign in on the page of that company, and Orkovo never sees your password or
-key. All work counts towards your own plan there. Under the accounts you choose
-which one new chats and new steps start with.
+key. All work counts towards your own plan there.
+
+Under the accounts you choose your **Default AI**. It does every step where you did
+not choose another one, and new chats start with it. You can change it at any time:
+the steps you set yourself stay as they are, and so do tasks that already started.
+
+### When a plan runs out
+
+The bottom left shows how much of your Claude and OpenAI plan is used. Press it to
+see when each limit starts again. Google does not tell Orkovo.
+
+When a plan runs out during a task, the task waits and says until when. It then
+carries on by itself from the step it was in, as long as Orkovo runs. Steps with
+another AI go on. A chat does not carry on by itself.
+
+### Good to know
 
 - **Google has one account for both sides**, because Antigravity keeps one sign-in
   on a computer.
@@ -303,8 +349,8 @@ which one new chats and new steps start with.
 ## Work and Personal
 
 Every project is on one of two sides, **Work** or **Personal**. You are always in
-one of them and switch with the menu at the top left. Overview, Tasks, Chats and
-the list of projects then show only that side. If something on the other side
+one of them and switch with the menu at the top left. Home, Tasks, Chats and the
+list of projects then show only that side. If something on the other side
 needs you, the menu says so.
 
 Each side has its own settings, with its own factory, limits and
@@ -353,7 +399,7 @@ press a box to see its code.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/map-dark.webp">
-    <img src=".github/readme/map-light.webp" alt="A flow map from the page to the API and the database, with new and changed boxes in colour and the changed code of one box below it" width="100%">
+    <img src=".github/readme/map-light.webp" alt="A task with its flow map: boxes from the shop to the API and the storage, new and changed ones in colour, and the changed code of one box below it" width="100%">
   </picture>
 </p>
 
@@ -410,10 +456,10 @@ Claude Code settings.
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset=".github/readme/task-dark.webp">
-        <img src=".github/readme/task-light.webp" alt="A task in its second review round, with the time each step took" width="100%">
+        <img src=".github/readme/task-light.webp" alt="A finished task: what was wrong before, what it shows now, and a list of things to check" width="100%">
       </picture>
       <br><b>Tasks</b><br>
-      Which step it is in, how long each step took, and what was found.
+      What changed, what to check yourself, and one button when it is good.
     </td>
     <td width="50%" valign="top">
       <picture>
@@ -428,7 +474,7 @@ Claude Code settings.
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset=".github/readme/standards-dark.webp">
-        <img src=".github/readme/standards-light.webp" alt="A table of standards with their kind, tags and the projects that read them" width="100%">
+        <img src=".github/readme/standards-light.webp" alt="A list of standards with their kind, tags and the projects that read them" width="100%">
       </picture>
       <br><b>Standards</b><br>
       Your rules for code, writing and SEO. Build follows them, Review checks them.
@@ -500,7 +546,7 @@ run in the cloud.
 
 <br>
 
-On Overview, press **Ask Claude to clean up storage**. Orkovo measures your home
+In **Settings**, **This computer**, press **Clean up storage**. Orkovo measures your home
 folder, and Claude sees only names, sizes and dates, never what is in a file.
 You choose what goes.
 
@@ -579,9 +625,9 @@ flowchart LR
 | Live view of an Android app | Yes | Yes | Yes |
 | Live view of an iPhone app | Yes, with Xcode | No | No |
 
-- **Tried so far:** macOS, with Claude. The Windows and Linux parts are built and
-  have automatic tests, but have not been used on a real computer yet. OpenAI and
-  Google have only been tried with pretend programs, not with a real account.
+- **Tried so far:** macOS, with Claude. On Windows and Linux the automatic tests
+  pass, but nobody has used Orkovo on a real computer there yet. OpenAI and Google
+  have only been tried with pretend programs, not with a real account.
 - **Screen size:** Orkovo is made for a desktop or laptop screen. There is no
   phone version.
 - **Windows:** a small black window can show for a moment when you log in.
@@ -618,6 +664,11 @@ To check a change:
 node --test server/server.test.mjs
 cd web && npm run build && npm run lint
 ```
+
+GitHub runs the same checks on macOS, Windows and Linux for every change. To publish
+a new version, raise the version in `server/package.json` and push it to `main`. If
+the checks pass, GitHub builds the app for all three and puts the files on the
+[releases page](https://github.com/ChxisB/orkovo/releases).
 
 <details>
 <summary><b>Folders and test settings</b></summary>

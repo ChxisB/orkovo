@@ -1,50 +1,59 @@
 import { useId, useState } from 'react'
-import { SendIcon } from 'lucide-react'
-import { Pick } from '@/components/bits'
+import { AlarmClockIcon } from 'lucide-react'
+import { toast } from 'sonner'
+import { Quiet } from '@/components/bits'
 import { Markdown } from '@/components/markdown'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useStore, type Run, type Task } from '@/lib/api'
+import { cn } from '@/lib/utils'
 
-/** One question from Claude. Quick answers fill the choice; your own words win over them. */
-export function QuestionForm({ task, run }: { task: Task; run: Run }) {
+/** One question. A click on an answer sends it, and the work goes on. `about` says which task it is, where that is not clear. */
+export function QuestionCard({ task, run, about, className }: { task: Task; run: Run; about?: string; className?: string }) {
   const { send } = useStore()
   const id = useId()
-  const [picked, setPicked] = useState('')
-  const [own, setOwn] = useState('')
-  const [busy, setBusy] = useState(false)
   const question = run.question!
-  const answer = own.trim() || picked
-  // Yes or no to one command: there is nothing else Claude could do with an answer.
+  // Yes or no to one command: there is nothing else an AI could do with an answer.
   const fixed = question.kind === 'permission'
+  const [writing, setWriting] = useState(!question.options.length)
+  const [own, setOwn] = useState('')
+  const [busy, setBusy] = useState('')
+  const answer = async (text: string) => {
+    if (!text || busy) return
+    setBusy(text)
+    await send('POST', `/tasks/${task.id}/answer`, { runId: run.id, text })
+    setBusy('')
+  }
+  const snooze = async () => {
+    if (await send('POST', `/tasks/${task.id}/snooze`, { runId: run.id, on: true })) toast('You see it again tomorrow at 9:00.', { action: { label: 'Undo', onClick: () => send('POST', `/tasks/${task.id}/snooze`, { runId: run.id, on: false }) } })
+  }
 
   return (
-    <form
-      onSubmit={async (event) => {
-        event.preventDefault()
-        if (!answer || busy) return
-        setBusy(true)
-        await send('POST', `/tasks/${task.id}/answer`, { runId: run.id, text: answer })
-        setBusy(false)
-      }}
-    >
-      <div className="text-lg leading-7 font-medium wrap-anywhere">{question.text}</div>
-      {question.detail && <pre className="mt-3 max-h-60 overflow-y-auto rounded-lg border bg-muted/55 p-3 font-mono text-[13px] leading-6 wrap-anywhere whitespace-pre-wrap">{question.detail}</pre>}
-      {question.kind === 'problem' && run.found && <div className="mt-3 rounded-lg border bg-muted/55 p-3 text-sm"><Markdown text={run.found} /></div>}
+    <section aria-label={question.text} className={cn('rounded-2xl border bg-card px-2.5 pt-5 pb-2.5', className)}>
+      <div className="px-2.5">
+        <h3 className="text-[17px] leading-6 font-medium text-pretty wrap-anywhere">{question.text}</h3>
+        {about && <a href={`#/tasks/${task.id}`} className="mt-1 block truncate text-[13px] text-muted-foreground hover:text-foreground">{about}</a>}
+        {question.detail && <pre className="mt-3 max-h-60 overflow-y-auto rounded-lg border bg-muted/55 p-3 font-mono text-[13px] leading-6 wrap-anywhere whitespace-pre-wrap">{question.detail}</pre>}
+        {question.kind === 'problem' && run.found && <div className="mt-3 max-h-72 overflow-y-auto rounded-lg border bg-muted/55 p-3 text-sm"><Markdown text={run.found} /></div>}
+      </div>
       {question.options.length > 0 && (
-        <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Quick answers">
-          {question.options.map((option) => <Pick key={option} on={picked === option && !own.trim()} onClick={() => (setPicked(option), setOwn(''))}>{option}</Pick>)}
+        <div role="group" aria-label="Answers" className="mt-3 flex flex-col">
+          {question.options.map((option) => (
+            <button key={option} type="button" disabled={Boolean(busy)} onClick={() => answer(option)} className="flex min-h-11 items-center gap-3 rounded-[10px] px-2.5 py-2 text-left text-sm font-medium outline-none wrap-anywhere hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60">{option}{busy === option && <span className="ml-auto text-[13px] font-normal text-muted-foreground">Sending</span>}</button>
+          ))}
         </div>
       )}
-      <div className="mt-3 flex flex-wrap gap-2">
-        {!fixed && (
-          <div className="min-w-0 flex-1 basis-60">
-            <label htmlFor={id} className="sr-only">Your answer in your own words</label>
-            <Input id={id} value={own} onChange={(event) => setOwn(event.target.value)} placeholder={question.options.length ? 'Or answer in your own words' : 'Answer in your own words'} autoComplete="off" />
-          </div>
-        )}
-        <Button type="submit" disabled={!answer || busy}><SendIcon />Send answer</Button>
+      {writing && !fixed && (
+        <form className="mt-2 flex gap-2 px-2.5" onSubmit={(event) => { event.preventDefault(); answer(own.trim()) }}>
+          <label htmlFor={id} className="sr-only">Your answer in your own words</label>
+          <Input id={id} autoFocus={question.options.length > 0} value={own} onChange={(event) => setOwn(event.target.value)} placeholder="Say it in your own words" autoComplete="off" />
+          <Button type="submit" disabled={!own.trim() || Boolean(busy)}>Answer</Button>
+        </form>
+      )}
+      <div className="mt-1 flex justify-between gap-2">
+        {!fixed && question.options.length > 0 ? <Quiet aria-expanded={writing} onClick={() => setWriting(!writing)}>Something else</Quiet> : <span />}
+        <Quiet onClick={snooze}><AlarmClockIcon />Ask me tomorrow</Quiet>
       </div>
-    </form>
+    </section>
   )
 }
