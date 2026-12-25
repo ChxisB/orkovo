@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, PlusIcon } from 'lucide-react'
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, PlusIcon, SlidersHorizontalIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { AiAccounts } from '@/components/ai'
 import { LineRow, Quiet, SmallHead, StateWord, useClock } from '@/components/bits'
@@ -106,7 +106,7 @@ function NewTask() {
   const project = projects.find(({ id }) => id === chosen) ?? projects[0]
   return (
     <MessageBox
-      key={round} id="home" label="What should we work on?" placeholder="Say it in your own words"
+      key={round} id="home" label="What should we work on?" placeholder="Say it in your own words" project={project}
       left={
         <Select value={project.id} onValueChange={(id) => { setChosen(id); localStorage.setItem('orkovo-project', id) }}>
           <QuietTrigger aria-label="Project"><SelectValue /></QuietTrigger>
@@ -119,7 +119,7 @@ function NewTask() {
             <QuietTrigger aria-label="Kind of work"><SelectValue /></QuietTrigger>
             <SelectContent align="end"><SelectItem value="auto">Any kind of work</SelectItem>{WORKS.map((id) => <SelectItem key={id} value={id}>{WORK[id].name}</SelectItem>)}</SelectContent>
           </Select>
-          <Button asChild variant="ghost" size="icon-sm" title="More choices" className="rounded-[9px] text-muted-foreground"><a href={`#/tasks/new/${project.id}`}><PlusIcon /><span className="sr-only">More choices for this task</span></a></Button>
+          <Button asChild variant="ghost" size="icon-sm" title="More choices" className="rounded-[9px] text-muted-foreground"><a href={`#/tasks/new/${project.id}`}><SlidersHorizontalIcon /><span className="sr-only">More choices for this task</span></a></Button>
         </>
       }
       onSend={async ({ text, files }) => {

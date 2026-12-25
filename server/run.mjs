@@ -61,6 +61,7 @@ export function openBrowser(url) {
 
 // Only files that a program shows. One that runs when it is opened, such as a script, stays closed.
 const SAFE = /\.(md|markdown|txt|csv|rtf|pdf|docx?|xlsx?|pptx?|odt|ods|odp|png|jpe?g|webp)$/i
+export const canOpen = (file) => SAFE.test(file)
 /** Opens a file in the program that this computer uses for it. */
 export function openFile(file) {
   if (!SAFE.test(file)) throw new Error('Orkovo does not open this kind of file. You find it in the project folder.')

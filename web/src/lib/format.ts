@@ -161,11 +161,6 @@ export function ago(iso?: string | null) {
   if (Math.abs(minutes) < 60 * 24) return relative.format(Math.round(minutes / 60), 'hour')
   return relative.format(Math.round(minutes / 60 / 24), 'day')
 }
-/** What someone wrote. The list of added files under it is for the AI (`FILES` in server/transcript.mjs), so people see their names. */
-export function written(all: string) {
-  const [text, list] = all.split('\n\nFiles I added, read them:\n')
-  return { text, ...(list && { files: list.split('\n').map((line) => folderName(line)) }) }
-}
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 export function when(iso?: string | null) {
   if (!iso) return ''

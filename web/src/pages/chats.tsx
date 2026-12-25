@@ -133,7 +133,7 @@ function NewChat({ wanted }: { wanted?: string }) {
       </div>
       <Foot>
         <MessageBox
-          id="new chat" label={`Message ${name}`} placeholder={`Message ${name}`} hint={`Uses your own ${name} plan.`}
+          id="new chat" label={`Message ${name}`} placeholder={`Message ${name}`} hint={`Uses your own ${name} plan.`} project={project}
           left={(
             <Select value={project.id} onValueChange={setChosen}>
               <QuietTrigger aria-label="Project for the new chat"><SelectValue /></QuietTrigger>
@@ -243,7 +243,7 @@ function Conversation({ chat, again }: { chat: OpenChat; again: () => Promise<vo
 
         <Foot>
       <MessageBox
-        id={chat.id} label={`Message ${name}`}
+        id={chat.id} label={`Message ${name}`} project={chat.projectId ? { id: chat.projectId, name: chat.project } : undefined}
         placeholder={chat.question ? `Type your own answer, or tell ${name} something else` : `Message ${name}`}
         hint={(live || chat.state === 'open') && away && !chat.synced && !state.joinChats
           ? <>{live ? `Claude is working in ${where}. When it is done, you can carry on here in a copy.` : `Open in ${where}, so sending from here carries on in a copy.`} <a href="#/settings/computer" className="underline underline-offset-4 hover:text-foreground">Keep one chat instead</a></>

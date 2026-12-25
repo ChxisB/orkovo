@@ -75,6 +75,20 @@ export function showFile(file) {
   }
 }
 
+/** A file the person added to a message, or is about to. Code, logs and web pages show as the text they are, never as a page. */
+export function showAdded(name, data) {
+  const as = SHOWN[path.extname(name).toLowerCase()] ?? 'text'
+  if (as === 'pdf' || as === 'picture') return { name, as }
+  const plain = as !== 'word'
+  if (data.length > 5e6 || (plain && data.includes(0))) return { name, as: 'other' }
+  try {
+    const text = plain ? data.toString('utf8') : docxText(data, true)
+    return { name, as: as === 'page' ? 'text' : as, text: text.slice(0, MOST_TEXT) }
+  } catch {
+    return { name, as: 'other' }
+  }
+}
+
 // `files` come from the page as { name, data }, with the data in base64.
 export async function readFiles(files, types) {
   if (!Array.isArray(files) || !files.length) throw new Error('Choose at least one file.')

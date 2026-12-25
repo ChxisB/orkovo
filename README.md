@@ -64,6 +64,7 @@ the question waits on one page.
 | What if my plan runs out? | The work waits, and [carries on by itself](#when-a-plan-runs-out) when your plan starts again |
 | Can it use my Jira issues? | Yes. They [come in as tasks](#jira), and nothing changes in Jira |
 | Can I say something about a task? | Yes. Write a [comment](#tasks), and the AI working on it reads it |
+| Can I show it a picture, or talk to it? | Yes. [Add pictures and documents, or speak your message](#add-things-to-a-message) |
 | Can it work across projects? | Yes. You choose per project: [look only, or look and change](#look-around) |
 | Where does it run? | macOS, Windows and Linux. [So far it has only been tried on macOS](#which-computers) |
 
@@ -307,6 +308,18 @@ become a plan.
   had already started.
 - If signing in does not work, your company may have switched off this way of
   connecting. An Atlassian admin can allow it.
+
+### Add things to a message
+
+Press **+** in any message box to add pictures or documents, or to name a file of
+the project. You can also paste them. Pictures show large, and documents show
+their type and name. Click one to open it, and use the arrows to go through the
+others.
+
+Press the microphone to speak your message. The words land in the box, so you can
+check them before you send. Your computer turns the sound into text, and may send
+it to Apple or Microsoft to do that. The button only shows where the computer can
+do this.
 
 ## Claude, OpenAI and Google
 
@@ -627,10 +640,12 @@ flowchart LR
 | Live view of a website, API or document | Yes | Yes | Yes |
 | Live view of an Android app | Yes | Yes | Yes |
 | Live view of an iPhone app | Yes, with Xcode | No | No |
+| Speak your message | Yes | Where Windows offers it | No |
 
 - **Tried so far:** macOS, with Claude. On Windows and Linux the automatic tests
   pass, but nobody has used Orkovo on a real computer there yet. OpenAI and Google
-  have only been tried with pretend programs, not with a real account.
+  have only been tried with pretend programs, not with a real account. Speaking a
+  message has not been tried with a real voice yet.
 - **Screen size:** Orkovo is made for a desktop or laptop screen. There is no
   phone version.
 - **Windows:** a small black window can show for a moment when you log in.

@@ -3,8 +3,8 @@ import { ChevronRightIcon, FileIcon, Maximize2Icon, Minimize2Icon, PanelRightIco
 import { Tab } from '@/components/bits'
 import { Added } from '@/components/code'
 import { Button } from '@/components/ui/button'
-import { Pictures, WithLinks } from '@/components/viewer'
-import type { ChatPicture } from '@/lib/api'
+import { Documents, Pictures, WithLinks } from '@/components/viewer'
+import type { ChatFile, ChatPicture } from '@/lib/api'
 import { plural } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -89,13 +89,14 @@ export const Top = ({ children }: { children: ReactNode }) => <div className={cn
 
 const LONG = 1500
 /** What the person said. */
-export function Mine({ text, files, pictures, under, children }: { text: string; files?: string[]; pictures?: ChatPicture[]; under?: ReactNode; /** Above the words. */ children?: ReactNode }) {
+export function Mine({ text, files, pictures, documents, under, children }: { text: string; files?: string[]; pictures?: ChatPicture[]; documents?: ChatFile[]; under?: ReactNode; /** Above the words. */ children?: ReactNode }) {
   const [all, setAll] = useState(text.length <= LONG)
   return (
     // The pictures and links from here to the next one of these belong together.
     <div data-mine className="flex flex-col items-end gap-1">
       {children}
-      {pictures && <Pictures items={pictures} className={pictures.length > 1 ? 'max-w-[82%]' : 'max-w-[82%] justify-end'} />}
+      {pictures && <Pictures large items={pictures} className={pictures.length > 1 ? 'max-w-[min(82%,400px)]' : 'max-w-[82%] justify-end'} />}
+      {documents && <Documents items={documents} className={documents.length > 1 ? 'max-w-[min(82%,400px)]' : 'max-w-[min(82%,240px)]'} />}
       <div hidden={!text && !files} className="max-w-[82%] rounded-2xl rounded-br-[5px] bg-muted px-[15px] py-2.5 text-sm leading-6">
         <p className="wrap-anywhere whitespace-pre-wrap"><span className="sr-only">You: </span><WithLinks text={all ? text : `${text.slice(0, LONG).trimEnd()}…`} /></p>
         {!all && <button type="button" className="mt-1 text-[13px] font-medium underline underline-offset-4" onClick={() => setAll(true)}>Show all of it</button>}

@@ -6,7 +6,8 @@ import path from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { HOME, SPACES, claudeDir, readServer, saveServer } from './home.mjs'
 import { EFFORTS, LEVELS, MODELS, MORE_STEPS, OWN, PROVIDERS, WORK_STEPS, accountOf, accountsInUse, cleanFactory, cleanTags, factoryFor, firstLevel, getConfig, getTask, line, listTasks, load, newId, overrideFactory, readLog, saveConfig, savedChanges } from './store.mjs'
-import { knownFolders, pickFolder, projectContext, readContextFile, userAgents, watchProject } from './project.mjs'
+import { knownFolders, pickFolder, projectContext, projectFiles, readContextFile, userAgents, watchProject } from './project.mjs'
+import { addedFile } from './transcript.mjs'
 import { addSchedule, changeSchedule, getCloud, getSchedules, removeSchedule, runDue, syncCloud } from './schedules.mjs'
 import { artifactPage, listArtifacts, scanArtifacts } from './artifacts.mjs'
 import { syncArtifacts, syncProgress } from './previews.mjs'
@@ -14,8 +15,8 @@ import { listNotes, machine, noteFolders, notesFolder, notify, obsidianVaults } 
 import { createFactory } from './factory.mjs'
 import { createChats } from './chats.mjs'
 import { linkCopy, openLink } from './links.mjs'
-import { showFile } from './reading.mjs'
-import { openFile } from './run.mjs'
+import { showAdded, showFile } from './reading.mjs'
+import { canOpen, openFile } from './run.mjs'
 import { STANDARD_KINDS, addStandards, changeStandard, getStandards, readStandards, removeStandard } from './standards.mjs'
 import { cleanDesign, getDesigns, readDesign, moveDesign, removeDesign, saveDesign, syncDesigns } from './designs.mjs'
 import { clearRows, lookForSpace, openTrash, storage, trashName } from './storage.mjs'
@@ -245,6 +246,7 @@ const routes = {
     const project = projectOf({ projects }, id)
     return { ...(await projectContext(project.path)), notes: listNotes(notesFolder(obsidian, project)), noteFolders: obsidian.on ? noteFolders(obsidian.vault) : [] }
   },
+  'GET /api/projects/:id/files': ({ id, query }) => projectFiles(projectOf(getConfig(), id).path, query.get('q')),
   'GET /api/projects/:id/file': ({ id, query }) => ({ text: readContextFile(projectOf(getConfig(), id).path, query.get('path')) }),
 
   'PATCH /api/settings': ({ body }) =>
@@ -296,6 +298,13 @@ const routes = {
   // The document that a task made, and the other files.
   'GET /api/tasks/:id/files/:at': ({ id, at }) => showFile(factory.file(id, at)),
   'POST /api/tasks/:id/files/:at/open': ({ id, at }) => openFile(factory.file(id, at)),
+  // What the person added to a message, to read in the viewer. A file that is not sent yet comes along.
+  'GET /api/added': ({ query }) => {
+    const file = addedFile(query.get('at'))
+    return { ...showAdded(path.basename(file), fs.readFileSync(file)), opens: canOpen(file) }
+  },
+  'POST /api/added/open': ({ body }) => openFile(addedFile(body.at)),
+  'POST /api/preview': ({ body }) => showAdded(path.basename(String(body.name)), Buffer.from(String(body.data ?? ''), 'base64')),
   'DELETE /api/tasks/:id': ({ id }) => {
     const { jira, projectId } = getTask(id) ?? {}
     factory.remove(id)
@@ -359,7 +368,7 @@ const json = (response, status, value) => send(response, status, JSON.stringify(
 const same = (given) => given?.length === key.length && timingSafeEqual(Buffer.from(given), Buffer.from(key))
 
 // Files come in as base64, so reading them needs more room than anything else.
-const READS_FILES = /^\/api\/(standards\/read|designs\/read|chats(\/[\w-]+\/send)?|tasks(\/[\w-]+\/comment)?)$/
+const READS_FILES = /^\/api\/(preview|standards\/read|designs\/read|chats(\/[\w-]+\/send)?|tasks(\/[\w-]+\/comment)?)$/
 async function readBody(request, most) {
   let text = ''
   request.setEncoding('utf8') // so a letter split over two chunks stays whole
@@ -444,6 +453,9 @@ const server = http.createServer(async (request, response) => {
       // A line of a chat never changes.
       return picture ? send(response, 200, picture.data, { 'Content-Type': picture.type, 'Cache-Control': 'private, max-age=31536000, immutable' }) : send(response, 404, 'That picture is gone.')
     }
+    // Only a PDF is fetched by itself. Anything else the person added could be a page with scripts.
+    const pdf = url.pathname.match(/^\/added\/(.+\.pdf)$/i)?.[1]
+    if (pdf) return send(response, 200, fs.readFileSync(addedFile(decodeURIComponent(pdf))), { 'Content-Type': 'application/pdf', 'Cache-Control': 'private, max-age=31536000, immutable' })
     const [, made, which] = url.pathname.match(/^\/file\/([\w-]+)\/(\d+)$/) ?? []
     if (made) {
       const file = factory.file(made, which)

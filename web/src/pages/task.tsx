@@ -21,7 +21,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/select'
 import { go, useRead, useStore, withSteps, type ChangedFile, type FullTask, type Task } from '@/lib/api'
-import { aiOf, chatOf, clock, isSnoozed, questionsOf, roundOf, statusOf, stepName, stepState, written } from '@/lib/format'
+import { aiOf, chatOf, clock, isSnoozed, questionsOf, roundOf, statusOf, stepName, stepState } from '@/lib/format'
+import { written } from '@/lib/written'
 import { cn } from '@/lib/utils'
 
 export default function TaskPage({ id, tab = '' }: { id: string; tab?: string }) {
@@ -95,7 +96,7 @@ function Open({ task, tab }: { task: Task; tab: string }) {
         {task.status !== 'dismissed' && task.kind === 'task' && (
           <Foot>
             <MessageBox
-              key={box} id={boxId} focus={box > 0} label={finished ? 'Ask a question, or ask for a change' : 'Say something about this task'} placeholder={finished ? 'Ask a question, or ask for a change' : 'Say something about this task'}
+              key={box} id={boxId} project={{ id: task.projectId, name: projectName(task.projectId) }} focus={box > 0} label={finished ? 'Ask a question, or ask for a change' : 'Say something about this task'} placeholder={finished ? 'Ask a question, or ask for a change' : 'Say something about this task'}
               hint={target === NOW ? whenRead(task) : `${aiOf(task, target)} reads it when the task gets to ${stepName(task, target)}.`}
               right={later.length > 0 && (
                 <Select value={target} onValueChange={setStep}>

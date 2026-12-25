@@ -77,7 +77,7 @@ const { fakeJira } = await import('./fake-jira.mjs')
 const { fromCron, nextRun } = await import('./schedules.mjs')
 const { artifactsFrom, listArtifacts, remember } = await import('./artifacts.mjs')
 const { draw, filesFrom } = await import('./previews.mjs')
-const { describeReadme, watchProject } = await import('./project.mjs')
+const { describeReadme, projectFiles, watchProject } = await import('./project.mjs')
 const { findClaude, runClaude } = await import('./claude.mjs')
 const { parseDiff } = await import('./changes.mjs')
 const { notesFolder } = await import('./machine.mjs')
@@ -86,6 +86,7 @@ const { joinsChats, setJoinChats } = await import('./hooks.mjs')
 const { docxText, showFile } = await import('./reading.mjs')
 const { addStandards, changeStandard, getStandards, readStandards, removeStandard, standardsFor } = await import('./standards.mjs')
 const { createChats } = await import('./chats.mjs')
+const { written } = await import('../web/src/lib/written.ts')
 const { linkCopy, openLink } = await import('./links.mjs')
 const { itemsOf, pageRows, pageStart, rowsSince } = await import('./transcript.mjs')
 const { WAITING, fromPerson, saveServer } = await import('./home.mjs')
@@ -1412,7 +1413,7 @@ test('pictures and links are in the chat, and a picture is still there when its 
     return [type, data.toString().slice(0, 5)]
   }
   assert.deepEqual([first.text, first.files, first.pictures.map(get)], ['Like thís', undefined, [['image/png', 'mine']]])
-  assert.deepEqual([second.text, second.files, second.pictures.map(get)], ['And this', ['list.csv'], [['image/png', 'added']]])
+  assert.deepEqual([second.text, second.documents, second.pictures.map(get)], ['And this', [{ src: '/added/x1/list.csv', name: 'list.csv' }], [['image/png', 'added']]])
   assert.deepEqual(steps.pictures.map((item) => [item.name, ...get(item)]), [['a.png', 'image/png', 'aaaaa'], ['Screenshot', 'image/png', 'b'], ['Screenshot', 'image/jpeg', 'c']])
   assert.deepEqual(steps.links, [{ url: 'https://shop.example/' }, { url: 'https://two.example/', title: 'Two' }, { url: 'https://one.example/', title: 'One' }])
 
@@ -2506,4 +2507,55 @@ test('an AI gets the nearest effort it has', () => {
   assert.deepEqual([store.nearest('ultra'), store.nearest('high', [])], ['max', 'high'])
   const models = [{ id: 'a', efforts: ['low'] }, { id: 'b', main: true, efforts: ['high'] }]
   assert.deepEqual([store.effortsOf(models, 'a'), store.effortsOf(models, ''), store.effortsOf(models, 'c'), store.effortsOf([models[0]], '')], [['low'], ['high'], [], ['low']])
+})
+
+test('files added to a message are shown in the viewer, and nothing outside their folder is', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'orkovo-added-'))
+  const dir = path.join(home, 'files', 'ab12')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'a b.log'), 'hello')
+  fs.writeFileSync(path.join(dir, 'page.html'), '<script>x</script>')
+  fs.writeFileSync(path.join(dir, 'plan.pdf'), '%PDF-1.4')
+  fs.writeFileSync(path.join(dir, 'sum.xlsx'), Buffer.from([80, 75, 0, 1]))
+  fs.writeFileSync(path.join(home, 'secret.pdf'), 'no')
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, 'index.mjs')], { env: { ...process.env, ORKOVO_HOME: home, ORKOVO_PORT: '47913', ORKOVO_NO_SCAN: '1' }, stdio: 'ignore' })
+  try {
+    await answering(47913)
+    const { key } = JSON.parse(fs.readFileSync(path.join(home, 'server.json')))
+    const ask = (where, body, headers = { Cookie: `orkovo_47913=${key}` }) => fetch(`http://127.0.0.1:47913${where}`, { method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body) })
+    const shown = async (name) => (await ask(`/api/added?at=${encodeURIComponent(`ab12/${name}`)}`)).json()
+    const log = await shown('a b.log')
+    assert.deepEqual([log.as, log.text, log.opens], ['text', 'hello', false])
+    assert.deepEqual([(await shown('page.html')).as, (await shown('sum.xlsx')).as], ['text', 'other'])
+    const pdf = await ask('/added/ab12/plan.pdf')
+    assert.deepEqual([pdf.status, pdf.headers.get('content-type'), await pdf.text()], [200, 'application/pdf', '%PDF-1.4'])
+    for (const where of ['/added/..%2Fsecret.pdf', '/added/ab12/..%2F..%2Fsecret.pdf', '/api/added?at=..%2Fsecret.pdf', '/api/added?at=ab12', '/added/ab12/page.html'])
+      assert.ok((await ask(where)).status >= 400, where)
+    assert.equal((await ask('/added/ab12/plan.pdf', null, {})).status, 401)
+    const preview = await (await ask('/api/preview', { name: 'x.md', data: Buffer.from('# Hi').toString('base64') })).json()
+    assert.deepEqual([preview.as, preview.text], ['markdown', '# Hi'])
+  } finally {
+    child.kill()
+    await until(() => gone(child.pid))
+  }
+})
+
+test('a project gives the names of its files, to say which one a message is about', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orkovo-names-'))
+  for (const name of ['docs/Plan.md', 'src/app.js', 'node_modules/x/plan.js', '.env']) {
+    fs.mkdirSync(path.join(dir, path.dirname(name)), { recursive: true })
+    fs.writeFileSync(path.join(dir, name), '')
+  }
+  assert.deepEqual((await projectFiles(dir, 'plan')).files, ['docs/Plan.md'])
+  assert.equal((await projectFiles(dir)).files.length, 2)
+})
+
+test('what a person wrote is split from the files they added', () => {
+  const found = written(['Look', '', 'Files I added, read them:', '- /home/a/.orkovo/files/ab12/shop 1.PNG', '- C:\\Users\\a\\.orkovo\\files\\ab12\\plan #2.pdf', '- /elsewhere/notes.txt'].join('\n'))
+  assert.deepEqual(found, {
+    text: 'Look', files: ['notes.txt'],
+    pictures: [{ name: 'shop 1.PNG', src: '/picture/added/ab12/shop%201.PNG' }], documents: [{ name: 'plan #2.pdf', src: '/added/ab12/plan%20%232.pdf' }],
+  })
+  assert.equal(written('Files I added, read them:\n- /h/files/ab12/a.md').text, '', 'a comment with only files')
+  assert.deepEqual(written('No files'), { text: 'No files' })
 })

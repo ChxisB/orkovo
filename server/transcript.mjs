@@ -59,11 +59,20 @@ export function pictureAt(target, offset, number) {
 }
 
 const typeOf = (name) => Object.keys(PICTURE).find((type) => new RegExp(`\\.${PICTURE[type]}$`, 'i').test(name))
-/** What the person added to a message: the pictures to show, and the names of the other files. */
+/** What the person added to a message: the pictures to show, the other files to open, and the names of files that are somewhere else. */
 export function addedFrom(paths) {
-  const pictures = paths.filter((item) => item.startsWith(ADDED) && typeOf(item)).map((item) => ({ src: `/picture/added/${path.relative(ADDED, item).split(path.sep).map(encodeURIComponent).join('/')}`, name: path.basename(item) }))
-  const files = paths.filter((item) => !(item.startsWith(ADDED) && typeOf(item))).map((item) => path.basename(item))
-  return { ...(files.length && { files }), ...(pictures.length && { pictures }) }
+  const kept = (start, item) => ({ src: `${start}/${path.relative(ADDED, item).split(path.sep).map(encodeURIComponent).join('/')}`, name: path.basename(item) })
+  const mine = paths.filter((item) => item.startsWith(ADDED))
+  const pictures = mine.filter(typeOf).map((item) => kept('/picture/added', item))
+  const documents = mine.filter((item) => !typeOf(item)).map((item) => kept('/added', item))
+  const files = paths.filter((item) => !item.startsWith(ADDED)).map((item) => path.basename(item))
+  return { ...(files.length && { files }), ...(documents.length && { documents }), ...(pictures.length && { pictures }) }
+}
+/** Where a file is that the person added, by `<folder>/<name>`. Nothing outside that folder. */
+export function addedFile(name) {
+  const target = path.join(ADDED, String(name))
+  if (!target.startsWith(ADDED) || !fs.statSync(target, { throwIfNoEntry: false })?.isFile()) throw new Error('That file is gone.')
+  return target
 }
 export function addedPicture(name) {
   const target = path.join(ADDED, name)
@@ -151,10 +160,11 @@ function take(event, rows, steps, place) {
     const added = addedFrom(files.split('\n').filter(Boolean).map((line) => line.slice(2)))
     // Not what is inside a tool_result: that belongs to its step.
     const own = (type) => (Array.isArray(content) ? content.filter((part) => part.type === type) : [])
-    const documents = own('document').length
-    const names = [...(added.files ?? []), ...(documents ? [count(documents, 'file')] : [])]
+    const inside = own('document').length
+    const names = [...(added.files ?? []), ...(inside ? [count(inside, 'file')] : [])]
     const pictures = [...(added.pictures ?? []), ...picturesOf(own('image'), 'Picture')]
-    if (text || names.length || pictures.length) rows.push({ kind: 'me', at, text, ...(names.length && { files: names }), ...(pictures.length && { pictures }), ...more })
+    const { documents } = added
+    if (text || names.length || documents || pictures.length) rows.push({ kind: 'me', at, text, ...(names.length && { files: names }), ...(documents && { documents }), ...(pictures.length && { pictures }), ...more })
   }
   const note = (text, more) => rows.push({ kind: 'note', at, text, ...more })
   // What the person wrote on the Chats page reached Claude through message.mjs.

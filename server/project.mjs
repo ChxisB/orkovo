@@ -23,6 +23,28 @@ const list = (dir) => {
   }
 }
 
+// Without Git: everything but hidden things and packages, and not without end.
+function walk(dir, most = 20_000) {
+  const found = []
+  const left = ['']
+  for (let at = 0; at < left.length && found.length < most; at++) {
+    for (const entry of list(path.join(dir, left[at]))) {
+      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
+      const name = left[at] ? `${left[at]}/${entry.name}` : entry.name
+      if (entry.isDirectory()) left.push(name)
+      else found.push(name)
+    }
+  }
+  return found
+}
+/** Files of a project whose path holds these letters, to name one in a message. */
+export async function projectFiles(dir, query) {
+  const known = isRepo(dir) && (await git(dir, 'ls-files', '--cached', '--others', '--exclude-standard', '-z').catch(() => null))
+  const all = typeof known === 'string' ? known.split('\0').filter(Boolean) : walk(dir)
+  const wanted = String(query ?? '').toLowerCase()
+  return { files: all.filter((name) => name.toLowerCase().includes(wanted)).slice(0, 50) }
+}
+
 export function isRepo(dir) {
   for (let at = dir; ; at = path.dirname(at)) {
     if (fs.existsSync(path.join(at, '.git'))) return true

@@ -104,9 +104,10 @@ export type FullTask = Omit<Task, 'comments'> & { details: string; plan: string;
 export type ChatState = 'ask' | 'work' | 'open' | 'done' | 'stop'
 export type Chat = { id: string; title: string; projectId: string; project: string; where: string; state: ChatState; at: string; synced?: boolean; /** When that is not Claude. */ provider?: Provider; task?: { id: string; title: string } }
 export type ChatPicture = { src: string; name: string }
+export type ChatFile = ChatPicture
 export type ChatLink = { url: string; title?: string }
 export type ChatItem =
-  | { kind: 'me'; at: string; text: string; files?: string[]; pictures?: ChatPicture[]; read?: boolean }
+  | { kind: 'me'; at: string; text: string; files?: string[]; documents?: ChatFile[]; pictures?: ChatPicture[]; read?: boolean }
   | { kind: 'claude'; at: string; text: string }
   | { kind: 'note'; text: string; bad?: boolean }
   | { kind: 'steps'; at: string; text: string; list: { text: string; failed?: boolean }[]; pictures?: ChatPicture[]; links?: ChatLink[]; changes: { file: string; lines: { text: string; line?: number; kind?: 'same' | 'added' | 'removed' | 'gap' }[] }[] }
@@ -114,7 +115,7 @@ export type ChatQuestion = { id: string; kind: string; text: string; about?: str
 /** `text` is what Claude is writing now. `waiting` are messages it has not read, and never will when they are `lost`. */
 export type OpenChat = Chat & {
   version: string; from: number; items: ChatItem[]; doing: string; text: string; question: ChatQuestion | null
-  waiting: { text: string; files?: string[]; pictures?: ChatPicture[]; lost?: boolean }[]; problem: string
+  waiting: { text: string; files?: string[]; documents?: ChatFile[]; pictures?: ChatPicture[]; lost?: boolean }[]; problem: string
 }
 
 export type Schedule = { id: string; title: string; kind: 'remind' | 'task'; projectId: string; on: boolean; repeat: boolean; days?: number[]; time?: string; at?: string; next: string | null; last?: string | null }

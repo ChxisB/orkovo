@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type MouseEvent, type ReactNode } from 'react'
 import { CheckIcon, ChevronRightIcon, MinusIcon, XIcon } from 'lucide-react'
 import { Fold, LineRow, Quiet } from '@/components/bits'
 import { Place, reading } from '@/components/comments'
@@ -6,9 +6,10 @@ import { Markdown } from '@/components/markdown'
 import { QuestionCard } from '@/components/question'
 import { Did, FilesRow, Mine, NowLine, Trouble } from '@/components/story'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Viewer, type Shown } from '@/components/viewer'
+import { thingsAt, Viewer, type Shown } from '@/components/viewer'
 import { useRead, useStore, type ChangedFile, type Comment, type FullTask, type Result, type Run, type Task } from '@/lib/api'
-import { aiName, aiOf, busyRuns, clock, duration, limitOf, plural, questionsOf, sentBack, stepName, workedMs, written } from '@/lib/format'
+import { aiName, aiOf, busyRuns, clock, duration, limitOf, plural, questionsOf, sentBack, stepName, workedMs } from '@/lib/format'
+import { written } from '@/lib/written'
 
 /** Everything that was said and done, oldest first. */
 export function Told({ task, full }: { task: Task; full?: FullTask | null }) {
@@ -19,16 +20,24 @@ export function Told({ task, full }: { task: Task; full?: FullTask | null }) {
     ...runs.map((run) => ({ at: run.startedAt!, run })),
     ...(full?.comments ?? []).map((comment) => ({ at: comment.at, comment })),
   ].sort((a, b) => a.at.localeCompare(b.at))
+  // Pictures and files open here. Links go where links go.
+  const openMedia = (event: MouseEvent<HTMLElement>) => {
+    const found = thingsAt(event)
+    if (found && found.things[found.at]?.kind !== 'link') setOpen(found)
+  }
+  // A one line request is only in the title: the details then hold nothing but the files added to it.
+  const asked = written(full?.details || task.title)
+  const added = [...(asked.pictures ?? []), ...(asked.documents ?? [])]
   return (
-    <>
-      <Mine {...written(full?.details || task.title)} />
+    <div className="contents" onClick={openMedia}>
+      <Mine {...asked} text={asked.text || (added.some(({ name }) => name === task.title) ? '' : task.title)} />
       {items.map(({ run, comment }) => {
         if (run) return <Ran key={run.id} task={task} run={run} name={run.answered ? 'Answer' : [stepName(task, run.step), looped.has(run.step) && `round ${run.round + 1}`, runs.some((other) => other !== run && other.step === run.step && other.round === run.round) && run.title].filter(Boolean).join(', ')} />
         if (!comment!.from) return <Mine key={comment!.id} {...written(comment!.text)} under={reading(task, comment!)}>{comment!.about && <Place task={task} about={comment!.about} onOpen={setOpen} />}</Mine>
         return <div key={comment!.id}><span className="sr-only">{aiName(comment!.from)}: </span><Markdown text={comment!.text} /></div>
       })}
       <Viewer shown={open} onChange={setOpen} />
-    </>
+    </div>
   )
 }
 
