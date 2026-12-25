@@ -44,11 +44,11 @@ const TOOLS = {
     file: text('Only for a document: its path from the project folder.'),
     checks: { type: 'array', maxItems: 12, items: { type: 'object', properties: { title: text('Three to six words, such as "Two people, one table".'), about: text('One short sentence: what you do and what should happen.') }, required: ['title'] } },
   }, ['kind', 'name', 'checks']),
-  open: tool('open', 'Opens a website in the live view, or an app on a test phone. You start or build it yourself first. The first start of a phone takes a minute.', {
+  open: tool('open', 'Opens a website in the live view, an app on a test phone, or a Flutter app in a window on this computer. You start or build it yourself first. The first start of a phone takes a minute.', {
     address: text('For a website: the full address on this computer, such as http://localhost:5173/bookings.'),
     size: text('For a website.', { enum: Object.keys(SIZES) }),
-    phone: text('For an app.', { enum: ['android', 'iphone'] }),
-    app: text('For an app: the full path of the .apk file, or of the .app folder that was built for the iPhone simulator.'),
+    phone: text('For an app. "desktop" is a Flutter app in a window on this computer.', { enum: ['android', 'iphone', 'desktop'] }),
+    app: text('For an app: the full path of the .apk file, of the .app folder that was built for the iPhone simulator, or for "desktop" of the built Flutter app in the project folder.'),
   }),
   look: tool('look', 'What the live view shows now: a picture, the parts you can use with their numbers, and what went wrong since the last look.', {
     picture: { type: 'boolean', description: 'false leaves the picture out, when the text is enough.' },
@@ -117,7 +117,8 @@ export function createLive({ update, changed }) {
   const sessions = new Map() // task id -> what is open for it now
   const tokens = new Map() // the secret end of an address -> the session of the run that got it
 
-  // A session has a window for each thing that is open: a website, an Android phone, an iPhone. The AI works in the one it opened last.
+  // A session has a window for each thing that is open: a website, an Android phone, an iPhone, an app on this computer.
+  // The AI works in the one it opened last.
   const viewOf = (session, key) => session?.windows[key ?? session.on]?.view
 
   // ---- pictures ---------------------------------------------------------------
@@ -181,7 +182,7 @@ export function createLive({ update, changed }) {
   }
   const free = (session) => (session.held ? new Promise((go) => session.gates.push(go)) : undefined)
 
-  async function show(session, { address, size, phone, app }) {
+  async function show(session, { address, size, phone, app }, folder = session.cwd) {
     const key = phone ?? 'website'
     if (!session.windows[key]) {
       const window = { waiting: [], seen: Date.now() }
@@ -208,7 +209,7 @@ export function createLive({ update, changed }) {
     const { view } = session.windows[key]
     session.on = key
     try {
-      if (phone) return await view.install(app)
+      if (phone) return await view.install(app, folder)
       if (size && view.size !== size) await view.resize(size)
       await view.go(address)
     } catch (error) {
@@ -468,10 +469,11 @@ export function createLive({ update, changed }) {
         const mine = sessionFor(taskId)
         if (mine.ai && !mine.taken) throw new Error('Take over first.')
         const again = tryOf(task, body.try)
-        const to = { size: SIZES[body.size] ? body.size : undefined, ...(body.phone ? { phone: body.phone === 'iphone' ? 'iphone' : 'android', app: again?.apps?.[body.phone] } : { address: String(body.address ?? again?.address ?? '') }) }
+        const to = { size: SIZES[body.size] ? body.size : undefined, ...(body.phone ? { phone: ['iphone', 'desktop'].includes(body.phone) ? body.phone : 'android', app: again?.apps?.[body.phone] } : { address: String(body.address ?? again?.address ?? '') }) }
         if (to.address !== undefined && !/^[a-z]+:\/\//i.test(to.address)) to.address = `http://${to.address}`
         try {
-          await show(mine, to)
+          // The step may be long over, so the folder is the one the task works in.
+          await show(mine, to, task.worktree?.path ?? getConfig().projects.find((item) => item.id === task.projectId)?.path)
         } finally {
           if (!mine.ai && !mine.on) sessions.delete(taskId)
         }

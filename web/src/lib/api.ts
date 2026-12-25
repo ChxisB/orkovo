@@ -45,6 +45,7 @@ export type Run = {
   summary: string; error: string; found?: string; denied?: string[]; question: Question | null; needs?: string[]
   /** The plan ran out: it goes on by itself then. */ limit?: string; /** The person wants to be asked again then. */ snooze?: string
   projectId?: string; childId?: string; sessionId?: string; /** Where the chat of another AI is kept. */ chat?: string; activity: string
+  /** What a test found. */ problems?: { title: string; did: string; got: string; should: string }[]
 }
 export type MapNode = { id: string; lane: string; label: string; detail?: string; file?: string; line?: number; code?: string; plannedCode?: string; change: 'same' | 'added' | 'changed' | 'removed' }
 export type FlowMap = { lanes: string[]; nodes: MapNode[]; edges: { from: string; to: string; label?: string; change?: string }[] }
@@ -57,6 +58,7 @@ export type Task = {
   jira?: { id: string; key: string; url: string; status: string }; /** Why it was dismissed without the person. */ gone?: string
   /** How many there are. */ comments: number
   /** Code when it is missing. */ work?: Work
+  /** It only tries the app or website as a person would, and changes nothing. */ tryOut?: boolean
   /** What it wrote: a path in the project folder, or the address of a page. */ files?: string[]; sources?: Source[]
   /** What is open to look at now. */ live?: Live; /** An AI tries it out at this moment. */ trying?: boolean
   /** Finished, and the person did not look at it yet. */ ready?: boolean; /** The last thing said was a question, and it got an answer. */ answered?: boolean; /** What came out of it, in plain words. */ result?: Result
@@ -75,16 +77,18 @@ export type Comment = { id: string; from?: Provider; step: string; text: string;
 export type About = { name: string; at: string; words?: string; step?: string; place?: { x: number; y: number }; shot?: string; shape?: [number, number] }
 
 export type Phone = 'android' | 'iphone'
+/** Where an app runs while it is tried: a test phone, or a window on this computer. */
+export type AppOn = Phone | 'desktop'
 export type Size = 'computer' | 'tablet' | 'phone'
 /** What is open: a real browser or a test phone. `hands`: it can be touched from here. */
-export type LiveWindow = { key: 'website' | Phone; url: string; size: Size; shape: [number, number]; hands: boolean }
+export type LiveWindow = { key: 'website' | AppOn; url: string; size: Size; shape: [number, number]; hands: boolean }
 /** `ai`: a step works in it now. `held`: it waits, because the person paused it or took over. */
 export type Live = { ai: boolean; paused: boolean; taken: boolean; on: string; opening?: LiveWindow['key']; open: LiveWindow[] }
 export type CheckState = 'wait' | 'now' | 'pass' | 'problem'
 /** `place` is where the problem is, in shares of the picture. `words` is where it is in a document. */
 export type Check = {
   id: string; title: string; about: string; status: CheckState; note?: string; at?: string
-  shot?: true; shape?: [number, number]; view?: Size | Phone; place?: { x: number; y: number; w: number; h: number }; words?: string
+  shot?: true; shape?: [number, number]; view?: Size | AppOn; place?: { x: number; y: number; w: number; h: number }; words?: string
 }
 export type CallAnswer = {
   status: CheckState; got?: number; ms?: number; answer?: string; why?: string
@@ -96,7 +100,7 @@ export type Fact = Omit<Source, 'step' | 'round'> & { status: 'wait' | 'match' |
 /** One time that an AI tried out what was made. */
 export type Try = {
   id: string; run: string; step: string; round: number; by?: Provider; at: string; endedAt?: string; name: string
-  kind: 'website' | 'app' | 'document' | 'api'; address?: string; apps?: Partial<Record<Phone, string>>; file?: string
+  kind: 'website' | 'app' | 'document' | 'api'; address?: string; apps?: Partial<Record<AppOn, string>>; file?: string
   checks?: Check[]; people?: { id: string; name: string; role: string }[]; steps?: CallStep[]; facts?: Fact[]
 }
 export type FullTask = Omit<Task, 'comments'> & { details: string; plan: string; map: FlowMap | null; comments?: Comment[]; tries?: Try[] }

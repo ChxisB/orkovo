@@ -160,7 +160,7 @@ function changesOf(items: ChatItem[]): DiffFile[] {
 const sums = (lines: { kind?: string }[], before = { added: 0, removed: 0 }) => ({ added: before.added + lines.filter((line) => line.kind === 'added').length, removed: before.removed + lines.filter((line) => line.kind === 'removed').length })
 
 function Conversation({ chat, again }: { chat: OpenChat; again: () => Promise<void> }) {
-  const { state } = useStore()
+  const { state, send } = useStore()
   const [older, setOlder] = useState<{ from: number; items: ChatItem[] }>()
   const [busy, setBusy] = useState(false)
   const [shown, setShown] = useState<Shown | null>(null)
@@ -255,6 +255,7 @@ function Conversation({ chat, again }: { chat: OpenChat; again: () => Promise<vo
           ? <>{live ? `Claude is working in ${where}. When it is done, you can carry on here in a copy.` : `Open in ${where}, so sending from here carries on in a copy.`} <a href="#/settings/computer" className="underline underline-offset-4 hover:text-foreground">Keep one chat instead</a></>
           : live ? `${away ? `Open in ${where}. ` : ''}${name} reads your message ${nextRead}.` : chat.state === 'open' ? (chat.synced ? `Open in ${where}. Your message goes into the same chat.` : `Open in ${where} since before you let Orkovo write there, so sending from here carries on in a copy. Reopen it there to keep one chat.`) : chat.state === 'stop' ? 'Stopped. Send a message to carry on.' : modes ? undefined : 'Send a message to carry on with this chat.'}
         onSend={async (message) => {
+          if (message.mode === 'test') return begin(message, { project: chat.projectId, send })
           if (message.mode !== 'factory') return post('send', { ...message, work: guessWork(message.text) ?? 'code', question: chat.question?.id })
           const { id } = await toFactory(message)
           go(`/tasks/${id}`)

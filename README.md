@@ -56,9 +56,10 @@ the question waits on one page.
 | What does it cost? | Work counts towards [your own plan](#how-it-works). No API key is asked for or used |
 | Where is my data? | On your computer, in [`~/.orkovo`](#how-it-works) |
 | Can I change how the work is done? | Yes. [Add, change and repeat steps](#the-factory), for every project or for one |
-| Can I watch it try out the work? | Yes. The [live view](#live-view) shows the website, phone app, API or document while it is checked, and you can take over |
+| Can I watch it try out the work? | Yes. The [live view](#live-view) shows the website, app, API or document while it is checked, and you can take over |
 | Can I keep work and my own projects apart? | Yes. [Work and Personal each have their own](#work-and-personal) accounts and settings, and share none |
-| Can I just ask something? | Yes. [Press Tab for Normal or Factory](#normal-and-factory) |
+| Can I just ask something? | Yes. [Press Tab for Normal](#normal-factory-and-test) |
+| Can it test my app like a person would? | Yes. [Press Tab for Test](#normal-factory-and-test), say what to try, and it shows what it found |
 | Can I see a change before it is built? | Yes. A [flow map](#flow-maps) shows how it works now and how it will work |
 | Can I see and steer my chats? | Yes. Every Claude Code chat in your projects is [in one list](#chats) |
 | Can it work through a list by itself? | Yes. Put tasks in [a plan](#plans) and let the plan run |
@@ -143,7 +144,7 @@ work back, so it is fixed and checked again.
 
 A greeting or a simple question is not work: you get an answer, and no other step
 runs. Ask for something to be made or changed and the factory starts. With
-[Normal](#normal-and-factory), an answer comes sooner.
+[Normal](#normal-factory-and-test), an answer comes sooner.
 
 <p align="center">
   <picture>
@@ -220,6 +221,7 @@ it shows what is checked, what passed and what went wrong.
 | --- | --- |
 | **Website** | The real page in a browser, at the size of a computer or a phone |
 | **Phone app** | The app on an Android phone, an iPhone, or both next to each other |
+| **Desktop app** | A Flutter app in a window on your computer |
 | **API** | The calls as a flow, such as signing in, loading a team, and being refused without permission |
 | **Document** | The pages, with a mark at each place that was checked |
 
@@ -232,7 +234,7 @@ it shows what is checked, what passed and what went wrong.
 - **Try it yourself** when the AI is done, before you agree to ship it.
 
 <details>
-<summary><b>What you need for phone apps, and what does not work</b></summary>
+<summary><b>What you need for apps, and what does not work</b></summary>
 
 <br>
 
@@ -243,6 +245,10 @@ it shows what is checked, what passed and what went wrong.
   app works for Flutter apps, because the AI builds them with a small start file
   from Orkovo. Other iPhone apps can only be looked at. Switching off the internet
   does not work there.
+- **Desktop apps:** only Flutter apps, built for the computer you are on. The
+  project needs its `macos`, `windows` or `linux` folder. The app runs as you: its
+  window opens on your screen, and it uses your real saved data. Larger text and
+  switching off the internet do not work there.
 - **Room:** each test phone takes about 2 GB, in `~/.orkovo/phones`. If you delete
   that folder while Orkovo is closed, the phones are made again when needed.
 - **Websites:** they open in an empty browser where nobody is signed in.
@@ -311,25 +317,31 @@ become a plan.
 - If signing in does not work, your company may have switched off this way of
   connecting. An Atlassian admin can allow it.
 
-### Normal and Factory
+### Normal, Factory and Test
 
-The message box on Home, in Chats and in a chat is on **Normal** or **Factory**.
-Press **Tab**, or the button in the box, to change.
+The message box on Home, in Chats and in a chat is on **Normal**, **Factory** or
+**Test**. Press **Tab**, or the button in the box, to change.
 
 | | What it does |
 | --- | --- |
 | **Normal** | Answers straight away. It reads the project and changes nothing |
 | **Factory** | Plans, asks you, then builds and checks |
+| **Test** | Opens your app or website and tries it as a person would. It changes no code |
 
 - **It switches by itself.** Write “Can we plan a sign-up page?” or “Fix the
-  total” and the box goes to Factory. A task started that way waits for your OK
-  before anything is built. Press Tab to stay in Normal. This reads English only.
+  total” on Normal and the box goes to Factory. A task started that way waits for
+  your OK before anything is built. Press Tab to change it. This reads English only.
 - **Normal hands work over.** When you ask it to make or change something, it
   gives that to the factory. If you chose Normal with Tab, it offers
   **Do it in Factory** instead.
 - **Normal is made to be quick.** Claude answers with Sonnet at low effort, and
   leaves out your Claude Code hooks and connected services. Commands you denied
   stay denied. After an answer it waits 5 minutes for your next message.
+- **Test shows what it found.** Say what to try, such as “sign up and book a
+  time”. You watch it in the [live view](#live-view), and get a card for each
+  problem. **Fix these** makes a Factory task that waits for your OK, and **Test
+  again** tries it once more. Claude cannot edit files while it tests; OpenAI and
+  Google are asked not to.
 - **On the keyboard**, press Escape and then Tab, or Shift and Tab, to leave the
   box.
 
@@ -453,7 +465,7 @@ press a box to see its code.
 ## Chats
 
 Every Claude Code chat in your projects is in one list, with the live ones on
-top. A new chat starts in [Normal or Factory](#normal-and-factory). Open one to read along, tell Claude something while it works, or carry on
+top. A new chat starts in [Normal, Factory or Test](#normal-factory-and-test). Open one to read along, tell Claude something while it works, or carry on
 with an old one. Chats with OpenAI and Google that you start in Orkovo are in the
 same list.
 

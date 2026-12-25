@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { Spinner } from '@/components/ui/spinner'
-import { request, type Check, type LiveWindow, type Phone, type Task, type Try } from '@/lib/api'
+import { request, type AppOn, type Check, type LiveWindow, type Phone, type Task, type Try } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
-export const PHONE: Record<Phone, string> = { android: 'Android', iphone: 'iPhone' }
+export const RUNS_ON: Record<AppOn, string> = { android: 'Android', iphone: 'iPhone', desktop: 'this computer' }
 export const isPhone = (view?: string): view is Phone => view === 'android' || view === 'iphone'
 /** What a click on this part points at, for "Point at a problem". */
 export type Target = { view?: LiveWindow['key']; check?: string; step?: string }
@@ -102,7 +102,8 @@ export function Screen({ task, window: { key, shape }, hands, name, className }:
     if (name === 'Escape') event.currentTarget.blur()
     put(name.length === 1 && !ctrl && !meta ? { type: 'text', text: name } : { type: 'key', key: name, held: { shift, ctrl, alt, meta } })
   }
-  const touch = isPhone(key)
+  // An app is only told where the mouse is while it is pressed, a website all the time.
+  const touch = key !== 'website'
   return (
     <div className={cn('relative', className)} style={{ aspectRatio: `${shape[0]} / ${shape[1]}` }}>
       <canvas
@@ -156,7 +157,7 @@ export function Spot({ place, note, bare }: { place?: Check['place']; note?: str
 function Frame({ phone, children }: { phone: Phone; children: ReactNode }) {
   return (
     <figure className="flex flex-col items-center gap-2.5">
-      <figcaption className="text-[13px] font-medium">{PHONE[phone]}</figcaption>
+      <figcaption className="text-[13px] font-medium">{RUNS_ON[phone]}</figcaption>
       <div className={cn('relative border border-white/10 bg-[#15171c] p-[9px] shadow-xl', phone === 'iphone' ? 'rounded-[46px]' : 'rounded-[34px]')}>
         <div className={cn('relative bg-[#0d0e11]', phone === 'iphone' ? 'rounded-[37px]' : 'rounded-[25px]')}>{children}</div>
       </div>
@@ -180,7 +181,8 @@ export function Stage({ task, item, check, open, hands, empty }: { task: Task; i
   if (!open.length) return empty
   return open.map((window) => {
     const { key, shape } = window
-    if (key === 'website') return <div key={key} className="rounded-xl border bg-white shadow-lg" style={fit(shape)}><Screen task={task.id} window={window} hands={hands} name={item.name} className="rounded-[inherit]" /></div>
-    return <Frame key={key} phone={key}><div className="rounded-[inherit]" style={phoneFit(shape)}><Screen task={task.id} window={window} hands={hands && window.hands} name={`${item.name} on ${PHONE[key]}`} className="rounded-[inherit]" /></div></Frame>
+    const screen = <Screen task={task.id} window={window} hands={hands && window.hands} name={isPhone(key) ? `${item.name} on ${RUNS_ON[key]}` : item.name} className="rounded-[inherit]" />
+    if (!isPhone(key)) return <div key={key} className="rounded-xl border bg-white shadow-lg" style={fit(shape)}>{screen}</div>
+    return <Frame key={key} phone={key}><div className="rounded-[inherit]" style={phoneFit(shape)}>{screen}</div></Frame>
   })
 }
