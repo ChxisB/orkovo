@@ -7,8 +7,8 @@ export const STANDARD_KINDS = ['Coding', 'Marketing', 'SEO', 'Writing', 'Accessi
 const TYPES = ['.md', '.html', '.txt', '.doc', '.docx']
 
 export const getStandards = () => load('standards', [])
-/** Without a side, Work or Personal, it is for both. */
-export const onSide = (space) => (item) => !item.space || item.space === space
+/** Every standard is for one side, Work or Personal. */
+export const onSide = (space) => (item) => item.space === space
 
 const plain = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 
@@ -18,7 +18,7 @@ function clean(input, standards) {
   const kind = line(input.kind, 40) || 'Other'
   // "seo" and "SEO" are one kind.
   const known = [...STANDARD_KINDS, ...standards.map((item) => item.kind)].find((item) => item.toLowerCase() === kind.toLowerCase())
-  return { rule, why: line(input.why, 1000), kind: known ?? kind, tags: cleanTags(input.tags), readBy: line(input.readBy, 40), from: line(input.from, 120), space: SPACES.includes(input.space) ? input.space : '' }
+  return { rule, why: line(input.why, 1000), kind: known ?? kind, tags: cleanTags(input.tags), readBy: line(input.readBy, 40), from: line(input.from, 120), space: SPACES.includes(input.space) ? input.space : 'work' }
 }
 
 export function addStandards(rows) {

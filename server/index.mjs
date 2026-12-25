@@ -4,8 +4,8 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { HOME, SPACES, claudeDir, readServer, saveServer } from './home.mjs'
-import { EFFORTS, LEVELS, MODELS, MORE_STEPS, OWN, PROVIDERS, WORK_STEPS, accountOf, accountsInUse, cleanFactory, cleanTags, factoryFor, firstLevel, getConfig, getTask, line, listTasks, load, newId, overrideFactory, readLog, saveConfig, savedChanges } from './store.mjs'
+import { HOME, SPACES, claudeDir, holds, readServer, saveServer } from './home.mjs'
+import { EFFORTS, LEVELS, MODELS, MORE_STEPS, NAMES, PROVIDERS, WORK_STEPS, accountOf, accountsInUse, cleanFactory, cleanTags, factoryFor, firstLevel, getConfig, getTask, line, listTasks, load, newId, overrideFactory, readLog, saveConfig, savedChanges, splitShared } from './store.mjs'
 import { knownFolders, pickFolder, projectContext, projectFiles, readContextFile, userAgents, watchProject } from './project.mjs'
 import { addedFile } from './transcript.mjs'
 import { addSchedule, changeSchedule, getCloud, getSchedules, removeSchedule, runDue, syncCloud } from './schedules.mjs'
@@ -18,7 +18,7 @@ import { linkCopy, openLink } from './links.mjs'
 import { showAdded, showFile } from './reading.mjs'
 import { canOpen, openFile } from './run.mjs'
 import { STANDARD_KINDS, addStandards, changeStandard, getStandards, readStandards, removeStandard } from './standards.mjs'
-import { cleanDesign, getDesigns, readDesign, moveDesign, removeDesign, saveDesign, syncDesigns } from './designs.mjs'
+import { cleanDesign, getDesigns, readDesign, removeDesign, saveDesign, syncDesigns } from './designs.mjs'
 import { clearRows, lookForSpace, openTrash, storage, trashName } from './storage.mjs'
 import { chooseJira, finishJira, jiraAccount, jiraProjects, jiraSites, jiraSync, signInToJira, signOutOfJira, syncJira } from './jira.mjs'
 import { toAsk } from './next.mjs'
@@ -46,7 +46,7 @@ function changed() {
 }
 
 const factory = createFactory({
-  runAI, changed, notify, usage,
+  runAI, changed, notify, usage, check: () => keepApart(),
   drawArtifacts: () => syncArtifacts(changed).catch((error) => console.error(new Date().toISOString(), error.message)).finally(changed),
 })
 const chats = createChats({ runAI, factory, notify })
@@ -64,6 +64,7 @@ const configChange = (edit) => {
   const config = getConfig()
   const result = edit(config)
   saveConfig(config)
+  chats.endWaiting() // what a chat may read and which account it uses are set when its Claude starts
   watchAll()
   factory.tick()
   changed()
@@ -91,10 +92,37 @@ function soon(check) {
   check.then((value) => (clearTimeout(late), resolve(value)))
   return promise
 }
+// ---- one sign-in for one side ----------------------------------------------
+// Work and Personal never use the same Claude, OpenAI or Google account. An account is told apart by its email.
+const SIDES = { work: 'Work', personal: 'Personal' }
+const otherSide = (space) => SPACES.find((other) => other !== space)
+// shortcut: a sign-in that gives no email can't be compared, and one email with two plans counts as one account.
+const sameAs = (a, b) => Boolean(a?.signedIn && b?.signedIn && a.email && a.email.toLowerCase() === b.email?.toLowerCase())
+const problems = new Map() // "side:provider" -> why a sign-in was not kept
+const taken = (provider, space) => `That is the same ${NAMES[provider]} account that ${SIDES[otherSide(space)]} uses. Work and Personal each need their own. If the sign-in page picked it by itself, sign out on that website in your browser first.`
+// It can also happen outside Orkovo, by signing in from a terminal. Then one side loses it: the one that has the
+// computer's sign-in, as that is what changed, or else Personal.
+// shortcut: the accounts are remembered for a few minutes, so this can notice it that much later.
+async function keepApart() {
+  for (const provider of ['claude', 'openai']) { // Google has one account, which only one side can have
+    const config = getConfig()
+    const [work, personal] = await Promise.all(SPACES.map((space) => AI[provider].account(accountOf(config, space, provider))))
+    if (!sameAs(work, personal)) continue
+    const loser = config.computer[provider] || 'personal'
+    if (config.computer[provider]) configChange((latest) => void (latest.computer[provider] = ''))
+    else await AI[provider].signOut(loser)
+    chats.endWaiting()
+    problems.set(`${loser}:${provider}`, taken(provider, loser))
+    changed()
+  }
+}
 // The settings of one side, with the accounts it works with.
 async function spaceOf(config, id) {
-  const ai = PROVIDERS.map(async (name) => [name, { ...(await soon(AI[name].account(accountOf(config, id, name)))), own: Boolean(accountOf(config, id, name)), limits: plans.get(`${name}:${accountOf(config, id, name)}`) ?? [], signingIn: AI[name].signingIn(id) }])
-  return { ...config.spaces[id], folder: claudeDir(id), agents: userAgents(accountOf(config, id)), ai: Object.fromEntries(await Promise.all(ai)), jira: jiraAccount(id), asking: toAsk(config, id)?.id ?? '' }
+  const ai = PROVIDERS.map(async (name) => {
+    const account = accountOf(config, id, name)
+    return [name, { ...(await soon(AI[name].account(account))), own: Boolean(account), holder: config.computer[name], problem: problems.get(`${id}:${name}`) ?? '', limits: plans.get(`${name}:${account}`) ?? [], signingIn: AI[name].signingIn(id) }]
+  })
+  return { ...config.spaces[id], account: accountOf(config, id), folder: claudeDir(id), agents: userAgents(accountOf(config, id)), ai: Object.fromEntries(await Promise.all(ai)), jira: jiraAccount(id), asking: toAsk(config, id)?.id ?? '' }
 }
 // How much of each plan is used. Only looked up while someone has Orkovo open.
 const plans = new Map() // provider and account -> its limits
@@ -102,12 +130,16 @@ let plansAt = 0
 async function readPlans() {
   if (!pages.size || Date.now() - plansAt < 4 * 60_000) return
   plansAt = Date.now()
+  await keepApart()
   await Promise.all(PROVIDERS.flatMap((name) => accountsInUse(getConfig(), name).map(async (account) => {
     if ((await AI[name].account(account)).signedIn) plans.set(`${name}:${account}`, await usage(name, account).catch(() => []))
   })))
   changed()
 }
-const checkAccounts = (fresh) => Promise.all(PROVIDERS.flatMap((name) => accountsInUse(getConfig(), name).map((account) => AI[name].account(account, fresh))))
+async function checkAccounts(fresh) {
+  await Promise.all(PROVIDERS.flatMap((name) => accountsInUse(getConfig(), name).map((account) => AI[name].account(account, fresh))))
+  await keepApart()
+}
 const syncProject = (id) => syncJira(id, { factory, changed })
 async function syncAllJira() {
   for (const { id, jira, space } of getConfig().projects)
@@ -125,7 +157,7 @@ const routes = {
     return {
       version, home: HOME, startAtLogin: startsAtLogin(), joinChats: joinsChats(), options: { steps: MORE_STEPS, works: WORK_STEPS, models: MODELS, efforts: EFFORTS },
       spaces: { work: await spaceOf(config, 'work'), personal: await spaceOf(config, 'personal') },
-      claudeAi: config.claudeAi, obsidian: { ...config.obsidian, vaults: obsidianVaults() },
+      vaults: obsidianVaults(),
       projects: config.projects.map((project) => ({ artifacts: [], ...project, jiraSync: jiraSync(project.id), factory: factoryFor(config, project), busy: factory.busyIn(project.id), filesAt: filesAt.get(project.path) ?? 0, missing: !fs.existsSync(project.path) })),
       // The plan, the flow and the full instructions are only sent with the task itself.
       tasks: listTasks().filter((task) => config.projects.some((project) => project.id === task.projectId)).map(({ map, plan, subtasks, base, details, found, tries = [], comments = [], ...task }) => ({
@@ -145,24 +177,66 @@ const routes = {
       if (['none', 'look'].includes(body.relatedStart)) space.relatedStart = body.relatedStart
       if (body.askToStart !== undefined) space.askToStart = Boolean(body.askToStart)
       if (PROVIDERS.includes(body.provider)) space.provider = body.provider
+      if (body.claudeAi !== undefined) space.claudeAi = Boolean(body.claudeAi)
+    }),
+  'PATCH /api/spaces/:id/obsidian': ({ id, body }) =>
+    configChange((config) => {
+      const { obsidian } = config.spaces[spaceNamed(id)]
+      const theirs = config.spaces[otherSide(id)].obsidian.vault
+      if (body.vault !== undefined) {
+        const vault = folderAt(body.vault)
+        if (theirs && (holds(theirs, vault) || holds(vault, theirs))) throw new Error(`${SIDES[otherSide(id)]} uses that vault. Work and Personal each need their own.`)
+        obsidian.vault = vault
+      }
+      if (body.savePlans !== undefined) obsidian.savePlans = Boolean(body.savePlans)
+      if (body.on !== undefined) obsidian.on = Boolean(body.on)
+      if (obsidian.on && !fs.existsSync(obsidian.vault)) throw new Error('Choose the folder of your vault first.')
     }),
   // The person signs in on the page of Claude, OpenAI or Google in the browser. Until that is done, nothing changes here.
+  // With "computer" the side takes the sign-in that the program already has on this computer. Google only has that one.
   'POST /api/spaces/:id/sign-in': async ({ id, body }) => {
+    const space = spaceNamed(id)
     const provider = providerNamed(body.provider)
-    const take = () => configChange((config) => void (OWN[provider] && (config.spaces[id][OWN[provider]] = true)))
+    const computer = provider === 'google' || Boolean(body.computer)
+    const account = computer ? '' : space
+    const { [provider]: holder } = getConfig().computer
+    if (computer && holder && holder !== space) throw new Error(`${SIDES[otherSide(space)]} uses the ${NAMES[provider]} sign-in of this computer, so ${SIDES[space]} can’t.`)
+    problems.delete(`${space}:${provider}`)
+    const take = async (found) => {
+      const theirs = await AI[provider].account(accountOf(getConfig(), otherSide(space), provider), true)
+      if (sameAs(found, theirs)) {
+        if (!computer) await AI[provider].signOut(account)
+        throw new Error(taken(provider, space))
+      }
+      configChange((config) => {
+        if (computer) config.computer[provider] = space
+        else if (config.computer[provider] === space) config.computer[provider] = ''
+      })
+    }
+    const found = await AI[provider].account(account, true)
     // Already done in a terminal: then only take it.
-    if ((await AI[provider].account(OWN[provider] ? spaceNamed(id) : '', true)).signedIn) return take()
-    AI[provider].signIn(id).then((done) => done && take())
-      .catch((error) => console.error(new Date().toISOString(), error.message)).finally(changed)
+    if (found.signedIn) return take(found)
+    if (computer && provider !== 'google') throw new Error(`${NAMES[provider]} is not signed in on this computer.`)
+    AI[provider].signIn(account).then(async (done) => done && take(await AI[provider].account(account)))
+      .catch((error) => {
+        console.error(new Date().toISOString(), error.message)
+        problems.set(`${space}:${provider}`, error.message)
+      }).finally(changed)
     changed()
   },
   'POST /api/spaces/:id/stop-sign-in': ({ id, body }) => void AI[providerNamed(body.provider)].stopSignIn(spaceNamed(id)),
-  // Back to the account that the program uses on this computer. Google's has only that one, for both sides.
   'POST /api/spaces/:id/sign-out': async ({ id, body }) => {
+    const space = spaceNamed(id)
     const provider = providerNamed(body.provider)
-    if (getConfig().projects.some((project) => (project.space === spaceNamed(id) || !OWN[provider]) && isBusy(project))) throw new Error('Work is going on with this account. Wait until it is done, or stop it first.')
-    await AI[provider].signOut(id)
-    configChange((config) => void (OWN[provider] && (config.spaces[id][OWN[provider]] = false)))
+    if (getConfig().projects.some((project) => project.space === space && isBusy(project))) throw new Error('Work is going on with this account. Wait until it is done, or stop it first.')
+    const holder = getConfig().computer[provider] === space
+    // The sign-in of this computer stays, other programs use it: the side only stops using it. Google's is signed out,
+    // as there is no other way to change it.
+    if (provider === 'google' ? holder : !holder) await AI[provider].signOut(holder ? '' : space)
+    problems.delete(`${space}:${provider}`)
+    chats.endWaiting()
+    if (holder) configChange((config) => void (config.computer[provider] = ''))
+    else changed()
   },
   // Jira: one account for each side. The person signs in on Atlassian's own page, and that comes back to /jira/callback.
   'POST /api/spaces/:id/jira/sign-in': ({ id }) => signInToJira(spaceNamed(id), port),
@@ -204,16 +278,19 @@ const routes = {
       if (body.name !== undefined) project.name = String(body.name).trim().slice(0, 80) || project.name
       if (body.space !== undefined && body.space !== project.space) {
         project.space = spaceNamed(body.space)
+        // Nothing of the side that it leaves goes with it.
+        Object.assign(project, { notes: '', design: '' })
+        delete project.jira
         // Between Work and Personal nothing stays open by itself.
         for (const other of config.projects.filter(({ space }) => space !== project.space))
           for (const link of [project.links[other.id], other.links?.[project.id]]) if (link) link.level = 'none'
       }
       if (body.tags) project.tags = cleanTags(body.tags)
       if (body.tagsOff) project.tagsOff = cleanTags(body.tagsOff)
-      if (body.notes !== undefined) project.notes = noteFolders(config.obsidian.vault).includes(body.notes) ? body.notes : ''
+      if (body.notes !== undefined) project.notes = noteFolders(config.spaces[project.space].obsidian.vault).includes(body.notes) ? body.notes : ''
       if (body.testServers) project.testServers = (project.testServers ?? []).filter((server) => body.testServers.includes(server)) // new ones only come from a question
       if (body.standardsOff) project.standardsOff = cleanTags(body.standardsOff)
-      if (body.design !== undefined) project.design = getDesigns().some((item) => item.id === body.design) ? body.design : ''
+      if (body.design !== undefined) project.design = getDesigns().some((item) => item.id === body.design && item.space === project.space) ? body.design : ''
       if (body.overrides) project.overrides = overrideFactory(config.spaces[project.space].factory, project.overrides, cleanFactory(body.overrides, true))
     }),
   'POST /api/projects/:id/artifacts': ({ id, body }) =>
@@ -242,8 +319,9 @@ const routes = {
     return configChange((config) => void (config.projects = config.projects.filter((project) => project.id !== id)))
   },
   'GET /api/projects/:id/context': async ({ id }) => {
-    const { obsidian, projects } = getConfig()
-    const project = projectOf({ projects }, id)
+    const config = getConfig()
+    const project = projectOf(config, id)
+    const { obsidian } = config.spaces[project.space]
     return { ...(await projectContext(project.path)), notes: listNotes(notesFolder(obsidian, project)), noteFolders: obsidian.on ? noteFolders(obsidian.vault) : [] }
   },
   'GET /api/projects/:id/files': ({ id, query }) => projectFiles(projectOf(getConfig(), id).path, query.get('q')),
@@ -251,16 +329,8 @@ const routes = {
 
   'PATCH /api/settings': ({ body }) =>
     configChange((config) => {
-      if (body.claudeAi !== undefined) config.claudeAi = Boolean(body.claudeAi)
       if (body.joinChats !== undefined) setJoinChats(Boolean(body.joinChats))
       if (body.startAtLogin !== undefined) setStartAtLogin((config.startAtLogin = Boolean(body.startAtLogin)))
-    }),
-  'PATCH /api/obsidian': ({ body }) =>
-    configChange(({ obsidian }) => {
-      if (body.vault !== undefined) obsidian.vault = folderAt(body.vault)
-      if (body.savePlans !== undefined) obsidian.savePlans = Boolean(body.savePlans)
-      if (body.on !== undefined) obsidian.on = Boolean(body.on)
-      if (obsidian.on && !fs.existsSync(obsidian.vault)) throw new Error('Choose the folder of your vault first.')
     }),
 
   'POST /api/standards/read': ({ body }) => readStandards(body.files, spaceNamed(body.space)),
@@ -275,20 +345,20 @@ const routes = {
     const { id } = saveDesign(body)
     return configChange((config) => {
       const project = config.projects.find((item) => item.id === body.project)
-      if (project) project.design = id
+      if (project && getDesigns().some((item) => item.id === id && item.space === project.space)) project.design = id
       return { id }
     })
   },
   'POST /api/designs/sync': async () => { try { return await syncDesigns() } finally { changed() } },
   'POST /api/designs/:id/sync': async ({ id }) => { try { return await syncDesigns(id) } finally { changed() } },
-  'PATCH /api/designs/:id': ({ id, body }) => (changed(), moveDesign(id, body.space)),
   'DELETE /api/designs/:id': ({ id }) =>
     configChange((config) => {
       removeDesign(id)
       for (const project of config.projects) if (project.design === id) project.design = ''
     }),
 
-  'POST /api/tasks': ({ body }) => factory.add({ ...body, details: chats.keep({ text: body.details, files: body.files }) }),
+  // With `auto`, the wording picked the Factory and not the person, so the plan waits for their OK.
+  'POST /api/tasks': ({ body }) => factory.add({ ...body, details: chats.keep({ text: body.details, files: body.files }) }, { approve: body.auto === true }),
   'GET /api/tasks/:id': ({ id }) => {
     const { base, ...task } = getTask(id) ?? {}
     if (!task.id) throw new Error('That task no longer exists.')
@@ -331,10 +401,11 @@ const routes = {
 
   // The page asks for this every second or so while it is open: chats in other programs change without telling Orkovo.
   'GET /api/chats': ({ query }) => chats.page({ open: query.get('open'), from: query.has('from') ? Number(query.get('from')) : null, have: query.get('have') }),
-  'POST /api/chats': ({ body }) => chats.start(body),
+  'POST /api/chats': async ({ body }) => (await keepApart(), chats.start(body)),
   'GET /api/chats/:id/earlier': ({ id, query }) => chats.earlier(id, Number(query.get('before'))),
-  'POST /api/chats/:id/send': ({ id, body }) => chats.send(id, body),
+  'POST /api/chats/:id/send': async ({ id, body }) => (await keepApart(), chats.send(id, body)),
   'POST /api/chats/:id/stop': ({ id }) => chats.stop(id),
+  'POST /api/chats/:id/factory': async ({ id, body }) => (await keepApart(), chats.toFactory(id, body)),
   'POST /api/chats/:id/forget': ({ id }) => chats.forget(id),
   'POST /api/link': ({ body }) => openLink(body.url, port),
 
@@ -368,7 +439,7 @@ const json = (response, status, value) => send(response, status, JSON.stringify(
 const same = (given) => given?.length === key.length && timingSafeEqual(Buffer.from(given), Buffer.from(key))
 
 // Files come in as base64, so reading them needs more room than anything else.
-const READS_FILES = /^\/api\/(preview|standards\/read|designs\/read|chats(\/[\w-]+\/send)?|tasks(\/[\w-]+\/comment)?)$/
+const READS_FILES = /^\/api\/(preview|standards\/read|designs\/read|chats(\/[\w-]+\/(send|factory))?|tasks(\/[\w-]+\/comment)?)$/
 async function readBody(request, most) {
   let text = ''
   request.setEncoding('utf8') // so a letter split over two chunks stays whole
@@ -510,10 +581,11 @@ server.on('error', (error) => {
 server.on('listening', () => {
   saveServer({ port, key, pid: process.pid })
   factory.views.base = `http://127.0.0.1:${port}`
+  splitShared()
   startNextTime()
   watchAll()
   factory.recover()
-  checkAccounts()
+  checkAccounts().catch((error) => console.error(new Date().toISOString(), error.message))
 
   const due = () => {
     try {
@@ -551,7 +623,7 @@ server.on('listening', () => {
   setInterval(asks, 20_000)
   setInterval(() => readPlans().catch((error) => console.error(new Date().toISOString(), error.message)), 60_000)
 
-  const scan = () => getConfig().claudeAi && scanArtifacts().then((count) => count && changed()).catch((error) => console.error(new Date().toISOString(), error.message))
+  const scan = () => SPACES.some((space) => getConfig().spaces[space].claudeAi) && scanArtifacts().then((count) => count && changed()).catch((error) => console.error(new Date().toISOString(), error.message))
   if (!process.env.ORKOVO_NO_SCAN) {
     setTimeout(scan, 3000)
     setInterval(scan, 5 * 60_000)
@@ -566,6 +638,6 @@ for (const signal of ['SIGTERM', 'SIGINT'])
   process.on(signal, () => {
     factory.stopAll()
     chats.stopAll()
-    SPACES.forEach(stopSignIn)
+    for (const space of SPACES) for (const provider of PROVIDERS) AI[provider].stopSignIn(space)
     process.exit(0)
   })

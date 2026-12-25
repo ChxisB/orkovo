@@ -32,8 +32,8 @@ export function modelsFrom(text) {
   }
   return [...models.values()]
 }
-/** The program has one account for the whole computer, and does not say whose it is. */
-export const googleAccount = remembered(async () => {
+// The program has one account for the whole computer, and does not say whose it is.
+const computer = remembered(async () => {
   const value = { installed: true, signedIn: false, plan: '', email: '', models: [] }
   const [bin, ...first] = program()
   const ask = (...args) => run(bin, [...first, ...args], { env: env(), timeout: 15_000 })
@@ -45,6 +45,11 @@ export const googleAccount = remembered(async () => {
   const { stdout } = await ask('models').catch(() => ({ stdout: '' }))
   return { ...value, signedIn: true, models: modelsFrom(stdout) }
 })
+/** The one side that has the computer's account ('') can use it. The other side has no Google at all. */
+export async function googleAccount(account = '', fresh) {
+  const value = await computer('', fresh)
+  return account ? { installed: value.installed, signedIn: false, plan: '', email: '', models: [] } : value
+}
 
 let login
 export const signingIn = () => Boolean(login)
@@ -63,7 +68,7 @@ export const stopSignIn = () => login && endAll(login)
 export async function signOut() {
   const [bin, ...first] = program()
   await run(bin, [...first, 'logout'], { env: env(), timeout: 15_000 })
-  googleAccount.forget('')
+  computer.forget('')
 }
 
 // ---- a run ---------------------------------------------------------------------
@@ -94,13 +99,14 @@ export function rulesFor({ readOnly, closed = [], service }) {
 }
 
 /** Takes and gives the same as runClaude. It cannot take a message while it works. */
-export function runAgy({ cwd, prompt, resume, brief, model, effort, schema, permissionMode, closed, addDirs, service, record, onText, onSession, onActivity, onToolResult }) {
+export function runAgy({ cwd, prompt, resume, brief, model, effort, schema, permissionMode, closed, addDirs, service, record, account = '', onText, onSession, onActivity, onToolResult }) {
   const readOnly = permissionMode === 'dontAsk'
   const chat = writer({ cwd, onActivity, onToolResult })
   const denied = []
   let child
   let stopped = false
   async function work() {
+    if (account) throw new Error('Google is not signed in for this side. Sign in under Settings, then try again.')
     const { installed, signedIn, models } = await googleAccount()
     if (!installed) throw new Error('Antigravity could not be found on this computer.')
     if (!signedIn && !(await googleAccount('', true)).signedIn) throw new Error('Google is not signed in. Sign in under Settings, then try again.')

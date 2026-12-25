@@ -2,8 +2,8 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
 export type Provider = 'claude' | 'openai' | 'google'
-/** One of them on one side. `own`: an account for this side only. `withKey`: signed in with an API key, which Orkovo does not use. */
-export type AiAccount = { installed: boolean; signedIn: boolean; plan: string; email: string; own: boolean; signingIn: boolean; checking?: boolean; withKey?: boolean; models?: { id: string; name: string; efforts: string[]; /** The one it takes when nobody chose. */ main?: boolean }[]; /** How much of the plan is used, in percent. Empty when nobody tells. */ limits?: Limit[] }
+/** One of them on one side. `own`: its own sign-in, not the one of the computer. `holder`: the side that has the one of the computer. `problem`: why a sign-in was refused. `withKey`: signed in with an API key, which Orkovo does not use. */
+export type AiAccount = { installed: boolean; signedIn: boolean; plan: string; email: string; own: boolean; holder: '' | SpaceId; problem: string; signingIn: boolean; checking?: boolean; withKey?: boolean; models?: { id: string; name: string; efforts: string[]; /** The one it takes when nobody chose. */ main?: boolean }[]; /** How much of the plan is used, in percent. Empty when nobody tells. */ limits?: Limit[] }
 export type Limit = { name: string; used: number; resets: string | null }
 export type Step = { id: string; kind: string; name: string; about: string; agent: string; model: string; effort: string; back: string; max: number; must: string; /** Who does it. Without one: the default AI of its side, or Claude in a task from before there were others. */ provider?: Provider }
 /** What a task is about. Each has steps of its own. */
@@ -12,11 +12,12 @@ export type Permissions = 'manual' | 'acceptEdits' | 'auto'
 export type Factory = { /** For code. */ steps: Step[]; works: Record<Exclude<Work, 'code'>, Step[]>; maxSubagents: number; worktrees: boolean; approvePlan: boolean; permissions: Permissions }
 export type Level = 'none' | 'look' | 'change'
 export type Link = { level: Level; ask: boolean; hand: boolean; tags: string[] }
-/** Every project is on one side. Each side has its own settings, and can have its own accounts. */
+/** Every project is on one side. Each side has its own settings and accounts, and shares none with the other. */
 export type SpaceId = 'work' | 'personal'
 export type Space = {
   factory: Factory; relatedStart: 'none' | 'look'; agents: string[]
-  /** Its own Claude account, or the one that Claude Code uses on this computer. */ ownAccount: boolean; folder: string
+  /** Its Claude account: '' is the one that Claude Code uses on this computer. */ account: string; folder: string
+  claudeAi: boolean; obsidian: { on: boolean; vault: string; savePlans: boolean }
   ai: Record<Provider, AiAccount>; /** The default: for new chats, and for every step where nobody else was chosen. */ provider: Provider
   /** Asks before it starts one of the waiting tasks by itself. */ askToStart: boolean
   /** The task it asks about now, or empty. */ asking: string
@@ -102,7 +103,7 @@ export type FullTask = Omit<Task, 'comments'> & { details: string; plan: string;
 
 /** A chat with Claude, wherever it was started. `open`: open in another program, where Claude does nothing now. `synced`: messages from here reach it there. */
 export type ChatState = 'ask' | 'work' | 'open' | 'done' | 'stop'
-export type Chat = { id: string; title: string; projectId: string; project: string; where: string; state: ChatState; at: string; synced?: boolean; /** When that is not Claude. */ provider?: Provider; task?: { id: string; title: string } }
+export type Chat = { id: string; title: string; projectId: string; project: string; where: string; state: ChatState; at: string; synced?: boolean; /** Open elsewhere with an account that this side does not use. */ foreign?: boolean; /** When that is not Claude. */ provider?: Provider; task?: { id: string; title: string }; /** A chat that answers straight away and changes nothing. */ mode?: 'normal' }
 export type ChatPicture = { src: string; name: string }
 export type ChatFile = ChatPicture
 export type ChatLink = { url: string; title?: string }
@@ -110,6 +111,8 @@ export type ChatItem =
   | { kind: 'me'; at: string; text: string; files?: string[]; documents?: ChatFile[]; pictures?: ChatPicture[]; read?: boolean }
   | { kind: 'claude'; at: string; text: string }
   | { kind: 'note'; text: string; bad?: boolean }
+  /** Where a Normal chat met work. With a task, the Factory has it. */
+  | { kind: 'factory'; at: string; text: string; taskId?: string; starts?: boolean; plans?: boolean }
   | { kind: 'steps'; at: string; text: string; list: { text: string; failed?: boolean }[]; pictures?: ChatPicture[]; links?: ChatLink[]; changes: { file: string; lines: { text: string; line?: number; kind?: 'same' | 'added' | 'removed' | 'gap' }[] }[] }
 export type ChatQuestion = { id: string; kind: string; text: string; about?: string; detail?: string; change?: { file: string; before: string; after: string }; options: { label: string; about?: string }[]; many?: boolean }
 /** `text` is what Claude is writing now. `waiting` are messages it has not read, and never will when they are `lost`. */
@@ -122,10 +125,8 @@ export type Schedule = { id: string; title: string; kind: 'remind' | 'task'; pro
 export type CloudSchedule = { id: string; title: string; days?: number[]; time?: string; next: string | null; on: boolean; account?: string }
 export type Artifact = { slug: string; account?: string; title: string; url: string; type?: string; mine?: boolean; updatedAt?: string; folder?: string; preview: { w: number; h: number } | null }
 
-/** For one side only, or empty for both. */
-export type Side = '' | SpaceId
 /** A rule. `readBy` is a tag, or empty when every project reads it. `from` is a file name, or empty when it was added by hand. */
-export type Standard = { id: string; rule: string; why: string; kind: string; tags: string[]; readBy: string; from: string; space: Side }
+export type Standard = { id: string; rule: string; why: string; kind: string; tags: string[]; readBy: string; from: string; space: SpaceId }
 /** Text and background colours that go together, with how much they stand out (WCAG contrast). */
 export type Pair = { text: string; background: string; use: string; ink: string; back: string; ratio: number }
 export type DesignPart = { name: string; about: string; look: 'button' | 'field' | 'badge' | 'card' | 'message' | 'other'; sample: string; background: string; text: string; border: string; corner: number }
@@ -133,13 +134,12 @@ export type DesignParts = {
   colours: { name: string; value: string; use: string }[]; fonts: { name: string; use: string; weight: number }[]; sizes: { name: string; px: number }[]
   spacing: number[]; corners: { name: string; px: number }[]; components: DesignPart[]; rules: string[]; pairs: Pair[]
 }
-export type Design = DesignParts & { id: string; name: string; source: 'files' | 'claude.ai'; files?: string[]; url?: string; at: string; account?: string; space?: Side }
+export type Design = DesignParts & { id: string; name: string; source: 'files' | 'claude.ai'; files?: string[]; url?: string; at: string; account?: string; space: SpaceId }
 
 export type State = {
   version: string; home: string; startAtLogin: boolean | null; joinChats: boolean
   options: { steps: Step[]; works: Factory['works']; models: string[]; efforts: string[] }
-  spaces: Record<SpaceId, Space>; claudeAi: boolean
-  obsidian: { on: boolean; vault: string; savePlans: boolean; vaults: { name: string; path: string }[] }
+  spaces: Record<SpaceId, Space>; /** The Obsidian vaults on this computer. */ vaults: { name: string; path: string }[]
   projects: Project[]; tasks: Task[]; schedules: Schedule[]
   standards: Standard[]; standardKinds: string[]; designs: Design[]; designsSynced: string | null
   cloud: { syncedAt: string | null; items: CloudSchedule[] }
@@ -216,7 +216,7 @@ export const withSteps = <T extends Task>(state: State, task: T): T => {
 export const artifactsOf = (state: State, project: Project) => state.artifacts.items.filter((item) => project.artifacts.includes(item.url))
 
 /** The Claude account of a side: '' is the one that Claude Code uses on this computer. */
-export const accountOf = (state: State, space: SpaceId) => (state.spaces[space].ownAccount ? space : '')
+export const accountOf = (state: State, space: SpaceId) => state.spaces[space].account
 
 type Store = { state: State; /** The side you are on. Nothing shows both at once. */ space: SpaceId; setSpace: (space: SpaceId) => void; /** Shows only the projects with this tag, or empty. */ tag: string; setTag: (tag: string) => void; refresh: () => Promise<void> }
 export const StoreContext = createContext<Store | null>(null)
@@ -227,14 +227,14 @@ export function useStore() {
   const here = state.projects.filter((project) => project.space === space)
   const projects = tag ? here.filter((project) => project.tags.includes(tag)) : here
   const ids = new Set(projects.map((project) => project.id))
-  const ours = <T extends { space?: Side }>(list: T[]) => list.filter((item) => !item.space || item.space === space)
+  const ours = <T extends { space: SpaceId }>(list: T[]) => list.filter((item) => item.space === space)
   return {
     ...store,
     /** Every project of this side, whatever the tag. */
     here,
     projects,
     tags: [...new Set(here.flatMap((project) => project.tags))].sort((a, b) => a.localeCompare(b)),
-    /** Of this side, and those that are for both. */
+    /** Of this side. */
     standards: ours(state.standards),
     designs: ours(state.designs),
     tasks: state.tasks.filter((task) => task.kind === 'task' && ids.has(task.projectId)).map((task) => withSteps(state, task)),

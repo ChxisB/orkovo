@@ -131,7 +131,8 @@ function setup(factory = {}, { repo = false, more = [], plans } = {}) {
   for (const task of store.listTasks()) store.removeTask(task.id)
   const { steps, ...limits } = factory
   const config = store.getConfig()
-  for (const space of Object.values(config.spaces)) Object.assign(space, { relatedStart: 'look', ownAccount: false })
+  for (const space of Object.values(config.spaces)) Object.assign(space, { relatedStart: 'look' })
+  config.computer = { claude: 'work', openai: 'work', google: 'work' }
   config.projects = [{ id: 'p', name: 'P', space: 'work', path: folder(repo), tags: [], links: {}, overrides: store.overrideFactory(config.spaces.work.factory, {}, { ...limits, ...(steps && { steps }) }) }, ...more]
   store.saveConfig(config)
   const calls = []
@@ -201,7 +202,7 @@ test('the one factory of before becomes that of both sides', () => {
   const factory = store.cleanFactory({ steps: [step('build')], maxSubagents: 3 })
   store.save('config', { factory, relatedStart: 'none', projects: [{ id: 'a', tags: ['personal', 'Shop'] }, { id: 'b', tags: ['Work'] }] })
   const config = store.getConfig()
-  assert.deepEqual(config.spaces, Object.fromEntries(['work', 'personal'].map((space) => [space, { factory: { ...factory, works: store.WORK_STEPS }, relatedStart: 'none', ownAccount: false, askToStart: true, provider: 'claude' }])))
+  assert.deepEqual(config.spaces, Object.fromEntries(['work', 'personal'].map((space) => [space, { factory: { ...factory, works: store.WORK_STEPS }, relatedStart: 'none', askToStart: true, provider: 'claude', claudeAi: true, obsidian: { on: false, vault: '', savePlans: true } }])))
   assert.deepEqual(config.projects.map((project) => project.space), ['personal', 'work'])
   assert.ok(!('factory' in config) && !('relatedStart' in config))
   config.spaces.work.factory.maxSubagents = 9
@@ -803,10 +804,15 @@ test('an artifact goes only when claude.ai says it was deleted', () => {
 
 const published = (slug, id) => JSON.stringify({ slug, url: `https://claude.ai/artifact/${id}` })
 const linked = (id = 'p') => store.getConfig().projects.find((project) => project.id === id).artifacts ?? []
+const claudeAi = (on) => {
+  const config = store.getConfig()
+  config.spaces.work.claudeAi = on
+  store.saveConfig(config)
+}
 
 test('an artifact that Claude makes goes to the task and its project, and stays out once it is taken out', async () => {
   const { engine, calls, task } = setup({ steps: [step('build'), step('review')] })
-  store.saveConfig({ ...store.getConfig(), claudeAi: true })
+  claudeAi(true)
   engine.add({ projectId: 'p', title: 'T', start: true })
   await settled()
   assert.equal(calls[0].env.CLAUDE_CODE_ARTIFACT, '1')
@@ -824,7 +830,7 @@ test('an artifact that Claude makes goes to the task and its project, and stays 
   // One that the person picks for a task belongs to the project too.
   engine.addArtifact(task().id, { slug: '11111111-aaaa' })
   assert.deepEqual(linked(), ['https://claude.ai/artifact/made1'])
-  store.saveConfig({ ...store.getConfig(), claudeAi: false })
+  claudeAi(false)
   await calls[0].reply({ status: 'done' })
   await until(() => calls[1])
   assert.equal(calls[1].env.CLAUDE_CODE_ARTIFACT, undefined)
@@ -1356,6 +1362,55 @@ const woken = (text) => `<task-notification>\n<summary>Message from Orkovo</summ
 const now = () => new Date().toISOString()
 const append = (target, ...events) => fs.appendFileSync(target, events.map((event) => JSON.stringify(event) + '\n').join(''))
 
+test('a Normal chat answers quickly and changes nothing, and hands work to the Factory', async () => {
+  const { chats, calls, dir, look } = setupChats()
+  const { id } = chats.start({ project: 'p', text: 'Hi', mode: 'normal' })
+  const [first] = calls
+  assert.deepEqual([first.permissionMode, first.tools, first.quick, first.onAsk], ['dontAsk', 'Read,Grep,Glob', true, undefined])
+  assert.match(fs.readFileSync(first.notes, 'utf8'), /FACTORY:/)
+  saveChat(dir, id, [me('Hi'), claude('Hello.', 1)])
+  first.onTurn('Hello.')
+  assert.equal(look(id).mode, 'normal')
+  chats.send(id, { text: 'The total is wrong' })
+  assert.deepEqual([calls.length, first.said], [1, ['The total is wrong']], 'the same Claude waited for it')
+  saveChat(dir, id, [me('Hi'), claude('Hello.', 1), me('The total is wrong', 2), claude('FACTORY: fix the total', 3)])
+  first.onTurn('FACTORY: fix the total')
+  const [task] = store.listTasks()
+  assert.deepEqual([task.title, task.approve], ['fix the total', true], 'nobody chose the Factory, so nothing is built before a yes')
+  assert.match(task.details, /The person: The total is wrong/)
+  const offered = look(id).items.find((item) => item.kind === 'factory')
+  assert.deepEqual([offered.taskId, offered.plans], [task.id, true])
+  // The same work named again, by someone who now stays in Normal: that line does not point at the task from before.
+  chats.send(id, { text: 'And again', stay: true })
+  fs.appendFileSync(saveChat(dir, id, [me('Hi'), claude('FACTORY: fix the total', 3)]), JSON.stringify({ cwd: dir, ...claude('FACTORY: fix the total'), timestamp: new Date(Date.now() + 1000).toISOString() }) + '\n')
+  first.onTurn('FACTORY: fix the total')
+  assert.deepEqual(look(id).items.filter((item) => item.kind === 'factory').map((item) => item.taskId), [task.id, undefined])
+  assert.equal(store.listTasks().length, 1)
+  await first.end()
+})
+
+test('someone who stays in Normal is offered the Factory, and can send a message there', async () => {
+  const { chats, calls, dir, look } = setupChats()
+  const { id } = chats.start({ project: 'p', text: 'fix the total', mode: 'normal', stay: true })
+  saveChat(dir, id, [me('fix the total'), claude('FACTORY: fix the total', 1)])
+  calls[0].onTurn('FACTORY: fix the total')
+  assert.equal(store.listTasks().length, 0)
+  assert.equal(look(id).items.at(-1).taskId, undefined)
+  const offered = chats.toFactory(id, { title: 'fix the total' })
+  assert.equal(store.getTask(offered.id).approve, true)
+  assert.equal(look(id).items.at(-1).taskId, offered.id)
+  const typed = chats.toFactory(id, { text: 'Add a sign-up page' })
+  assert.ok(!store.getTask(typed.id).approve, 'chosen by hand, so the project decides about the plan')
+  await calls[0].end()
+})
+
+test('wording that asks for work picks the Factory, and a question does not', () => {
+  const source = fs.readFileSync(path.join(import.meta.dirname, '../web/src/lib/format.ts'), 'utf8')
+  const asks = new RegExp(source.match(/^const ASKS = \/(.+)\/i$/m)[1], 'i')
+  for (const text of ['Can we plan etc?', 'fix the login', "Let's build a sign-up page", 'OK, move it up', 'Could you please add a test']) assert.ok(asks.test(text), text)
+  for (const text of ['Hi', 'What does the total button do?', 'How do I build it?', 'Can you explain the plan?', 'Make sense?', 'Fixed it, thanks']) assert.ok(!asks.test(text), text)
+})
+
 test('a saved chat reads as a conversation, with the steps in between on one line', () => {
   const target = saveChat('/shop', IDS[0], [
     me('<ide_opened_file>secret.txt</ide_opened_file>Make it cheaper'),
@@ -1789,13 +1844,16 @@ test('a step of a task can be steered from its chat', async () => {
   assert.equal(calls[0].stopped, true)
 })
 
-// Gives a side its own account, the way a sign-in does.
+// Which side has the account that Claude is signed in with on this computer. The other one uses a folder of its own.
+function computerClaude(side) {
+  const config = store.getConfig()
+  config.computer.claude = side
+  store.saveConfig(config)
+}
 function ownAccount(space) {
   const dir = path.join(HOME, 'accounts', space)
   fs.mkdirSync(dir, { recursive: true })
-  const config = store.getConfig()
-  config.spaces[space].ownAccount = true
-  store.saveConfig(config)
+  computerClaude(space === 'work' ? 'personal' : 'work')
   return dir
 }
 
@@ -1815,29 +1873,26 @@ test('a task works with the account of its side, and its chat comes along', asyn
   fs.rmSync(dir, { recursive: true })
 })
 
-test('a chat stays with the account it began with, for as long as that is there', async () => {
-  const { chats, calls, dir, look } = setupChats()
-  const work = ownAccount('work')
-  const { id } = chats.start({ project: 'p', text: 'Hello' })
-  assert.equal(calls[0].env.CLAUDE_CONFIG_DIR, work)
-  const inWork = path.join(work, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`)
-  fs.mkdirSync(path.dirname(inWork), { recursive: true })
-  fs.writeFileSync(inWork, JSON.stringify({ cwd: dir, ...me('Hello') }) + '\n')
-  await calls[0].end()
+test('a chat goes on with the account of its side, also one that began with another', async () => {
+  const { chats, calls, dir } = setupChats()
   saveChat(dir, IDS[1], [me('Before there was an account')])
-  assert.equal(chats.page({}).chats.length, 2, 'the chats of both are in one list')
+  const work = ownAccount('work')
   chats.send(IDS[1], { text: 'Go on' })
-  assert.equal(calls[1].env.CLAUDE_CONFIG_DIR, process.env.CLAUDE_CONFIG_DIR)
-  await calls[1].end()
+  assert.deepEqual([calls[0].resume, calls[0].env.CLAUDE_CONFIG_DIR], [IDS[1], work])
+  assert.ok(fs.existsSync(path.join(work, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'), `${IDS[1]}.jsonl`)), 'it is brought along')
+  await calls[0].end()
+  assert.equal(chats.page({}).chats.length, 1, 'and is still one chat')
 
-  const config = store.getConfig()
-  config.spaces.work.ownAccount = false
-  store.saveConfig(config)
-  assert.equal(look(id).items[0].text, 'Hello', 'it can still be read after signing out')
-  chats.send(id, { text: 'Go on' })
-  assert.deepEqual([calls[2].resume, calls[2].env.CLAUDE_CONFIG_DIR], [id, process.env.CLAUDE_CONFIG_DIR])
-  assert.equal(chats.page({}).chats.length, 2, 'and is still one chat')
-  await calls[2].end()
+  // Open in an editor that is signed in with an account that this side does not use: nothing is written into it.
+  saveChat(dir, IDS[2], [me('In the editor')])
+  openChat(IDS[2], 'idle')
+  assert.equal(chats.page({}).chats.find((chat) => chat.id === IDS[2]).foreign, true)
+  const { id } = chats.send(IDS[2], { text: 'Go on' })
+  assert.notEqual(id, IDS[2], 'it goes on in a copy')
+  assert.equal(calls[1].env.CLAUDE_CONFIG_DIR, work)
+  await calls[1].end()
+  openChat(null)
+  computerClaude('work')
   fs.rmSync(work, { recursive: true })
 })
 
@@ -1851,35 +1906,38 @@ test('each side can sign in to its own account, and out again', async () => {
     const spaces = async () => (await call('GET', 'state')).spaces
     assert.equal((await spaces()).work.ai.claude.signedIn, false)
     await call('POST', 'spaces/personal/sign-in')
-    for (let i = 0; i < 100 && !(await spaces()).personal.ownAccount; i++) await settled()
+    for (let i = 0; i < 100 && !(await spaces()).personal.ai.claude.signedIn; i++) await settled()
     const { work, personal } = await spaces()
-    assert.deepEqual([personal.ai.claude, personal.folder], [{ installed: true, signedIn: true, plan: 'max', email: 'personal@example.com', own: true, limits: [], signingIn: false }, path.join(home, 'accounts/personal')])
-    assert.deepEqual([work.ownAccount, work.ai.claude.signedIn], [false, false], 'the other side stays as it was')
+    assert.deepEqual([personal.ai.claude, personal.folder], [{ installed: true, signedIn: true, plan: 'max', email: 'personal@example.com', own: true, holder: 'work', problem: '', limits: [], signingIn: false }, path.join(home, 'accounts/personal')])
+    assert.deepEqual([work.account, personal.account, work.ai.claude.signedIn], ['', 'personal', false], 'the other side stays as it was')
     await call('PATCH', 'spaces/personal', { factory: { maxSubagents: 2 } })
     assert.deepEqual(Object.values(await spaces()).map((space) => space.factory.maxSubagents === 2), [false, true])
     assert.match((await call('POST', 'spaces/other/sign-in')).error, /Work or Personal/)
     await call('POST', 'spaces/personal/sign-out')
-    assert.deepEqual([(await spaces()).personal.ownAccount, fs.existsSync(path.join(home, 'accounts/personal/signed-in'))], [false, false])
+    assert.deepEqual([(await spaces()).personal.ai.claude.signedIn, fs.existsSync(path.join(home, 'accounts/personal/signed-in'))], [false, false])
 
     fs.writeFileSync(path.join(home, 'accounts/personal/signed-in'), '')
     await call('POST', 'spaces/personal/sign-in')
     const { own, signingIn } = (await spaces()).personal.ai.claude
     assert.deepEqual([own, signingIn], [true, false], 'a sign-in from a terminal is taken as it is')
 
-    // OpenAI has an account for each side too, Google one for the whole computer.
+    // OpenAI has an account for each side too, Google only one on this computer, which one side has.
     await call('POST', 'spaces/personal/sign-in', { provider: 'openai' })
-    for (let i = 0; i < 100 && !(await spaces()).personal.ai.openai.own; i++) await settled()
+    for (let i = 0; i < 100 && !(await spaces()).personal.ai.openai.signedIn; i++) await settled()
     const { openai } = (await spaces()).personal.ai
     assert.deepEqual([openai.plan, openai.email, openai.models.map(({ id }) => id)], ['plus', 'personal@example.com', ['gpt-6.3-astra', 'gpt-6-luna']])
     assert.ok(fs.existsSync(path.join(home, 'openai/personal/signed-in')))
     assert.deepEqual([(await spaces()).work.ai.openai.signedIn, (await spaces()).work.ai.google.signedIn], [false, false])
-    await call('POST', 'spaces/personal/sign-in', { provider: 'google' })
+    assert.match((await call('POST', 'spaces/personal/sign-in', { provider: 'google' })).error, /Work uses the Google sign-in of this computer/)
+    await call('POST', 'spaces/work/sign-in', { provider: 'google' })
     for (let i = 0; i < 100 && !(await spaces()).work.ai.google.signedIn; i++) await settled()
-    assert.deepEqual((await spaces()).work.ai.google.models[0], { id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['low', 'high', 'xhigh'] })
+    const both = await spaces()
+    assert.deepEqual(both.work.ai.google.models[0], { id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['low', 'high', 'xhigh'] })
+    assert.equal(both.personal.ai.google.signedIn, false, 'the other side does not see it')
     await call('POST', 'spaces/personal/sign-out', { provider: 'openai' })
-    await call('POST', 'spaces/personal/sign-out', { provider: 'google' })
+    await call('POST', 'spaces/work/sign-out', { provider: 'google' })
     const left = (await spaces()).personal.ai
-    assert.deepEqual([left.openai.own, left.openai.signedIn, left.google.signedIn, left.claude.own], [false, false, false, true])
+    assert.deepEqual([left.openai.signedIn, left.google.signedIn, left.claude.signedIn], [false, false, true])
     await call('PATCH', 'spaces/personal', { provider: 'openai' })
     assert.deepEqual(Object.values(await spaces()).map((space) => space.provider), ['claude', 'openai'])
 
@@ -1895,6 +1953,84 @@ test('each side can sign in to its own account, and out again', async () => {
     const { projects } = await call('GET', 'state')
     const level = (from, to) => projects.find((project) => project.id === from).links[to].level
     assert.deepEqual([level(a, b), level(b, a), level(b, c)], ['none', 'none', 'change'])
+  } finally {
+    process.kill(pid)
+  }
+})
+
+test('Work and Personal get different accounts, also after an update from the version that shared them', () => {
+  const now = store.load('config', null)
+  const before = (own) => {
+    const spaces = Object.fromEntries(['work', 'personal'].map((space) => [space, { factory: structuredClone(now.spaces[space].factory), ownAccount: own.includes(space) }]))
+    store.save('config', { claudeAi: false, obsidian: { on: true, vault: '/v', savePlans: false }, spaces })
+    return store.getConfig()
+  }
+  try {
+    for (const [own, holder] of [[[], 'work'], [['work'], 'personal'], [['personal'], 'work'], [['work', 'personal'], '']]) {
+      const config = before(own)
+      assert.equal(config.computer.claude, holder, `own accounts before: ${own}`)
+      assert.notEqual(store.accountOf(config, 'work'), store.accountOf(config, 'personal'))
+      assert.ok(!('ownAccount' in config.spaces.work))
+    }
+    const { spaces } = before([])
+    assert.deepEqual([spaces.work.claudeAi, spaces.personal.claudeAi, spaces.work.obsidian.vault, spaces.personal.obsidian.vault], [false, false, '/v', ''], 'the vault of before is only for Work')
+  } finally {
+    store.save('config', now)
+  }
+})
+
+test('a standard or design system that was for both sides gets a copy for each', () => {
+  setup({}, { more: [{ id: 'h', name: 'H', space: 'personal', path: folder(), tags: [], links: {}, overrides: {}, design: 'd1' }] })
+  store.save('standards', [{ id: 's1', rule: 'All', kind: 'Coding', tags: [] }])
+  store.save('designs', [{ id: 'd1', name: 'Look' }])
+  store.splitShared()
+  store.splitShared()
+  assert.deepEqual(store.load('standards', []).map((item) => [item.rule, item.space]), [['All', 'work'], ['All', 'personal']])
+  const [work, personal] = store.load('designs', [])
+  assert.deepEqual([work.id, work.space, personal.space, store.load('designs', []).length], ['d1', 'work', 'personal', 2])
+  assert.equal(store.getConfig().projects[1].design, personal.id)
+  store.save('standards', [])
+  store.save('designs', [])
+})
+
+test('the account of one side can not be used on the other, nor its vault', async () => {
+  const home = fs.mkdtempSync(path.join(HOME, 'apart-'))
+  // The sign-ins of this pretend computer have the same email as Personal's own would.
+  const computer = path.join(home, 'computer', 'personal')
+  fs.mkdirSync(computer, { recursive: true })
+  fs.writeFileSync(path.join(computer, 'signed-in'), '')
+  const claude = path.join(home, 'accounts/personal/signed-in')
+  fs.mkdirSync(path.dirname(claude), { recursive: true })
+  fs.writeFileSync(claude, '')
+  const env = { ORKOVO_HOME: home, ORKOVO_PORT: '47917', ORKOVO_NO_SCAN: '1', ORKOVO_APP: home, CLAUDE_CONFIG_DIR: computer, FAKE_AI: computer }
+  const link = new URL((await runStart(['--app'], env)).split('\n').find((text) => text.startsWith('orkovo-app ')).slice('orkovo-app '.length))
+  const { pid } = JSON.parse(fs.readFileSync(path.join(home, 'server.json')))
+  try {
+    const cookie = (await fetch(link)).headers.get('set-cookie').split(';')[0]
+    const call = async (method, url, body) => (await fetch(link.origin + '/api/' + url, { method, headers: { cookie }, body: body && JSON.stringify(body) })).json()
+    const spaces = async () => (await call('GET', 'state')).spaces
+
+    // Both were signed in to one account outside Orkovo: the side with the computer's sign-in stops using it.
+    for (let i = 0; i < 100 && !(await spaces()).work.ai.claude.problem; i++) await settled()
+    const { work, personal } = await spaces()
+    assert.match(work.ai.claude.problem, /same Claude account that Personal uses/)
+    assert.deepEqual([work.account, work.ai.claude.signedIn, personal.ai.claude.signedIn], ['work', false, true])
+    assert.match((await call('POST', 'spaces/work/sign-in', { computer: true })).error, /same Claude account that Personal uses/)
+
+    // OpenAI: Work has the computer's sign-in, so Personal gets neither that one nor the same account again.
+    assert.match((await call('POST', 'spaces/personal/sign-in', { provider: 'openai', computer: true })).error, /Work uses the OpenAI sign-in of this computer/)
+    await call('POST', 'spaces/personal/sign-in', { provider: 'openai' })
+    for (let i = 0; i < 100 && !(await spaces()).personal.ai.openai.problem; i++) await settled()
+    const { openai } = (await spaces()).personal.ai
+    assert.match(openai.problem, /same OpenAI account that Work uses/)
+    assert.deepEqual([openai.signedIn, fs.existsSync(path.join(home, 'openai/personal/signed-in'))], [false, false], 'it is signed out again')
+
+    const vault = path.join(home, 'vault')
+    fs.mkdirSync(path.join(vault, 'inside'), { recursive: true })
+    await call('PATCH', 'spaces/work/obsidian', { vault, on: true })
+    for (const theirs of [vault, path.join(vault, 'inside'), home])
+      assert.match((await call('PATCH', 'spaces/personal/obsidian', { vault: theirs })).error, /Work uses that vault/)
+    assert.equal((await spaces()).personal.obsidian.vault, '')
   } finally {
     process.kill(pid)
   }
@@ -2011,13 +2147,13 @@ test('a dismissed task takes its part in a related project along, and a dismisse
   assert.match(task('Big').runs.at(-1).summary, /no longer needed/)
 })
 
-test('a standard can be for Work, for Personal or for both', () => {
+test('a standard is for Work or for Personal, never both', () => {
   for (const { id } of getStandards()) removeStandard(id)
   addStandards([{ rule: 'All', kind: 'Coding' }, { rule: 'Office', kind: 'Coding', space: 'work' }, { rule: 'Home', kind: 'Coding', space: 'personal' }])
   const rules = (space) => standardsFor({ space, tags: [] }).map((item) => item.rule)
-  assert.deepEqual([rules('work'), rules('personal')], [['All', 'Office'], ['All', 'Home']])
+  assert.deepEqual([rules('work'), rules('personal')], [['All', 'Office'], ['Home']], 'without a side it is for Work')
   changeStandard(getStandards().find((item) => item.rule === 'Home').id, { space: '' })
-  assert.deepEqual(rules('work'), ['All', 'Office', 'Home'])
+  assert.deepEqual([rules('work'), rules('personal')], [['All', 'Office', 'Home'], []])
   for (const { id } of getStandards()) removeStandard(id)
 })
 
@@ -2538,6 +2674,8 @@ test('files added to a message are shown in the viewer, and nothing outside thei
     child.kill()
     await until(() => gone(child.pid))
   }
+  // Windows ends it without asking.
+  if (process.platform !== 'win32') assert.equal(child.exitCode, 0, 'quitting ends it tidily')
 })
 
 test('a project gives the names of its files, to say which one a message is about', async () => {

@@ -99,6 +99,7 @@ function ContextTab({ project }: { project: Project }) {
   const [reading, setReading] = useState(false)
   const [all, setAll] = useState(false)
   const { data: context, error } = useRead<Context>(`/projects/${project.id}/context`, `${project.filesAt} ${asked} ${project.notes}`)
+  const { obsidian } = state.spaces[project.space]
   const maps = state.tasks.filter((task) => task.projectId === project.id && (task.kind === 'map' || task.hasMap))
   if (error) return <Alert><AlertTitle>The folder could not be read</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>
   if (!context) return <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner />Reading the folder</p>
@@ -121,8 +122,8 @@ function ContextTab({ project }: { project: Project }) {
       <Section title="What the AI follows">
         <Standards project={project} />
         <Design project={project} />
-        <Setting title="Notes from Obsidian" about={state.obsidian.on ? 'The AI also reads this folder in your vault.' : <>Not connected. <a className="underline underline-offset-4" href="#/settings/computer">Connect Obsidian</a></>}>
-          {state.obsidian.on && (
+        <Setting title="Notes from Obsidian" about={obsidian.on ? 'The AI also reads this folder in your vault.' : <>Not connected. <a className="underline underline-offset-4" href="#/settings">Connect Obsidian</a></>}>
+          {obsidian.on && (
             <Select value={context.notes || '-'} onValueChange={(notes) => send('PATCH', `/projects/${project.id}`, { notes: notes === '-' ? '' : notes })}>
               <SelectTrigger aria-label="Notes folder" className="w-52"><SelectValue /></SelectTrigger>
               <SelectContent>

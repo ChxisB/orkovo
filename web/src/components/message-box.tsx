@@ -9,13 +9,33 @@ import { Input } from '@/components/ui/input'
 import { SelectTrigger } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Sort, Viewer, type Shown } from '@/components/viewer'
-import { useRead } from '@/lib/api'
+import { go, request, useRead, type Provider, type Task, type Work } from '@/lib/api'
 import { useDictation } from '@/lib/dictation'
+import { asksForWork, guessWork, titleOf } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /** What was typed and not sent, while the page is open. */
 export const drafts = new Map<string, string>()
-export type Message = { text: string; files: { name: string; data: string }[] }
+/** Normal answers straight away and changes nothing. The Factory plans, asks, builds and checks. */
+export type Mode = 'normal' | 'factory'
+/** `auto` says that the wording picked the Factory, and `stay` that the person picked Normal by hand. */
+export type Message = { text: string; files: { name: string; data: string }[]; mode?: Mode; auto?: boolean; stay?: boolean }
+const MODES = {
+  normal: ['Normal', 'Normal answers straight away. It reads the project and changes nothing.'],
+  factory: ['Factory', 'Factory plans, asks you, then builds and checks.'],
+}
+
+/** The first message of something new: a chat that answers at once, or a task for the Factory. */
+export async function begin({ mode, auto, stay, ...message }: Message, { project, provider, work, send }: { project: string; provider?: Provider; work?: Work; send: <T>(method: string, path: string, body: object) => Promise<T | undefined> }) {
+  const kind = work ?? guessWork(message.text) ?? 'code'
+  if (mode === 'normal') {
+    const { id } = await request<{ id: string }>('POST', '/chats', { ...message, project, provider, mode, stay, work: kind })
+    return go(`/chats/${id}`)
+  }
+  const task = await send<Task>('POST', '/tasks', { projectId: project, ...titleOf(message.text || message.files[0].name), files: message.files, work: kind, auto, start: true })
+  if (!task) return false
+  go(`/tasks/${task.id}`)
+}
 
 // The address a waiting file has on this page, to show it before it is sent.
 const addresses = new Map<File, string>()
@@ -28,9 +48,24 @@ const forget = (file: File) => {
 const isPicture = (file: File) => /\.(png|jpe?g|gif|webp)$/i.test(file.name)
 const sizeOf = ({ size }: File) => (size < 1e6 ? `${Math.max(1, Math.round(size / 1e3))} KB` : `${(size / 1e6).toFixed(1)} MB`)
 
-/** The box to write in: on Home, in a task and in a chat. Enter sends. `left` and `right` hold the choices for this message. With a `project`, one of its files can be named. */
-export function MessageBox({ id, label, placeholder, hint, left, right, project, focus = true, onSend }: { id: string; label: string; placeholder: string; hint?: ReactNode; left?: ReactNode; right?: ReactNode; project?: { id: string; name: string }; focus?: boolean; /** Gives false when it was not sent, so the text stays. */ onSend: (message: Message) => Promise<unknown> }) {
+/** The box to write in: on Home, in a task and in a chat. Enter sends. `left` and `right` hold the choices for this message. With a `project`, one of its files can be named.
+ *  With `modes`, the message goes to Normal or to the Factory, Tab switches, and `modes` holds the choices that only one of them has.
+ *  It starts on the mode chosen last, unless `start` says where this box starts. */
+export function MessageBox({ id, label, placeholder, hint, left, right, modes, start, project, focus = true, onSend }: { id: string; label: string; placeholder: string; hint?: ReactNode; left?: ReactNode; right?: ReactNode; modes?: Partial<Record<Mode, ReactNode>>; start?: Mode; project?: { id: string; name: string }; focus?: boolean; /** Gives false when it was not sent, so the text stays. */ onSend: (message: Message) => Promise<unknown> }) {
   const [text, setText] = useState(drafts.get(id) ?? '')
+  const [chosen, setChosen] = useState<Mode>(() => start ?? (localStorage.getItem('orkovo-mode') === 'factory' ? 'factory' : 'normal'))
+  const [picked, setPicked] = useState<Mode>() // by hand, for this message
+  const leaving = useRef(false)
+  const mode = picked ?? (asksForWork(text) ? 'factory' : chosen)
+  const auto = mode === 'factory' && !picked && chosen === 'normal'
+  const swap = () => {
+    const next = mode === 'factory' ? 'normal' : 'factory'
+    // On an empty box this chooses where to start, and the wording still counts. With words there, it overrules them.
+    setPicked(text || next !== (start ?? next) ? next : undefined)
+    if (start) return
+    setChosen(next)
+    localStorage.setItem('orkovo-mode', next)
+  }
   const [files, setFiles] = useState<File[]>([])
   const [busy, setBusy] = useState(false)
   const [shown, setShown] = useState<Shown | null>(null)
@@ -43,6 +78,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, project,
   const type = (next: string) => {
     setText(next)
     drafts.set(id, next)
+    if (!next) setPicked(undefined)
   }
   const add = (more: File[]) => {
     const all = [...files, ...more].slice(0, 10)
@@ -61,7 +97,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, project,
     voice.drop()
     setBusy(true)
     try {
-      const sent = await onSend({ text: text.trim(), files: await Promise.all(files.map(async (file) => ({ name: file.name, data: await toBase64(file) }))) })
+      const sent = await onSend({ text: text.trim(), files: await Promise.all(files.map(async (file) => ({ name: file.name, data: await toBase64(file) }))), ...(modes && { mode, auto, stay: picked === 'normal' }) })
       if (sent !== false) {
         type('')
         files.forEach(forget)
@@ -93,7 +129,12 @@ export function MessageBox({ id, label, placeholder, hint, left, right, project,
           aria-label={label} autoFocus={focus} rows={2} value={text} placeholder={voice.listening ? 'Speak now' : placeholder} readOnly={voice.listening}
           onChange={(event) => type(event.target.value)}
           onPaste={(event) => { if (event.clipboardData.files.length) { event.preventDefault(); add([...event.clipboardData.files]) } }}
-          onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send() } }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send() }
+            // Tab switches the mode. After Escape it moves on, as it does everywhere else.
+            else if (modes && event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !leaving.current) { event.preventDefault(); swap() }
+            leaving.current = event.key === 'Escape'
+          }}
           className="block field-sizing-content max-h-60 min-h-[66px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-6 outline-none placeholder:text-muted-foreground"
         />
         <div className="flex items-center justify-between gap-2 px-2 pt-1 pb-2">
@@ -117,15 +158,22 @@ export function MessageBox({ id, label, placeholder, hint, left, right, project,
             ) : voice.supported && (
               <Button type="button" variant="ghost" size="icon-sm" aria-label="Speak your message" title="Speak your message. Your computer turns it into text, and may send the sound to the company that makes it to do that." className="rounded-[9px] text-muted-foreground" onClick={() => { before.current = text.trimEnd(); voice.start() }}><MicIcon /></Button>
             )}
+            {modes && (
+              <Button type="button" variant="ghost" size="sm" title="Switch between Normal and Factory (Tab)" onClick={swap} className={cn('rounded-[9px] px-2 text-[13px] font-semibold', mode === 'factory' && 'text-tone-blue-fg hover:text-tone-blue-fg')}>
+                <span className="sr-only">Mode: </span>{MODES[mode][0]}
+                <kbd aria-hidden className="rounded border px-1 font-mono text-[11px] font-normal text-muted-foreground">Tab</kbd>
+              </Button>
+            )}
             {left}
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            {modes?.[mode]}
             {right}
             <Button type="submit" size="icon-sm" aria-label="Send" title="Send (Enter)" className="rounded-full" disabled={empty || busy}>{busy ? <Spinner /> : <ArrowUpIcon />}</Button>
           </div>
         </div>
       </div>
-      {hint && <p className="mt-2 text-center text-xs text-muted-foreground">{hint}</p>}
+      {(hint || modes) && <p role={modes && 'status'} className="mt-2 text-center text-xs text-muted-foreground">{modes && auto ? 'Switched to Factory because you asked for work. Press Tab to stay in Normal.' : hint ?? MODES[mode][1]}</p>}
       <Viewer shown={shown} onChange={setShown} />
       {project && <NameFile project={project} open={naming} onClose={() => setNaming(false)} onName={(name) => { setNaming(false); type(`${[text.trimEnd(), name].filter(Boolean).join(' ')} `) }} />}
     </form>

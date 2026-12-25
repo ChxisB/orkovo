@@ -1,8 +1,8 @@
 // Design systems: the colours, fonts and components Claude uses when it builds screens. They come from claude.ai or from files.
 import { HOME, SPACES, accountEnv } from './home.mjs'
-import { accountOf, accountsInUse, getConfig, line, load, newId, save } from './store.mjs'
+import { accountOf, getConfig, line, load, newId, save } from './store.mjs'
 import { LINK, SLUG, firstJson } from './artifacts.mjs'
-import { runClaude } from './claude.mjs'
+import { claudeAccount, runClaude } from './claude.mjs'
 import { readFiles, sortFiles } from './reading.mjs'
 
 const TYPES = ['.json', '.md', '.html', '.css', '.txt']
@@ -127,7 +127,7 @@ export async function readDesign(files, space) {
   }
 }
 
-const sideOf = (space) => (SPACES.includes(space) ? space : '')
+const sideOf = (space) => (SPACES.includes(space) ? space : 'work')
 export function saveDesign({ name: wanted, found, answers, files, space: side }) {
   const name = line(wanted, 60)
   if (!name) throw new Error('Give it a name first.')
@@ -137,14 +137,12 @@ export function saveDesign({ name: wanted, found, answers, files, space: side })
   const designs = getDesigns()
   const space = sideOf(side)
   // The same name again means newer files. It keeps its place, so projects that use it get the new version.
-  const old = designs.find((item) => item.source === 'files' && item.name.toLowerCase() === name.toLowerCase() && (!item.space || item.space === space))
-  const saved = { id: old?.id ?? newId(), name, source: 'files', files: list(files, 20).map((file) => line(file, 120)), at: new Date().toISOString(), space: old ? old.space : space, ...design }
+  const old = designs.find((item) => item.source === 'files' && item.name.toLowerCase() === name.toLowerCase() && item.space === space)
+  const saved = { id: old?.id ?? newId(), name, source: 'files', files: list(files, 20).map((file) => line(file, 120)), at: new Date().toISOString(), space, ...design }
   save('designs', old ? designs.map((item) => (item === old ? saved : item)) : [saved, ...designs])
   return { id: saved.id }
 }
 
-/** For which side it is: Work, Personal, or both. */
-export const moveDesign = (id, space) => save('designs', getDesigns().map((item) => (item.id === id ? { ...item, space: sideOf(space) } : item)))
 export const removeDesign = (id) => save('designs', getDesigns().filter((item) => item.id !== id))
 
 // ---- from claude.ai -------------------------------------------------------------
@@ -204,8 +202,18 @@ ${SORT}`,
 
 const keep = (read, space) => {
   const designs = getDesigns()
-  const old = designs.find((item) => item.slug === read.slug)
-  save('designs', old ? designs.map((item) => (item === old ? { id: old.id, space: old.space, ...read } : item)) : [...designs, { id: newId(), space, ...read }])
+  const old = designs.find((item) => item.slug === read.slug && item.space === space)
+  save('designs', old ? designs.map((item) => (item === old ? { id: old.id, space, ...read } : item)) : [...designs, { id: newId(), space, ...read }])
+}
+
+/** Those of these sides that use claude.ai and are signed in. Fails when there is none, with the reason. */
+export async function claudeAiSides(sides = SPACES) {
+  const on = sides.filter((space) => getConfig().spaces[space].claudeAi)
+  if (!on.length) throw new Error('claude.ai is switched off in Settings.')
+  const signedIn = await Promise.all(on.map(async (space) => (await claudeAccount(accountOf(getConfig(), space))).signedIn))
+  const ready = on.filter((_, at) => signedIn[at])
+  if (!ready.length) throw new Error('Claude is not signed in. Sign in under Settings, then try again.')
+  return ready
 }
 
 let syncing = null
@@ -213,28 +221,24 @@ let syncing = null
 // shortcut: reads every design system again each time, because the list does not say what changed. Compare versions when people have many.
 export const syncDesigns = (id) => (syncing ??= sync(id).finally(() => (syncing = null)))
 async function sync(id) {
-  if (!getConfig().claudeAi) throw new Error('claude.ai is switched off in Settings.')
   const one = id && getDesigns().find((item) => item.id === id && item.slug)
   if (id && !one) throw new Error('That design system is no longer there.')
-  const accounts = accountsInUse(getConfig())
-  const all = one ? [one] : (await Promise.all(accounts.map(listSystems))).flat()
-  // One that both accounts can open is read once.
-  const wanted = all.filter(({ slug }, at) => all.findIndex((item) => item.slug === slug) === at).slice(0, MOST_SYSTEMS)
-  // One that only the account of one side can open is for that side.
-  const sideFor = ({ slug }) => {
-    const sides = SPACES.filter((space) => all.some((item) => item.slug === slug && item.account === accountOf(getConfig(), space)))
-    return sides.length === 1 ? sides[0] : ''
-  }
+  // Each side reads with its own account, and keeps what it reads to itself.
+  const sides = await claudeAiSides(one ? [one.space] : SPACES)
+  const all = one ? [one] : (await Promise.all(sides.map(async (space) => (await listSystems(accountOf(getConfig(), space))).map((item) => ({ ...item, space }))))).flat()
+  const wanted = SPACES.flatMap((space) => all.filter((item) => item.space === space).slice(0, MOST_SYSTEMS))
   const failed = []
   const queue = [...wanted]
   // Three at a time, so a sync never takes over the computer.
   await Promise.all([1, 2, 3].map(async () => {
-    for (let item = queue.shift(); item; item = queue.shift()) await readOnClaudeAi(item).then((read) => keep(read, sideFor(item)), (error) => failed.push({ name: item.name, why: error.message }))
+    for (let item = queue.shift(); item; item = queue.shift())
+      await readOnClaudeAi({ ...item, account: accountOf(getConfig(), item.space) }).then((read) => keep(read, item.space), (error) => failed.push({ name: item.name, why: error.message }))
   }))
   if (!one) {
-    // One that is gone from claude.ai goes here too, unless a project still uses it.
+    // One that is gone from claude.ai goes here too, unless a project still uses it. A side that was not asked keeps all.
     const { projects } = getConfig()
-    save('designs', getDesigns().filter((item) => !item.slug || wanted.some(({ slug }) => slug === item.slug) || projects.some((project) => project.design === item.id)))
+    const gone = (item) => item.slug && sides.includes(item.space) && !wanted.some(({ slug, space }) => slug === item.slug && space === item.space) && !projects.some((project) => project.design === item.id)
+    save('designs', getDesigns().filter((item) => !gone(item)))
     save('designsSynced', new Date().toISOString())
   }
   if (failed.length && failed.length === wanted.length) throw new Error(failed[0].why)

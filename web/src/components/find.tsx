@@ -12,8 +12,8 @@ export const openFind = () => dispatchEvent(new Event(OPEN))
 
 type Found = { group: string; name: string; also?: string; word: string; tone?: Tone; live?: boolean; to: string; act?: () => void }
 const PLACES: [string, string, string][] = [
-  ['AI accounts', 'settings sign in claude openai google default plan', '/settings'], ['Factory settings', 'steps model effort permissions worktrees subagents', '/settings/factory'], ['Coding standards', 'rules marketing seo', '/settings/standards'], ['Design systems', 'colours fonts', '/settings/design'],
-  ['Connections and this computer', 'settings claude.ai obsidian vs code start login', '/settings/computer'], ['Schedules', 'reminder repeat', '/schedules'], ['Add a project', 'folder', '/add'], ['Clean up storage', 'disk space', '/clean-up'],
+  ['AI accounts', 'settings sign in claude openai google default plan claude.ai obsidian', '/settings'], ['Factory settings', 'steps model effort permissions worktrees subagents', '/settings/factory'], ['Coding standards', 'rules marketing seo', '/settings/standards'], ['Design systems', 'colours fonts', '/settings/design'],
+  ['This computer', 'settings vs code start login storage', '/settings/computer'], ['Schedules', 'reminder repeat', '/schedules'], ['Add a project', 'folder', '/add'], ['Clean up storage', 'disk space', '/clean-up'],
 ]
 
 /** Finds a task, chat, project or page of this side, and starts a new task from the same words. */

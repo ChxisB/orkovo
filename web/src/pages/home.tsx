@@ -3,13 +3,13 @@ import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, PlusIcon, SlidersHorizont
 import { toast } from 'sonner'
 import { AiAccounts } from '@/components/ai'
 import { LineRow, Quiet, SmallHead, StateWord, useClock } from '@/components/bits'
-import { drafts, MessageBox, QuietTrigger } from '@/components/message-box'
+import { begin, drafts, MessageBox, QuietTrigger } from '@/components/message-box'
 import { Page, Scroll } from '@/components/page'
 import { QuestionCard } from '@/components/question'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/select'
 import { go, useStore, type Task, type Work } from '@/lib/api'
-import { guessWork, isSnoozed, nearlyFull, questionsOf, SPACE, statusOf, titleOf, when, WORK, WORKS } from '@/lib/format'
+import { isSnoozed, nearlyFull, questionsOf, SPACE, statusOf, when, WORK, WORKS } from '@/lib/format'
 
 export default function HomePage() {
   const { state, tasks, projects, projectName, send, space } = useStore()
@@ -106,14 +106,14 @@ function NewTask() {
   const project = projects.find(({ id }) => id === chosen) ?? projects[0]
   return (
     <MessageBox
-      key={round} id="home" label="What should we work on?" placeholder="Say it in your own words" project={project}
+      key={round} id="home" label="What should we work on?" placeholder="Ask anything, or say what to make" project={project}
       left={
         <Select value={project.id} onValueChange={(id) => { setChosen(id); localStorage.setItem('orkovo-project', id) }}>
           <QuietTrigger aria-label="Project"><SelectValue /></QuietTrigger>
           <SelectContent>{projects.map(({ id, name }) => <SelectItem key={id} value={id}>{name}</SelectItem>)}</SelectContent>
         </Select>
       }
-      right={
+      modes={{ factory: (
         <>
           <Select value={work} onValueChange={(next) => setWork(next as Work)}>
             <QuietTrigger aria-label="Kind of work"><SelectValue /></QuietTrigger>
@@ -121,12 +121,11 @@ function NewTask() {
           </Select>
           <Button asChild variant="ghost" size="icon-sm" title="More choices" className="rounded-[9px] text-muted-foreground"><a href={`#/tasks/new/${project.id}`}><SlidersHorizontalIcon /><span className="sr-only">More choices for this task</span></a></Button>
         </>
-      }
-      onSend={async ({ text, files }) => {
-        const task = await send<Task>('POST', '/tasks', { projectId: project.id, ...titleOf(text || files[0].name), files, work: work === 'auto' ? guessWork(text) ?? 'code' : work, start: true })
-        if (!task) return false
-        drafts.delete('home')
-        go(`/tasks/${task.id}`)
+      ) }}
+      onSend={async (message) => {
+        const sent = await begin(message, { project: project.id, work: message.mode === 'factory' && work !== 'auto' ? work : undefined, send })
+        if (sent !== false) drafts.delete('home')
+        return sent
       }}
     />
   )
