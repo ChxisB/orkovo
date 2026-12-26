@@ -190,7 +190,7 @@ export function LiveView({ task, tries, comments = [], big, onNext }: { task: Ta
               <>
                 <h3 className="px-[18px] pt-4 pb-1.5 text-[13px] font-medium">From you</h3>
                 <ol className="pb-3">
-                  {pinned.map((comment, index) => <li key={comment.id} className="flex gap-3 px-[18px] py-2"><span aria-hidden className="grid size-[22px] shrink-0 place-items-center rounded-full bg-tone-red text-xs font-semibold text-white">{index + 1}</span><span className="min-w-0"><span className="block wrap-anywhere">{comment.text}</span><span className="block text-[13px] text-muted-foreground">{!comment.seen && (live?.paused || live?.taken) ? `${who} reads it when you let it go on.` : reading(task, comment)}</span></span></li>)}
+                  {pinned.map((comment, index) => <li key={comment.id} className="flex gap-3 px-[18px] py-2"><span aria-hidden className="grid size-[22px] shrink-0 place-items-center rounded-full bg-tone-red text-xs font-semibold text-white">{index + 1}</span><span className="min-w-0"><span className="block wrap-anywhere">{comment.text}</span><span className="block text-[13px] text-muted-foreground">{reading(task, comment)}</span></span></li>)}
                 </ol>
               </>
             )}

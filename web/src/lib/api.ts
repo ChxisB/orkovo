@@ -37,9 +37,9 @@ export type Project = {
   jira?: JiraLink; jiraSync: { busy?: boolean; at?: string; error?: string } | null
 }
 
-export type Question = { kind: 'claude' | 'plan' | 'ship' | 'problem' | 'permission' | 'other'; text: string; options: string[]; detail?: string }
+export type Question = { kind: 'claude' | 'plan' | 'ship' | 'problem' | 'permission' | 'pause' | 'other'; text: string; options: string[]; detail?: string; /** A pause that all of the task waits for. */ all?: boolean }
 export type Run = {
-  id: string; step: string; kind: string; round: number; title: string; /** It only answered. */ answered?: boolean
+  id: string; step: string; kind: string; round: number; title: string; /** It only answered. */ answered?: boolean; /** The sub-task it does. */ part?: string
   status: 'queued' | 'running' | 'waiting' | 'done' | 'stopped' | 'failed'
   answers: { question: string; answer: string; at: string }[]
   worked: number; waited: number; since: string | null; askedAt: string | null; startedAt: string | null; endedAt: string | null
@@ -79,8 +79,8 @@ export type Result = {
 export type Source = { fact: string; from: string; place: string; quote: string; step: string; round: number }
 /** A file of a task. `at`: when it was last changed. */
 export type TaskFile = { name: string; as: 'markdown' | 'text' | 'word' | 'pdf' | 'page' | 'picture' | 'other'; at: number; text?: string }
-/** From the person, or the answer to it. `step` is the later step it is for, or empty for now. `seen`: whoever does the step has it. `part` is the sub-task it is on. */
-export type Comment = { id: string; from?: Provider; step: string; text: string; at: string; seen?: boolean; answered?: boolean; about?: About; part?: string }
+/** From the person, or the answer to it. `step` is the later step it is for, or empty for now. `seen`: whoever does the step has it. `missed`: it could not be answered. `part` is the sub-task it is on. */
+export type Comment = { id: string; from?: Provider; step: string; text: string; at: string; seen?: boolean; answered?: boolean; missed?: boolean; about?: About; part?: string }
 /** What a comment points at. `shot` is the picture of it, `place` the spot in there. */
 export type About = { name: string; at: string; words?: string; step?: string; place?: { x: number; y: number }; shot?: string; shape?: [number, number] }
 

@@ -1,8 +1,8 @@
-import { useState } from 'react'
-import { ListChecksIcon, MessageSquareIcon, PlayIcon, PlusIcon } from 'lucide-react'
-import { Chip, Fold, LineRow, PageTabs, Quiet, SmallHead, useClock, Word } from '@/components/bits'
-import { useStore, type Part, type Step, type Task, type Work } from '@/lib/api'
-import { ago, boardParts, duration, guessWork, PART, plural, progressText, roundOf, statusOf, stepNow, stepSetup, wordOf, workedMs, type Status } from '@/lib/format'
+import { useState, type ReactNode } from 'react'
+import { CheckIcon, CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleDotIcon, CirclePauseIcon, CircleSlashIcon, ClockIcon, ListChecksIcon, ListTreeIcon, MessageSquareIcon, PlayIcon, PlusIcon, type LucideIcon } from 'lucide-react'
+import { Chip, Fold, PageTabs, Quiet, SmallHead, useClock, Word } from '@/components/bits'
+import { useStore, type Step, type Task, type Work } from '@/lib/api'
+import { ago, boardParts, duration, guessWork, PART, plural, progressText, roundOf, statusOf, stepIcon, stepNow, stepSetup, wordOf, workedMs, type Status, type Tone } from '@/lib/format'
 import { peek } from '@/lib/peek'
 import { cn } from '@/lib/utils'
 
@@ -42,19 +42,25 @@ export function TaskViews({ view, ...props }: Props & { view: string }) {
 function Doing({ task }: { task: Task }) {
   const { send } = useStore()
   const status = statusOf(task)
-  if (status === 'upcoming') return <Quiet size="xs" className="relative -mr-2 shrink-0" aria-label={`Start ${task.title}`} onClick={() => send('POST', `/tasks/${task.id}/start`, {})}><PlayIcon />Start</Quiet>
-  if (status === 'working') return <Word tone="blue" live><span className="sr-only">Working for </span>{duration(workedMs(task.runs))}</Word>
-  if (status === 'done') return <Word>{ago(task.doneAt)}</Word>
+  if (status === 'upcoming') return <Quiet size="xs" className="relative -mr-2 ml-auto shrink-0" aria-label={`Start ${task.title}`} onClick={() => send('POST', `/tasks/${task.id}/start`, {})}><PlayIcon />Start</Quiet>
+  if (status === 'done') return <Word className="ml-auto">{ago(task.doneAt)}</Word>
+  if (status === 'working') return <Chip tone="blue" dot="live" className="ml-auto tabular-nums"><span className="sr-only">Working for </span>{duration(workedMs(task.runs))}</Chip>
   const { label, tone } = wordOf(task)
-  return <Word tone={tone}>{label}</Word>
+  return <Chip tone={tone} dot className="ml-auto">{label}</Chip>
 }
 /** Opens the task in the drawer. With `part`, at that sub-task. */
 const Name = ({ task, part, className }: { task: Task; part?: string; className?: string }) => <a href={`#/tasks/${task.id}`} onClick={peek(task.id, part)} className={cn('font-medium outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-3 focus-visible:after:ring-ring/50', className)}>{part ?? task.title}</a>
-/** How many of its sub-tasks are done. */
-function Ticked({ task }: { task: Task }) {
+/** How many of its sub-tasks are done, with a bar that fills up. */
+function Ticked({ task, className }: { task: Task; className?: string }) {
   const list = task.checklist ?? []
   const done = list.filter((item) => item.state === 'done').length
-  return list.length > 0 && <span className="flex shrink-0 items-center gap-1 text-[13px] text-muted-foreground tabular-nums" title={`Checklist: ${done} of ${list.length} done`}><ListChecksIcon aria-label="Checklist" className="size-3.5" />{done}/{list.length}</span>
+  return list.length > 0 && (
+    <span className={cn('flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums', className)} title={`Checklist: ${done} of ${list.length} done`}>
+      <ListChecksIcon aria-label="Checklist" className="size-3.5 shrink-0" />
+      <span aria-hidden className="h-1 flex-1 overflow-hidden rounded-full bg-track"><span className="block h-full rounded-full bg-tone-green transition-[width]" style={{ width: `${(done / list.length) * 100}%` }} /></span>
+      {done}/{list.length}
+    </span>
+  )
 }
 /** Where it belongs: its project, its plan and its issue in Jira. */
 const useAbout = (projectId?: string) => {
@@ -63,6 +69,8 @@ const useAbout = (projectId?: string) => {
 }
 
 const SHOWN = 20
+/** One ticket on the board, the same for a task and for a sub-task. */
+const TICKET = 'relative flex shrink-0 flex-col gap-2 rounded-xl border bg-card p-3 text-sm shadow-xs transition-[border-color,box-shadow] hover:border-ring hover:shadow-md dark:bg-muted/70'
 /** Columns side by side. The board scrolls to the side, each column up and down. `data-fill` makes the page as high as the window. */
 function Board(props: Props) {
   const about = useAbout(props.projectId)
@@ -70,28 +78,40 @@ function Board(props: Props) {
   const card = (task: Task) => {
     const round = roundOf(task)
     return (
-      <li key={task.id} className="relative flex shrink-0 flex-col gap-3 rounded-xl border bg-card px-4 py-3.5 text-sm hover:border-ring">
-        <Name task={task} className="leading-[1.45] wrap-anywhere" />
-        <span className="flex min-h-5 items-center justify-between gap-3 text-[13px] text-muted-foreground"><span className="mr-auto truncate" title={about(task)}>{round ? `Round ${round.round} of ${round.max}` : about(task)}</span><Ticked task={task} /><Doing task={task} /></span>
+      <li key={task.id} className={TICKET}>
+        {about(task) && <span className="truncate text-xs text-muted-foreground" title={about(task)}>{about(task)}</span>}
+        <Name task={task} className="line-clamp-3 leading-5 wrap-anywhere" />
+        <Ticked task={task} />
+        <span className="flex min-h-[22px] items-center gap-3">
+          {round && <span className="text-xs text-muted-foreground">Round {round.round} of {round.max}</span>}
+          <Doing task={task} />
+        </span>
       </li>
     )
   }
   return (
-    <section data-fill aria-label="Tasks in each step" tabIndex={0} className="side-scroll -mx-6 flex min-h-0 flex-1 gap-5 overflow-x-auto px-6 outline-none">
-      {columnsOf(props).map(({ name, tasks }) => {
-        const mine = parts.filter((item) => item.column === name)
+    <section data-fill aria-label="Tasks in each step" tabIndex={0} className="side-scroll -mx-6 flex min-h-0 flex-1 gap-3 overflow-x-auto px-6 outline-none">
+      {columnsOf(props).map(({ name, step, tasks }) => {
+        const all = parts.filter((item) => item.column === name)
         const shown = name === 'Done' ? tasks.slice(0, SHOWN) : tasks
-        // In Done, sub-tasks come after what waits for a look. In a step, each one comes under its task.
-        const ready = shown.filter((task) => task.ready).length
+        // In Done, only the newest sub-tasks, of the tasks that are shown.
+        const mine = name === 'Done' ? shown.flatMap((task) => all.filter((item) => item.task === task)).slice(0, SHOWN) : all
+        const count = tasks.length + all.length
+        const Icon = name === 'Up next' ? CircleDashedIcon : name === 'Done' ? CircleCheckIcon : step ? stepIcon(step) : CircleDotIcon
         return (
-          <section key={name} aria-label={name} className="flex max-h-full w-[252px] shrink-0 flex-col gap-2">
-            <h2 className="flex items-center justify-between px-1 text-[13px] font-medium">{name}<span className="font-normal text-muted-foreground tabular-nums">{tasks.length + mine.length || ''}</span></h2>
-            <ul className="-mx-1 flex min-h-0 flex-col gap-2.5 overflow-y-auto p-1 [scrollbar-width:none]">
-              {name === 'Done'
-                ? [...shown.slice(0, ready).map(card), ...mine.map((item) => <PartCard key={`${item.task.id} ${item.part.title}`} {...item} />), ...shown.slice(ready).map(card)]
-                : shown.flatMap((task) => [card(task), ...mine.filter((item) => item.task === task).map((item) => <PartCard key={`${task.id} ${item.part.title}`} {...item} />)])}
+          <section key={name} aria-label={name} className="flex max-h-full w-[272px] shrink-0 flex-col rounded-2xl bg-muted/70 dark:bg-muted/30">
+            <h2 className="flex items-center gap-2 px-3.5 pt-3 pb-1 text-[13px] font-medium">
+              <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">{name}</span>
+              {count > 0 && <span className="rounded-full bg-background px-2 text-xs font-normal text-muted-foreground tabular-nums">{count}</span>}
+            </h2>
+            <ul className="flex min-h-0 flex-col gap-2 overflow-y-auto p-2 [scrollbar-width:none]">
+              {/* Tasks first, so that sub-tasks do not hang under theirs. */}
+              {shown.map(card)}
+              {mine.map((item) => <PartCard key={`${item.task.id} ${item.part.title}`} {...item} />)}
               {name === 'Up next' && props.projectId && <li><AddTask projectId={props.projectId} group={props.group ?? ''} work={props.work ?? 'code'} /></li>}
-              {name === 'Done' && tasks.length > SHOWN && <li><Quiet onClick={props.onAll}>See all {tasks.length}</Quiet></li>}
+              {!count && !(name === 'Up next' && props.projectId) && <li className="rounded-xl border border-dashed px-3 py-5 text-center text-xs text-muted-foreground">Nothing here</li>}
+              {name === 'Done' && (tasks.length > SHOWN || all.length > mine.length) && <li><Quiet onClick={props.onAll}>See all {tasks.length} tasks</Quiet></li>}
             </ul>
           </section>
         )
@@ -100,17 +120,16 @@ function Board(props: Props) {
   )
 }
 
-/** One sub-task on the board, set in a little so that it reads as part of a task. */
-function PartCard({ task, part }: { task: Task; part: Part }) {
-  const { label, tone } = PART[part.state]
+/** A sub-task as a ticket of its own, with the name of its task above it. */
+function PartCard({ task, part, held }: ReturnType<typeof boardParts>[number]) {
+  const { label, tone } = held ? { label: 'Waiting', tone: 'plain' as const } : PART[part.state]
   return (
-    <li className="relative ml-3 flex shrink-0 flex-col gap-1.5 rounded-xl border bg-card px-3.5 py-2.5 text-[13px] hover:border-ring">
-      <Name task={task} part={part.title} className="leading-[1.45] wrap-anywhere" />
-      <span className="truncate text-muted-foreground" title={task.title}>{task.title}</span>
-      <span className="flex items-center gap-2">
-        <Chip className="bg-muted/60">Subtasks</Chip>
-        {part.comments > 0 && <span className="flex items-center gap-1 text-muted-foreground tabular-nums" title={plural(part.comments, 'comment')}><MessageSquareIcon aria-label="Comments" className="size-3.5" />{part.comments}</span>}
-        <Word tone={tone} live={part.state === 'now'} className="ml-auto">{label}</Word>
+    <li className={TICKET}>
+      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" title={`Sub-task of ${task.title}`}><ListTreeIcon aria-label="Sub-task of" className="size-3.5 shrink-0" /><span className="truncate">{task.title}</span></span>
+      <Name task={task} part={part.title} className="line-clamp-3 leading-5 wrap-anywhere" />
+      <span className="flex min-h-[22px] items-center gap-3">
+        <Chip tone={tone} dot={part.state === 'now' ? 'live' : true}>{label}</Chip>
+        {part.comments > 0 && <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground tabular-nums" title={plural(part.comments, 'comment')}><MessageSquareIcon aria-label="Comments" className="size-3.5" />{part.comments}</span>}
       </span>
     </li>
   )
@@ -139,36 +158,49 @@ function AddTask({ projectId, group, work }: { projectId: string; group: string;
   )
 }
 
+/** The mark in front of a line, by how the task is doing. */
+const MARK: Record<Status, [LucideIcon, string]> = {
+  answer: [CircleAlertIcon, 'text-tone-amber-fg'], check: [CircleCheckIcon, 'text-tone-green-fg'], working: [CircleDotIcon, 'text-tone-blue-fg'], failed: [CircleAlertIcon, 'text-tone-red-fg'],
+  held: [ClockIcon, 'text-muted-foreground'], limit: [ClockIcon, 'text-muted-foreground'], upcoming: [CircleDashedIcon, 'text-muted-foreground'],
+  stopped: [CirclePauseIcon, 'text-muted-foreground'], done: [CheckIcon, 'text-muted-foreground'], dismissed: [CircleSlashIcon, 'text-muted-foreground'],
+}
+/** Some lines in one frame. */
+const Lines = ({ children }: { children: ReactNode }) => <div className="lined overflow-hidden rounded-xl border bg-card shadow-xs dark:bg-muted/40">{children}</div>
 function Line({ task, about, step = true }: { task: Task; about: string; /** Says where it is. */ step?: boolean }) {
+  const [Icon, tone] = MARK[statusOf(task)]
+  const under = [about, step && ['active', 'stopped', 'failed'].includes(task.status) && progressText(task)].filter(Boolean).join(' · ')
   return (
-    <LineRow className="min-h-10">
-      <Name task={task} className="max-w-[360px] min-w-0 truncate font-normal" />
-      <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">{about}</span>
-      {step && ['active', 'stopped', 'failed'].includes(task.status) && <span className="shrink-0 text-[13px] text-muted-foreground">{progressText(task)}</span>}
-      <Ticked task={task} />
-      <Doing task={task} />
-    </LineRow>
+    <div className="relative flex min-h-[52px] items-center gap-3 px-3.5 py-2 text-sm hover:bg-muted/60">
+      <Icon aria-hidden className={cn('size-4 shrink-0', tone)} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <Name task={task} className="truncate focus-visible:after:ring-inset" />
+        {under && <span className="truncate text-xs text-muted-foreground">{under}</span>}
+      </span>
+      <Ticked task={task} className="w-28 max-sm:hidden" />
+      <span className="flex w-28 shrink-0 justify-end max-sm:w-auto"><Doing task={task} /></span>
+    </div>
   )
 }
 
-const GROUPS: [string, Status[]][] = [['Needs your answer', ['answer', 'failed']], ['Ready to check', ['check']], ['Working', ['working', 'held', 'limit']], ['Up next', ['stopped', 'upcoming']], ['Finished', ['done']]]
+const GROUPS: [string, Tone, Status[]][] = [['Needs your answer', 'amber', ['answer', 'failed']], ['Ready to check', 'green', ['check']], ['Working', 'blue', ['working', 'held', 'limit']], ['Up next', 'plain', ['stopped', 'upcoming']], ['Finished', 'plain', ['done']]]
+const DOT: Record<Tone, string> = { plain: 'bg-ring', amber: 'bg-tone-amber', blue: 'bg-tone-blue', green: 'bg-tone-green', red: 'bg-tone-red' }
 function List({ tasks, projectId }: Props) {
   const about = useAbout(projectId)
   const [all, setAll] = useState(false)
   const sorted = [...tasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   const gone = sorted.filter((task) => task.status === 'dismissed')
-  const groups = GROUPS.map(([name, has]) => ({ name, items: sorted.filter((task) => has.includes(statusOf(task))) })).filter(({ items }) => items.length)
+  const groups = GROUPS.map(([name, tone, has]) => ({ name, tone, items: sorted.filter((task) => has.includes(statusOf(task))) })).filter(({ items }) => items.length)
   return (
-    <div className="mx-auto flex w-full max-w-[720px] flex-col gap-5">
+    <div className="mx-auto flex w-full max-w-[860px] flex-col gap-5">
       {!tasks.length && <p className="pt-10 text-center text-sm text-muted-foreground">No tasks yet.</p>}
-      {groups.map(({ name, items }) => (
-        <section key={name} aria-label={name}>
-          <SmallHead>{name}</SmallHead>
-          {(all || name !== 'Finished' ? items : items.slice(0, SHOWN)).map((task) => <Line key={task.id} task={task} about={about(task)} />)}
-          {!all && name === 'Finished' && items.length > SHOWN && <Quiet className="-ml-2.5" onClick={() => setAll(true)}>See all {items.length}</Quiet>}
+      {groups.map(({ name, tone, items }) => (
+        <section key={name} aria-label={name} className="flex flex-col gap-1">
+          <SmallHead className="px-1 text-foreground"><span aria-hidden className={cn('size-2 rounded-full', DOT[tone])} />{name}<span className="font-normal text-muted-foreground tabular-nums">{items.length}</span></SmallHead>
+          <Lines>{(all || name !== 'Finished' ? items : items.slice(0, SHOWN)).map((task) => <Line key={task.id} task={task} about={about(task)} />)}</Lines>
+          {!all && name === 'Finished' && items.length > SHOWN && <Quiet className="self-start" onClick={() => setAll(true)}>See all {items.length}</Quiet>}
         </section>
       ))}
-      {gone.length > 0 && <Fold name="No longer needed" info={gone.length}>{gone.map((task) => <Line key={task.id} task={task} about={about(task)} />)}</Fold>}
+      {gone.length > 0 && <Fold name="No longer needed" info={gone.length}><Lines>{gone.map((task) => <Line key={task.id} task={task} about={about(task)} />)}</Lines></Fold>}
     </div>
   )
 }
@@ -198,7 +230,7 @@ function Flow(props: Props) {
       </div>
       <section aria-label={open.name} className="mx-auto mt-6 w-full max-w-[720px]">
         <SmallHead action={props.projectId && open.step && <span className="truncate">{stepSetup(open.step)}</span>}>{open.name}</SmallHead>
-        {open.tasks.length ? open.tasks.slice(0, open.name === 'Done' ? SHOWN : undefined).map((task) => <Line key={task.id} task={task} about={about(task)} step={false} />) : <p className="py-2 text-sm text-muted-foreground">No tasks here now.</p>}
+        {open.tasks.length ? <Lines>{open.tasks.slice(0, open.name === 'Done' ? SHOWN : undefined).map((task) => <Line key={task.id} task={task} about={about(task)} step={false} />)}</Lines> : <p className="py-2 text-sm text-muted-foreground">No tasks here now.</p>}
         {open.name === 'Done' && open.tasks.length > SHOWN && <Quiet className="-ml-2.5" onClick={props.onAll}>See all {open.tasks.length}</Quiet>}
       </section>
     </>

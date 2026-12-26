@@ -67,7 +67,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   const look = (panel: string) => (drawer ? void go(`/tasks/${id}/${panel}`) : side.show(panel))
 
   if (!drawer && task.kind === 'map' && full?.map && !active) {
-    return <><Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}/context`]]} badge={<StateWord task={task} />} actions={<Actions task={task} full={full} />} /><div className="min-h-0 flex-1 overflow-y-auto"><FlowMap key={full.updatedAt} map={full.map} /></div></>
+    return <><Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}/context`]]} badge={<StateWord task={task} />} actions={<><Main task={task} /><More task={task} full={full} /></>} /><div className="min-h-0 flex-1 overflow-y-auto"><FlowMap key={full.updatedAt} map={full.map} /></div></>
   }
 
   const files = changed?.files ?? []
@@ -93,6 +93,11 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
     task.artifacts.length > 0 && { id: 'artifacts', name: 'Artifacts', view: <div className="flex flex-col gap-5 px-5 pt-1 pb-8"><Gallery>{task.artifacts.map((item) => <ArtifactCard key={item.slug} item={state.artifacts.items.find((other) => other.url === item.url) ?? { ...item, preview: null }} />)}</Gallery><p className="text-[13px] text-muted-foreground"><a className="underline underline-offset-4" href={`#/projects/${task.projectId}/artifacts`}>Add another one</a> from the project.</p></div> },
   ] as (Panel | false)[]).filter((panel): panel is Panel => Boolean(panel))
 
+  const talks = task.kind === 'task' && task.status !== 'dismissed'
+  // How the task is doing, and what can be done now, sit inside the message box, so nothing lies over the messages. They go
+  // to the top line when that box is not on screen: there is none, or an enlarged side panel covers it.
+  const atTop = !talks || (!drawer && side.open && side.big && panels.length > 0)
+
   const later = active ? task.steps.slice(task.steps.findIndex((item) => item.id === task.step) + 1) : []
   const target = later.some((item) => item.id === step) ? step : NOW
   const boxId = `task ${id}`
@@ -102,11 +107,13 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
     await send('POST', `/tasks/${id}/live`, { do: 'open', address: page })
   }
   const read = !code && task.files?.length ? () => look('files') : undefined
-  const ask = part ? 'Say something about this sub-task' : task.tryOut ? (tested ? 'Say what else to try' : 'Say something about this test') : finished ? 'Ask a question, or ask for a change' : 'Say something about this task'
+  const ask = part ? 'Say something about this sub-task' : task.tryOut ? (tested ? 'Say what else to try' : 'Say something about this test') : finished ? 'Ask a question, or ask for a change' : active || task.status === 'stopped' ? 'Ask something, or say what to change' : 'Say something about this task'
   const pick = (next: string) => {
     setPicked(next)
     if (next) setTimeout(() => foot.current?.querySelector('textarea')?.focus(), 0)
   }
+
+  const badge = <>{task.tryOut && <Word tone="green">Test</Word>}<StateWord task={task} /></>
 
   const story = (
     <>
@@ -122,7 +129,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
           ? <Outcome task={task} full={full} files={code ? files : []} onFiles={() => look('changes')} onDocument={read} onShow={show} onFinish={(text) => { drafts.set(boxId, text); setBox(box + 1) }} />
           : <><Told task={task} full={full} /><Now task={task} files={code ? files : []} onPlan={task.hasPlan ? () => look('plan') : undefined} onFiles={() => look('changes')} onDocument={read} />{tested && <AfterTest task={task} />}</>}
       </Log>
-      {task.status !== 'dismissed' && task.kind === 'task' && (
+      {talks && (
         <Foot>
           <div ref={foot}>
             <MessageBox
@@ -136,6 +143,12 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
                   <SelectContent><SelectItem value={NOW}>For now</SelectItem>{later.map((item) => <SelectItem key={item.id} value={item.id}>For {item.name}</SelectItem>)}</SelectContent>
                 </Select>
               )}
+              foot={(
+                <div role="group" aria-label="Task status" className="flex min-h-10 flex-wrap items-center gap-2 border-t py-1 pr-2 pl-4">
+                  {badge}
+                  <div className="ml-auto flex items-center gap-1.5"><Main task={task} /></div>
+                </div>
+              )}
               onSend={async (message) => Boolean(await send('POST', `/tasks/${id}/comment`, { ...message, step: part || target === NOW ? '' : target, ...(part && { part }) }))}
             />
           </div>
@@ -143,7 +156,6 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
       )}
     </>
   )
-  const badge = <>{task.tryOut && <Word tone="green">Test</Word>}<StateWord task={task} /></>
 
   if (drawer) return (
     <>
@@ -153,8 +165,8 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
           <SheetTitle title={task.title} className="truncate text-sm">{task.title}</SheetTitle>
         </div>
         {/* A phone has no room for it beside the title. The steps under it say where the task is. */}
-        <div className="flex shrink-0 items-center gap-2 max-sm:hidden">{badge}</div>
-        <Actions task={task} full={full} onRemoved={drawer.close} />
+        {atTop && <><div className="flex shrink-0 items-center gap-2 max-sm:hidden">{badge}</div><Main task={task} /></>}
+        <More task={task} full={full} onRemoved={drawer.close} />
         <Button variant="ghost" size="icon-sm" title="Full view" aria-label="Full view" className="rounded-[9px] text-muted-foreground" onClick={() => go(`/tasks/${id}`)}><Maximize2Icon /></Button>
         <Button variant="ghost" size="icon-sm" title="Close" aria-label="Close" className="rounded-[9px] text-muted-foreground" onClick={drawer.close}><XIcon /></Button>
       </header>
@@ -163,34 +175,52 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   )
   return (
     <>
-      <Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}/tasks`]]} badge={badge} actions={<><Actions task={task} full={full} />{panels.length > 0 && <SideButton side={side} />}</>} />
+      <Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}/tasks`]]} badge={atTop && badge} actions={<>{atTop && <Main task={task} />}<More task={task} full={full} />{panels.length > 0 && <SideButton side={side} />}</>} />
       <Split side={side} panels={panels} label="Task">{story}</Split>
     </>
   )
 }
 
-/** What can be done with the task: the one that matters now as a button, the rest behind the dots. */
-function Actions({ task, full, onRemoved = () => go('/tasks') }: { task: Task; full?: FullTask | null; onRemoved?: () => void }) {
+/** What matters now for the task, as buttons. */
+function Main({ task }: { task: Task }) {
+  const { send } = useStore()
+  const [busy, setBusy] = useState(false)
+  const act = (what: string, body = {}) => send('POST', `/tasks/${task.id}/${what}`, body)
+  // A task that waits after your question is told to go on, as if you wrote it.
+  const paused = questionsOf(task).some((run) => run.question!.kind === 'pause')
+  const goOn = async () => {
+    setBusy(true)
+    await (paused ? act('comment', { text: 'Continue' }) : act('start'))
+    setBusy(false)
+  }
+  const good = async () => {
+    if (await act('checked', { on: true })) toast('Done. It moves out of your list.', { action: { label: 'Undo', onClick: () => act('checked', { on: false }) } })
+  }
+  return (
+    <>
+      {task.status === 'active' && <Quiet type="button" onClick={() => act('stop')}><SquareIcon />Stop</Quiet>}
+      {(paused || ['stopped', 'failed'].includes(task.status)) && <Button type="button" size="sm" disabled={busy} onClick={goOn}>Continue</Button>}
+      {task.status === 'upcoming' && <Button type="button" size="sm" onClick={() => act('start')}>Start now</Button>}
+      {task.status === 'dismissed' && <Button type="button" size="sm" onClick={() => act('restore')}>Bring back</Button>}
+      {task.status === 'done' && task.ready && <Button type="button" size="sm" onClick={good}>Looks good</Button>}
+    </>
+  )
+}
+
+/** The rest that can be done with the task, behind the dots. */
+function More({ task, full, onRemoved = () => go('/tasks') }: { task: Task; full?: FullTask | null; onRemoved?: () => void }) {
   const { send } = useStore()
   const dismiss = useDismiss()
   const [details, setDetails] = useState(false)
   const act = (what: string, body = {}) => send('POST', `/tasks/${task.id}/${what}`, body)
   const chat = chatOf(task)
   const questions = questionsOf(task).filter((run) => !isSnoozed(run))
-  const good = async () => {
-    if (await act('checked', { on: true })) toast('Done. It moves out of your list.', { action: { label: 'Undo', onClick: () => act('checked', { on: false }) } })
-  }
   const later = async () => {
     const snooze = (on: boolean) => Promise.all(questions.map((run) => act('snooze', { runId: run.id, on })))
     if ((await snooze(true)).every(Boolean)) toast('You see it again tomorrow at 9:00.', { action: { label: 'Undo', onClick: () => snooze(false) } })
   }
   return (
     <>
-      {task.status === 'active' && <Quiet onClick={() => act('stop')}><SquareIcon />Stop</Quiet>}
-      {['stopped', 'failed'].includes(task.status) && <Button size="sm" onClick={() => act('start')}>Carry on</Button>}
-      {task.status === 'upcoming' && <Button size="sm" onClick={() => act('start')}>Start now</Button>}
-      {task.status === 'dismissed' && <Button size="sm" onClick={() => act('restore')}>Bring back</Button>}
-      {task.status === 'done' && task.ready && <Button size="sm" onClick={good}>Looks good</Button>}
       <DropdownMenu>
         <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="More" title="More" className="rounded-[9px] text-muted-foreground"><EllipsisIcon /></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">

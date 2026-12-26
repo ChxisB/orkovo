@@ -14,8 +14,9 @@ export function QuestionCard({ task, run, about, className }: { task: Task; run:
   const { send } = useStore()
   const id = useId()
   const question = run.question!
-  // Yes or no to one command: there is nothing else an AI could do with an answer.
-  const fixed = question.kind === 'permission'
+  const paused = question.kind === 'pause'
+  // Yes or no to one command, or go on: there is no other answer to give here. What should be different is a message on the task.
+  const fixed = paused || question.kind === 'permission'
   const [writing, setWriting] = useState(!question.options.length)
   const [own, setOwn] = useState('')
   const [busy, setBusy] = useState('')
@@ -44,6 +45,7 @@ export function QuestionCard({ task, run, about, className }: { task: Task; run:
           ))}
         </div>
       )}
+      {paused && <p className="mt-1 px-2.5 text-[13px] leading-5 text-muted-foreground">Or write on the task what should be different.</p>}
       {writing && !fixed && (
         <form className="mt-2 flex gap-2 px-2.5" onSubmit={(event) => { event.preventDefault(); answer(own.trim()) }}>
           <label htmlFor={id} className="sr-only">Your answer in your own words</label>
