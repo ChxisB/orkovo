@@ -210,9 +210,11 @@ export async function measure(now = new Date()) {
 
 let running
 let last
-/** `measure`, at most once a minute: reading every chat and folder takes a while. */
+/** `measure`, at most once a minute: reading every chat and folder takes a while. A project that was added is counted at once. */
 export async function activity() {
-  if (last && Date.now() - last.at < 60_000) return last.value
-  running ??= measure().then((value) => ((last = { at: Date.now(), value }), value)).finally(() => (running = undefined))
+  const projects = JSON.stringify(getConfig().projects.map((project) => [project.id, project.path]))
+  if (last?.projects === projects && Date.now() - last.at < 60_000) return last.value
+  // One count at a time, so two never read the same chat on top of each other.
+  running ??= measure().then((value) => ((last = { at: Date.now(), projects, value }), value)).finally(() => (running = undefined))
   return running
 }

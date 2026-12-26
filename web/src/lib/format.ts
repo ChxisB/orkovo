@@ -180,6 +180,8 @@ export const lastWeek = (values?: number[]) => values && sum(values.slice(-7))
 export function activityOf(activity: Activity | undefined, ids: string[]) {
   if (!activity) return
   const mine = ids.flatMap((id) => activity.projects[id] ?? [])
+  // A project that was just added is not in there yet. Zeros would read as if it had none.
+  if (!mine.length) return
   const byDay = (of: (item: (typeof mine)[number]) => number[] | undefined) => activity.days.map((_, day) => sum(mine.map((item) => of(item)?.[day] ?? 0)))
   const code = mine.flatMap((item) => item.code ?? [])
   // Without Git a folder has lines, but no changes.
