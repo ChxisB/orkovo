@@ -90,9 +90,10 @@ jobs:
       - run: npx --yes @tauri-apps/cli@2.13.1 build ${{ matrix.args }} -- --locked
         working-directory: app
       # Names without a version, so the links in the README always give the newest file.
+      # Only our own files: the tools that make the AppImage are in the same folder, and are AppImages too.
       - run: |
           mkdir files
-          find app/target -path '*/bundle/*' -type f \( -name '*.dmg' -o -name '*.exe' -o -name '*.deb' -o -name '*.AppImage' \) |
+          find app/target -path '*/bundle/*' -type f \( -name 'Orkovo_*.dmg' -o -name 'Orkovo_*.exe' -o -name 'Orkovo_*.deb' -o -name 'Orkovo_*.AppImage' \) |
             while read -r file; do cp "$file" "files/Orkovo-${{ matrix.system }}.${file##*.}"; done
           ls -l files
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
