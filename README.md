@@ -46,6 +46,10 @@ builds it, reviews it and tries it out, and you follow along in one window. One 
 can do every step, or each step can have another one. When one of them needs you,
 the question waits on one page.
 
+The first time you open Orkovo, it takes you through the setup: your projects, your
+AI accounts and the steps of your factory, for Work, Personal or both. You can skip
+a part and do it later.
+
 ## At a glance
 
 | Question | Answer |
@@ -159,12 +163,13 @@ These are the steps for code you start with:
 | --- | --- | --- | --- |
 | **Plan** | Reads the code, writes the plan and draws the flow | Extra high | |
 | **Build** | Makes the changes, split between subagents | High | |
-| **Review** | Looks for bugs and missing parts | Extra high | Back to Build |
+| **Code review** | Looks for bugs, missing parts and broken standards | Extra high | Back to Build |
+| **Security** | Looks for ways in, leaked passwords and unsafe packages | Extra high | Back to Build |
 | **Test** | Runs your tests and checks it works | High | Back to Build |
 | **Ship** | Asks you, then commits or opens a pull request | Medium | |
 
-- **Your own steps.** Add a second review, a security check, a step that writes
-  the docs, or one you describe yourself.
+- **Your own steps.** Add a second review, a step that writes the docs, or one
+  you describe yourself.
 - **Each step has its own settings:** who does it, the model, the effort from low
   to max, and a command that must pass. A step where you chose nobody follows your
   [default AI](#claude-openai-and-google).
@@ -183,7 +188,7 @@ choose another one. Each kind has its own steps, and you can change those too.
 
 | Kind | Good for | Steps |
 | --- | --- | --- |
-| **Code** | An app, website or API | Plan, Build, Review, Test, Ship |
+| **Code** | An app, website or API | Plan, Build, Code review, Security, Test, Ship |
 | **Document** | A letter, a policy, slides | Outline, Write, Review, Finish |
 | **Research** | Finding out and comparing | Questions, Research, Check, Report |
 | **Something else** | Any other job | Plan, Do, Check |

@@ -172,6 +172,13 @@ async function gitInfo(dir) {
   }
 }
 
+/** The folders in this one, to choose projects from. The folder itself is one too when it has a Git of its own. */
+export function foldersIn(dir) {
+  const about = (at) => ({ path: at, name: path.basename(at), about: [...(fs.existsSync(path.join(at, '.git')) ? ['Git'] : []), ...stackOf(at)].join(', ') })
+  const inside = list(dir).filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules').map((entry) => about(path.join(dir, entry.name)))
+  return [...(fs.existsSync(path.join(dir, '.git')) ? [about(dir)] : []), ...inside.sort((a, b) => a.name.localeCompare(b.name))]
+}
+
 export async function projectContext(dir) {
   if (!fs.existsSync(dir)) return { missing: true }
   const files = contextFiles(dir)

@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, PlusIcon, SlidersHorizontalIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import { AiAccounts } from '@/components/ai'
 import { LineRow, Quiet, SmallHead, StateWord, useClock } from '@/components/bits'
 import { begin, drafts, MessageBox, QuietTrigger } from '@/components/message-box'
 import { Page, Scroll } from '@/components/page'
@@ -134,22 +133,11 @@ function NewTask() {
 /** Nothing here yet. */
 function Start() {
   const { state, space } = useStore()
-  const first = state.spaces[space].ai[state.spaces[space].provider]
-  if (state.projects.length)
-    return (
-      <Page title="Home" className="max-w-[720px] pt-[76px]">
-        <h2 className="text-2xl font-semibold tracking-tight">No {space} projects yet</h2>
-        <p className="-mt-3 text-sm text-muted-foreground">Add a project folder here, or open a project of the other side and set it to {SPACE[space].name}.</p>
-        <div><Button asChild size="lg"><a href="#/add"><PlusIcon />Add a project</a></Button></div>
-      </Page>
-    )
   return (
     <Page title="Home" className="max-w-[720px] pt-[76px]">
-      <h2 className="text-2xl font-semibold tracking-tight">Welcome to Orkovo</h2>
-      <p className="-mt-3 text-sm text-muted-foreground">Choose a project folder first. Orkovo reads the rest from there, and your first task can start.</p>
+      <h2 className="text-2xl font-semibold tracking-tight">No {space} projects yet</h2>
+      <p className="-mt-3 text-sm text-muted-foreground">Add a project folder here{state.projects.length ? `, or open a project of the other side and set it to ${SPACE[space].name}` : ', and your first task can start'}.</p>
       <div><Button asChild size="lg"><a href="#/add"><PlusIcon />Add a project</a></Button></div>
-      {!first.signedIn && !first.checking && <AiAccounts space={space} />}
-      {state.startAtLogin && <p className="text-[13px] leading-5 text-muted-foreground">Orkovo starts by itself when you log in, so tasks and schedules go on. You can switch that off in <a className="underline underline-offset-4" href="#/settings/computer">Settings</a>.</p>}
     </Page>
   )
 }

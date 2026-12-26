@@ -14,6 +14,7 @@ import NewTaskPage from '@/pages/new-task'
 import HomePage from '@/pages/home'
 import ProjectPage from '@/pages/project'
 import SchedulesPage from '@/pages/schedules'
+import Setup from '@/pages/setup'
 import { AccountsPage, ComputerPage, FactoryPage } from '@/pages/settings'
 import { ImportStandardsPage, StandardsPage } from '@/pages/standards'
 import TaskPage from '@/pages/task'
@@ -21,6 +22,9 @@ import TasksPage from '@/pages/tasks'
 
 /** The version this page was built for. The server that runs may still be an older one. */
 declare const __VERSION__: string
+
+/** A server from before the first steps does not know who is ready. */
+const canSetUp = (state: State) => state.version === __VERSION__
 
 const readPath = () => location.hash.slice(1) || '/'
 
@@ -54,11 +58,13 @@ export default function App() {
   const [path, setPath] = useState(readPath)
   const [saved, setSpace] = useState(() => localStorage.getItem('orkovo-space') as SpaceId | null)
   const [tag, setTag] = useState(() => localStorage.getItem('orkovo-tag') ?? '')
+  /** The first steps: 'first' takes the whole window, 'saved' shows what is ready, until you go on. */
+  const [setup, setSetup] = useState<'first' | 'saved' | ''>()
 
   const refresh = useCallback(
     () =>
       request<State>('GET', '/state')
-        .then((next) => (setState(next), setError('')))
+        .then((next) => (setState(next), setError(''), setSetup((now) => now ?? (canSetUp(next) && !next.spaces.work.ready && !next.spaces.personal.ready ? 'first' : ''))))
         .catch((problem: Error) => setError(problem.message)),
     [],
   )
@@ -77,7 +83,7 @@ export default function App() {
     listen()
     document.addEventListener('visibilitychange', listen)
     // Another tab of the same page keeps its place.
-    const moved = () => setPath(readPath())
+    const moved = () => (setPath(readPath()), setSetup((now) => (now === 'saved' ? '' : now)))
     addEventListener('hashchange', moved)
     return () => (events?.close(), document.removeEventListener('visibilitychange', listen), removeEventListener('hashchange', moved))
   }, [refresh])
@@ -104,6 +110,7 @@ export default function App() {
     if (next === space) return
     setSpace(next)
     setTag('')
+    setSetup('')
     // A page about one project, task or chat belongs to the side you leave.
     const [, name, id] = path.split('/')
     if (!opened && !(name === 'chats' && id && id !== 'new')) return
@@ -114,13 +121,24 @@ export default function App() {
   // A tag that no project of this side uses would hide everything.
   const known = state.projects.some((project) => project.space === space && project.tags.includes(tag)) ? tag : ''
   const problem = error || (state.version !== __VERSION__ && 'Orkovo was updated. To switch to the new version, close and open the Orkovo app. If a task is running, wait until it is done.')
+  const banner = problem && <p role="alert" className="border-b border-tone-amber-line bg-tone-amber-bg px-6 py-2 text-sm text-tone-amber-fg">{problem}</p>
+  const store = { state, space, setSpace, tag: known, setTag, refresh }
+  const leave = (next: SpaceId) => { setSetup(''); setSpace(next); setPath('/'); go('/') }
+  if (setup === 'first')
+    return (
+      <StoreContext value={store}>
+        <div className="h-svh min-h-[560px] bg-sidebar p-2"><main className="flex h-full flex-col overflow-hidden rounded-xl border bg-background">{banner}<Setup onClose={leave} /></main></div>
+      </StoreContext>
+    )
+  // The settings of a side can be opened before it is ready.
+  const settingUp = (setup === 'saved' || (canSetUp(state) && !state.spaces[space].ready)) && !['settings', 'add', 'clean-up'].includes(path.split('/')[1])
   return (
-    <StoreContext value={{ state, space, setSpace, tag: known, setTag, refresh }}>
+    <StoreContext value={store}>
       <SidebarProvider style={{ '--sidebar-width': '17rem' } as CSSProperties}>
         <AppSidebar path={path} onSwap={swap} />
         <SidebarInset className="h-[calc(100svh-1rem)] min-h-[560px] min-w-0 overflow-hidden">
-          {problem && <p role="alert" className="border-b border-tone-amber-line bg-tone-amber-bg px-6 py-2 text-sm text-tone-amber-fg">{problem}</p>}
-          <Page path={path} space={space} />
+          {banner}
+          {settingUp ? <Setup key={space} side={space} onSaved={() => setSetup('saved')} onClose={leave} /> : <Page path={path} space={space} />}
         </SidebarInset>
         <AskToStart path={path} />
         <Find />

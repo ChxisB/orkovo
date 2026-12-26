@@ -35,7 +35,7 @@ function outline() {
     const line = String(text ?? '').replace(/\s+/g, ' ').trim()
     return line.length > most ? `${line.slice(0, most)}…` : line
   }
-  const CONTROL = 'a[href],button,input,select,textarea,summary,[contenteditable=""],[contenteditable=true],[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=switch],[role=radio],[role=option],[role=combobox],[role=textbox],[role=slider],[onclick]'
+  const CONTROL = 'a[href],button,input,select,textarea,summary,[contenteditable=""],[contenteditable=true],[role=button],[role=link],[role=tab],[role^=menuitem],[role=checkbox],[role=switch],[role=radio],[role=option],[role=combobox],[role=textbox],[role=slider],[onclick]'
   const styleOf = (el) => getComputedStyle(el)
   const shown = (el) => el.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true
   const control = (el) => el.matches(CONTROL) || (styleOf(el).cursor === 'pointer' && (!el.parentElement || styleOf(el.parentElement).cursor !== 'pointer'))
@@ -91,7 +91,8 @@ function placeOf(ref) {
   if (!el?.isConnected) return null
   const near = () => {
     const box = el.getBoundingClientRect()
-    return box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth
+    // Part of it can be under a bar that stays in place, and a press would land on that.
+    return box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth && el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
   }
   if (!near()) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
   const { x, y, width, height } = el.getBoundingClientRect()
