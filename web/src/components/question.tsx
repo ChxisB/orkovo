@@ -6,6 +6,7 @@ import { Markdown } from '@/components/markdown'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useStore, type Run, type Task } from '@/lib/api'
+import { peek } from '@/lib/peek'
 import { cn } from '@/lib/utils'
 
 /** One question. A click on an answer sends it, and the work goes on. `about` says which task it is, where that is not clear. */
@@ -32,7 +33,7 @@ export function QuestionCard({ task, run, about, className }: { task: Task; run:
     <section aria-label={question.text} className={cn('rounded-2xl border bg-card px-2.5 pt-5 pb-2.5', className)}>
       <div className="px-2.5">
         <h3 className="text-[17px] leading-6 font-medium text-pretty wrap-anywhere">{question.text}</h3>
-        {about && <a href={`#/tasks/${task.id}`} className="mt-1 block truncate text-[13px] text-muted-foreground hover:text-foreground">{about}</a>}
+        {about && <a href={`#/tasks/${task.id}`} onClick={peek(task.id)} className="mt-1 block truncate text-[13px] text-muted-foreground hover:text-foreground">{about}</a>}
         {question.detail && <pre className="mt-3 max-h-60 overflow-y-auto rounded-lg border bg-muted/55 p-3 font-mono text-[13px] leading-6 wrap-anywhere whitespace-pre-wrap">{question.detail}</pre>}
         {question.kind === 'problem' && run.found && <div className="mt-3 max-h-72 overflow-y-auto rounded-lg border bg-muted/55 p-3 text-sm"><Markdown text={run.found} /></div>}
       </div>

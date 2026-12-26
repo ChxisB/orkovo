@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from 'react'
-import { AlarmClockIcon, ArchiveIcon, EllipsisIcon, InfoIcon, MessageSquareIcon, SquareIcon, Trash2Icon } from 'lucide-react'
+import { useRef, useState, type ReactNode } from 'react'
+import { AlarmClockIcon, ArchiveIcon, EllipsisIcon, InfoIcon, Maximize2Icon, MessageSquareIcon, SquareIcon, Trash2Icon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { ArtifactCard, Gallery } from '@/components/artifact-card'
 import { Quiet, StateWord, useClock, Word, Worked } from '@/components/bits'
+import { Checklist, Progress } from '@/components/checklist'
 import { Diff } from '@/components/code'
 import { whenRead } from '@/components/comments'
 import { Confirm } from '@/components/confirm'
@@ -13,13 +14,14 @@ import { Markdown } from '@/components/markdown'
 import { drafts, MessageBox, QuietTrigger } from '@/components/message-box'
 import { Bar, Page } from '@/components/page'
 import { LEVEL } from '@/components/related'
-import { Foot, Log, SideButton, Split, useEnd, useSide, type Panel } from '@/components/story'
+import { Foot, Log, SideButton, Split, Top, useEnd, useSide, type Panel } from '@/components/story'
 import { PlanOf, TaskTags, useDismiss } from '@/components/task-extras'
 import { AfterTest, Now, Outcome, Told } from '@/components/task-story'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/select'
+import { SheetTitle } from '@/components/ui/sheet'
 import { go, useRead, useStore, withSteps, type ChangedFile, type FullTask, type Task } from '@/lib/api'
 import { aiOf, chatOf, clock, isSnoozed, questionsOf, statusOf, stepName } from '@/lib/format'
 import { written } from '@/lib/written'
@@ -31,14 +33,29 @@ export default function TaskPage({ id, tab = '' }: { id: string; tab?: string })
   return <Open key={id} task={withSteps(state, slim)} tab={tab} />
 }
 
+/** `part` is the sub-task to start at. */
+type Drawer = { part?: string; close: () => void }
+
+/** The same task, in a drawer over the page you are on. */
+export function TaskPeek({ id, ...drawer }: { id: string } & Drawer) {
+  const { state } = useStore()
+  const slim = state.tasks.find((item) => item.id === id)
+  if (slim) return <Open task={withSteps(state, slim)} tab="" drawer={drawer} />
+  return <div className="flex flex-col items-start gap-3 p-6"><SheetTitle>This task is gone</SheetTitle><Button variant="outline" onClick={drawer.close}>Close</Button></div>
+}
+
 const NOW = 'now'
-function Open({ task, tab }: { task: Task; tab: string }) {
+function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer }) {
   const { state, send, projectName } = useStore()
   const { id } = task
   const { data: full } = useRead<FullTask>(`/tasks/${id}`, task.updatedAt)
   const { data: changed } = useRead<{ files: ChangedFile[] }>(task.startedAt && task.kind === 'task' ? `/tasks/${id}/changes` : '', task.updatedAt)
   const [box, setBox] = useState(0)
   const [step, setStep] = useState(NOW)
+  const [picked, setPicked] = useState(drawer?.part ?? '')
+  const foot = useRef<HTMLDivElement>(null)
+  // A new plan can leave out the sub-task that was open.
+  const part = task.checklist?.some((item) => item.title === picked) ? picked : ''
   const active = task.status === 'active'
   // A test keeps the look of a chat when it is over: what it found is in the story.
   const finished = task.kind === 'task' && !task.tryOut && !task.answered && (statusOf(task) === 'check' || task.status === 'done')
@@ -46,8 +63,10 @@ function Open({ task, tab }: { task: Task; tab: string }) {
   const side = useSide(tab, !finished || Boolean(tab))
   const end = useEnd(!finished)
   useClock(active)
+  // The drawer has no side panel. What would open there opens in full view.
+  const look = (panel: string) => (drawer ? void go(`/tasks/${id}/${panel}`) : side.show(panel))
 
-  if (task.kind === 'map' && full?.map && !active) {
+  if (!drawer && task.kind === 'map' && full?.map && !active) {
     return <><Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}/context`]]} badge={<StateWord task={task} />} actions={<Actions task={task} full={full} />} /><div className="min-h-0 flex-1 overflow-y-auto"><FlowMap key={full.updatedAt} map={full.map} /></div></>
   }
 
@@ -79,43 +98,78 @@ function Open({ task, tab }: { task: Task; tab: string }) {
   const boxId = `task ${id}`
   const show = async (page: string) => {
     if (!tries.length) return void Object.assign(document.createElement('a'), { href: page, target: '_blank', rel: 'noreferrer' }).click()
-    side.show('live')
+    look('live')
     await send('POST', `/tasks/${id}/live`, { do: 'open', address: page })
   }
-  const read = !code && task.files?.length ? () => side.show('files') : undefined
-  const ask = task.tryOut ? (tested ? 'Say what else to try' : 'Say something about this test') : finished ? 'Ask a question, or ask for a change' : 'Say something about this task'
+  const read = !code && task.files?.length ? () => look('files') : undefined
+  const ask = part ? 'Say something about this sub-task' : task.tryOut ? (tested ? 'Say what else to try' : 'Say something about this test') : finished ? 'Ask a question, or ask for a change' : 'Say something about this task'
+  const pick = (next: string) => {
+    setPicked(next)
+    if (next) setTimeout(() => foot.current?.querySelector('textarea')?.focus(), 0)
+  }
 
-  return (
+  const story = (
     <>
-      <Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}`]]} badge={<>{task.tryOut && <Word tone="green">Test</Word>}<StateWord task={task} /></>} actions={<><Actions task={task} full={full} />{panels.length > 0 && <SideButton side={side} />}</>} />
-      <Split side={side} panels={panels} label="Task">
-        <Log end={end} gap={finished ? 'gap-[34px] py-7' : undefined}>
-          {finished
-            ? <Outcome task={task} full={full} files={code ? files : []} onFiles={() => side.show('changes')} onDocument={read} onShow={show} onFinish={(text) => { drafts.set(boxId, text); setBox(box + 1) }} />
-            : <><Told task={task} full={full} /><Now task={task} files={code ? files : []} onPlan={task.hasPlan ? () => side.show('plan') : undefined} onFiles={() => side.show('changes')} onDocument={read} />{tested && <AfterTest task={task} />}</>}
-        </Log>
-        {task.status !== 'dismissed' && task.kind === 'task' && (
-          <Foot>
+      {task.kind === 'task' && (task.steps.length > 1 || Boolean(task.checklist?.length)) && (
+        <Top>
+          <Progress task={task} />
+          <Checklist task={task} comments={full?.comments ?? []} open={part} onOpen={pick} />
+        </Top>
+      )}
+      <Log end={end} gap={finished ? 'gap-[34px] py-7' : undefined}>
+        {finished
+          ? <Outcome task={task} full={full} files={code ? files : []} onFiles={() => look('changes')} onDocument={read} onShow={show} onFinish={(text) => { drafts.set(boxId, text); setBox(box + 1) }} />
+          : <><Told task={task} full={full} /><Now task={task} files={code ? files : []} onPlan={task.hasPlan ? () => look('plan') : undefined} onFiles={() => look('changes')} onDocument={read} />{tested && <AfterTest task={task} />}</>}
+      </Log>
+      {task.status !== 'dismissed' && task.kind === 'task' && (
+        <Foot>
+          <div ref={foot}>
             <MessageBox
               key={box} id={boxId} project={{ id: task.projectId, name: projectName(task.projectId) }} focus={box > 0} label={ask} placeholder={ask}
-              hint={target === NOW ? tested ? `${aiOf(task, task.step)} tries it again. It changes no code.` : whenRead(task) : `${aiOf(task, target)} reads it when the task gets to ${stepName(task, target)}.`}
-              right={later.length > 0 && (
+              hint={part ? whenRead(task, part) : target === NOW ? tested ? `${aiOf(task, task.step)} tries it again. It changes no code.` : whenRead(task) : `${aiOf(task, target)} reads it when the task gets to ${stepName(task, target)}.`}
+              right={part ? (
+                <button type="button" title={part} aria-label={`Do not write about the sub-task ${part}`} onClick={() => setPicked('')} className="flex max-w-52 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"><span className="truncate">On: {part}</span><XIcon aria-hidden className="size-3 shrink-0" /></button>
+              ) : later.length > 0 && (
                 <Select value={target} onValueChange={setStep}>
                   <QuietTrigger aria-label="When it should be used"><SelectValue /></QuietTrigger>
                   <SelectContent><SelectItem value={NOW}>For now</SelectItem>{later.map((item) => <SelectItem key={item.id} value={item.id}>For {item.name}</SelectItem>)}</SelectContent>
                 </Select>
               )}
-              onSend={async (message) => Boolean(await send('POST', `/tasks/${id}/comment`, { ...message, step: target === NOW ? '' : target }))}
+              onSend={async (message) => Boolean(await send('POST', `/tasks/${id}/comment`, { ...message, step: part || target === NOW ? '' : target, ...(part && { part }) }))}
             />
-          </Foot>
-        )}
-      </Split>
+          </div>
+        </Foot>
+      )}
+    </>
+  )
+  const badge = <>{task.tryOut && <Word tone="green">Test</Word>}<StateWord task={task} /></>
+
+  if (drawer) return (
+    <>
+      <header className="flex shrink-0 items-center gap-2 py-2 pr-3 pl-6 max-sm:gap-1 max-sm:pl-4">
+        <div className="mr-auto min-w-0">
+          <p className="truncate text-xs text-muted-foreground">{projectName(task.projectId)}</p>
+          <SheetTitle title={task.title} className="truncate text-sm">{task.title}</SheetTitle>
+        </div>
+        {/* A phone has no room for it beside the title. The steps under it say where the task is. */}
+        <div className="flex shrink-0 items-center gap-2 max-sm:hidden">{badge}</div>
+        <Actions task={task} full={full} onRemoved={drawer.close} />
+        <Button variant="ghost" size="icon-sm" title="Full view" aria-label="Full view" className="rounded-[9px] text-muted-foreground" onClick={() => go(`/tasks/${id}`)}><Maximize2Icon /></Button>
+        <Button variant="ghost" size="icon-sm" title="Close" aria-label="Close" className="rounded-[9px] text-muted-foreground" onClick={drawer.close}><XIcon /></Button>
+      </header>
+      {story}
+    </>
+  )
+  return (
+    <>
+      <Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}/tasks`]]} badge={badge} actions={<><Actions task={task} full={full} />{panels.length > 0 && <SideButton side={side} />}</>} />
+      <Split side={side} panels={panels} label="Task">{story}</Split>
     </>
   )
 }
 
 /** What can be done with the task: the one that matters now as a button, the rest behind the dots. */
-function Actions({ task, full }: { task: Task; full?: FullTask | null }) {
+function Actions({ task, full, onRemoved = () => go('/tasks') }: { task: Task; full?: FullTask | null; onRemoved?: () => void }) {
   const { send } = useStore()
   const dismiss = useDismiss()
   const [details, setDetails] = useState(false)
@@ -146,7 +200,7 @@ function Actions({ task, full }: { task: Task; full?: FullTask | null }) {
           {task.status !== 'active' && (
             <>
               <DropdownMenuSeparator />
-              <Confirm title="Remove this task?" text="Its plan, history and answers go away for good. Changes in your code stay." yes="Remove" onYes={async () => { if (await send('DELETE', `/tasks/${task.id}`)) go('/tasks') }}>
+              <Confirm title="Remove this task?" text="Its plan, history and answers go away for good. Changes in your code stay." yes="Remove" onYes={async () => { if (await send('DELETE', `/tasks/${task.id}`)) onRemoved() }}>
                 <DropdownMenuItem variant="destructive" onSelect={(event) => event.preventDefault()}><Trash2Icon />Remove this task</DropdownMenuItem>
               </Confirm>
             </>

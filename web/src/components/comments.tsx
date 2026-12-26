@@ -1,11 +1,12 @@
 import type { Shown } from '@/components/viewer'
 import type { About, Comment, Task } from '@/lib/api'
-import { aiOf, questionsOf, stepName } from '@/lib/format'
+import { aiOf, questionsOf, stepName, stepNow } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-/** When a comment that is written at this moment is read. */
-export function whenRead(task: Task) {
+/** When a comment that is written at this moment is read. `part` is the sub-task it is on. */
+export function whenRead(task: Task, part?: string) {
   const who = aiOf(task, task.step)
+  if (part && task.status === 'active' && stepNow(task)?.kind === 'build' && task.checklist?.some((item) => item.title === part && item.state === 'todo')) return `${who} reads it when it starts that sub-task.`
   if (task.status === 'upcoming') return `${who} reads it when the task starts.`
   if (task.status === 'done') return `${who} answers, or makes the change you ask for.`
   if (task.status !== 'active') return `${who} reads it when you let the task carry on.`
@@ -18,7 +19,7 @@ export function reading(task: Task, item: Comment) {
   if (item.answered) return ''
   if (item.seen) return 'Read'
   const later = task.steps.findIndex((step) => step.id === item.step) > task.steps.findIndex((step) => step.id === task.step)
-  return later && task.status !== 'upcoming' ? `For ${stepName(task, item.step)}` : whenRead(task)
+  return later && task.status !== 'upcoming' ? `For ${stepName(task, item.step)}` : whenRead(task, item.part)
 }
 
 /** What the person pointed at in the live view. */

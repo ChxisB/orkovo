@@ -62,12 +62,15 @@ export type Task = {
   /** The plan this task is a part of, or empty. */ group: string
   jira?: { id: string; key: string; url: string; status: string }; /** Why it was dismissed without the person. */ gone?: string
   /** How many there are. */ comments: number
+  /** The sub-tasks of its plan. */ checklist?: Part[]
   /** Code when it is missing. */ work?: Work
   /** It only tries the app or website as a person would, and changes nothing. */ tryOut?: boolean
   /** What it wrote: a path in the project folder, or the address of a page. */ files?: string[]; sources?: Source[]
   /** What is open to look at now. */ live?: Live; /** An AI tries it out at this moment. */ trying?: boolean
   /** Finished, and the person did not look at it yet. */ ready?: boolean; /** The last thing said was a question, and it got an answer. */ answered?: boolean; /** What came out of it, in plain words. */ result?: Result
 }
+/** One sub-task of a task. `comments`: how many are about it. */
+export type Part = { title: string; state: 'todo' | 'now' | 'you' | 'stopped' | 'failed' | 'done'; comments: number }
 export type Result = {
   title: string; text: string; before: { what: string; was: string; now: string }[]; same: string
   checks: { text: string; page: string; ok?: boolean }[]; asked: { text: string; state: 'done' | 'partly' | 'missing'; note: string }[]
@@ -76,8 +79,8 @@ export type Result = {
 export type Source = { fact: string; from: string; place: string; quote: string; step: string; round: number }
 /** A file of a task. `at`: when it was last changed. */
 export type TaskFile = { name: string; as: 'markdown' | 'text' | 'word' | 'pdf' | 'page' | 'picture' | 'other'; at: number; text?: string }
-/** From the person, or the answer to it. `step` is the later step it is for, or empty for now. `seen`: whoever does the step has it. */
-export type Comment = { id: string; from?: Provider; step: string; text: string; at: string; seen?: boolean; answered?: boolean; about?: About }
+/** From the person, or the answer to it. `step` is the later step it is for, or empty for now. `seen`: whoever does the step has it. `part` is the sub-task it is on. */
+export type Comment = { id: string; from?: Provider; step: string; text: string; at: string; seen?: boolean; answered?: boolean; about?: About; part?: string }
 /** What a comment points at. `shot` is the picture of it, `place` the spot in there. */
 export type About = { name: string; at: string; words?: string; step?: string; place?: { x: number; y: number }; shot?: string; shape?: [number, number] }
 
@@ -167,6 +170,17 @@ export type Context = {
   files: { kind: string; name: string; path: string; updatedAt: string }[]
   agents: string[]; sessions: { id: string; title: string; updatedAt: string }[]; readAt: string; notes: string; noteFolders: string[]
 }
+/** What was done, counted by the server over every task there ever was. `days` ends today, and `worked` is in milliseconds for the last 7 days. */
+export type Stats = { days: string[]; projects: Record<string, { done: number; perDay: number[]; worked: number; /** When a task or a chat there was last active, or empty. */ last: string }> }
+/**
+ * The code of each project and what the AI used for it. Every list has one number for each of `days`, which ends today.
+ * `cost` is in US dollars, `read` and `written` are tokens, and `unpriced` are the tokens that are not in the cost.
+ * `code` is nothing when the folder could not be read, and has no changes when the folder does not use Git.
+ */
+export type Activity = { days: string[]; projects: Record<string, {
+  prompts: number[]; cost: number[]; read: number[]; written: number[]; unpriced: number[]
+  code: null | { lines: number; files: number; added?: number[]; removed?: number[]; dirty?: { added: number; removed: number } }
+}> }
 export type ChangedFile = { path: string; status: 'added' | 'changed' | 'removed'; added: number; removed: number; binary?: boolean; lines: { kind: 'same' | 'added' | 'removed' | 'gap'; line: number; old?: number; text: string }[] }
 
 export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {

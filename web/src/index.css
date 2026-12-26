@@ -242,3 +242,8 @@
     .wire-to { display: inline; color: var(--muted-foreground); }
   }
 }
+
+/* While an edge is dragged, everything follows the pointer at once. Outside the layers, so that it wins. */
+:root[data-resizing] { cursor: col-resize; user-select: none; }
+:root[data-resizing] :is([data-slot='sidebar-gap'], [data-slot='sidebar-container']) { transition: none; }
+:root[data-resizing] iframe { pointer-events: none; }

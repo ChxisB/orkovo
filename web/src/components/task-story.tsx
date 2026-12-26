@@ -35,8 +35,9 @@ export function Told({ task, full }: { task: Task; full?: FullTask | null }) {
       <Mine {...asked} text={asked.text || (added.some(({ name }) => name === task.title) ? '' : task.title)} />
       {items.map(({ run, comment }) => {
         if (run) return <Ran key={run.id} task={task} run={run} answers={full?.runs.find((item) => item.id === run.id)?.asks} name={run.answered ? 'Answer' : [stepName(task, run.step), looped.has(run.step) && `round ${run.round + 1}`, runs.some((other) => other !== run && other.step === run.step && other.round === run.round) && run.title].filter(Boolean).join(', ')} />
-        if (!comment!.from) return <Mine key={comment!.id} {...written(comment!.text)} under={reading(task, comment!)}>{comment!.about && <Place task={task} about={comment!.about} onOpen={setOpen} />}</Mine>
-        return <div key={comment!.id}><span className="sr-only">{aiName(comment!.from)}: </span><Markdown text={comment!.text} /></div>
+        const on = comment!.part && <p className="text-xs text-muted-foreground wrap-anywhere">On the sub-task “{comment!.part}”</p>
+        if (!comment!.from) return <Mine key={comment!.id} {...written(comment!.text)} under={reading(task, comment!)}>{on}{comment!.about && <Place task={task} about={comment!.about} onOpen={setOpen} />}</Mine>
+        return <div key={comment!.id}><span className="sr-only">{aiName(comment!.from)}: </span>{on}<Markdown text={comment!.text} /></div>
       })}
       <Viewer shown={open} onChange={setOpen} />
     </div>

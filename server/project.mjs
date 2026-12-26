@@ -24,7 +24,7 @@ const list = (dir) => {
 }
 
 // Without Git: everything but hidden things and packages, and not without end.
-function walk(dir, most = 20_000) {
+export function walk(dir, most = 20_000) {
   const found = []
   const left = ['']
   for (let at = 0; at < left.length && found.length < most; at++) {

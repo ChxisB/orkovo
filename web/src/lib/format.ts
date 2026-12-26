@@ -1,5 +1,5 @@
 import { BookOpenIcon, BriefcaseIcon, CircleQuestionMarkIcon, CodeXmlIcon, FileTextIcon, FlagIcon, FlaskConicalIcon, HammerIcon, HouseIcon, ListIcon, NotebookPenIcon, PenLineIcon, RocketIcon, ScanEyeIcon, SearchIcon, ShieldCheckIcon, SparklesIcon, WandSparklesIcon, type LucideIcon } from 'lucide-react'
-import type { Provider, Run, SpaceId, Step, Task, Work } from './api'
+import type { Activity, Part, Provider, Run, SpaceId, Stats, Step, Task, Work } from './api'
 
 export const SPACE: Record<SpaceId, { name: string; icon: LucideIcon; settings: string }> = {
   work: { name: 'Work', icon: BriefcaseIcon, settings: '#/settings/work' },
@@ -98,6 +98,19 @@ const chatIn = (runs: Run[]) => runs.map((run) => run.chat ?? run.sessionId).fin
 /** The chat that the work goes on in now, or else the last one. */
 export const chatOf = (task: Task) => chatIn(busyRuns(task)) ?? chatIn(task.runs)
 export const stepNow = (task: Task) => task.steps.find((step) => step.id === task.step)
+/** How far one sub-task of a checklist is. */
+export const PART: Record<Part['state'], { label: string; tone: Tone }> = {
+  todo: { label: 'Not started', tone: 'plain' },
+  now: { label: 'Working', tone: 'blue' },
+  you: { label: 'Needs your answer', tone: 'amber' },
+  stopped: { label: 'Stopped', tone: 'plain' },
+  failed: { label: 'Needs a look', tone: 'red' },
+  done: { label: 'Done', tone: 'green' },
+}
+/** The sub-tasks of open tasks, for the board. One is where its task is, and moves to Done when it is done. */
+export const boardParts = (tasks: Task[]) =>
+  tasks.filter((task) => ['active', 'stopped', 'failed'].includes(task.status))
+    .flatMap((task) => (task.checklist ?? []).map((part) => ({ task, part, column: part.state === 'done' ? 'Done' : (stepNow(task)?.name ?? 'Other steps') })))
 export const stepName = (task: Task, id: string) => task.steps.find((step) => step.id === id)?.name ?? id
 
 export type StepState = 'done' | 'now' | 'answer' | 'failed' | 'later'
@@ -130,6 +143,67 @@ export function wordOf(task: Task): { label: string; tone: Tone; live?: boolean 
   if (status === 'limit') return { label: `Until ${clock(limitOf(task)!)}`, tone: 'plain' }
   return status === 'failed' ? { label: 'Problem', tone: 'red' } : { label: { held: 'Waiting', stopped: 'Stopped', upcoming: 'Up next', done: 'Done', dismissed: 'Dismissed' }[status as 'held'], tone: 'plain' }
 }
+/** What a task counts as at this moment, in the numbers of the menu, the Dashboard and a project. Nothing when it counts as none. */
+export function goingOf(task: Task): 'you' | 'check' | 'working' | 'next' | undefined {
+  const status = statusOf(task)
+  if (status === 'working') return 'working'
+  if (status === 'upcoming') return 'next'
+  // A question that was put off until tomorrow has the plain word for it.
+  if (wordOf(task).tone === 'plain') return
+  if (status === 'answer' || status === 'failed') return 'you'
+  if (status === 'check') return 'check'
+}
+export function countsOf(tasks: Task[]) {
+  const counts = { you: 0, working: 0, check: 0, next: 0 }
+  for (const task of tasks) {
+    const going = goingOf(task)
+    if (going) counts[going]++
+  }
+  return counts
+}
+/** How many wait for the person: they ask something, or something went wrong. */
+export const waits = (tasks: Task[]) => countsOf(tasks).you
+
+const sum = (numbers: number[]) => numbers.reduce((total, number) => total + number, 0)
+/** What these projects did, together. Nothing while it is not read. */
+export function totalOf(stats: Stats | undefined, ids: string[]) {
+  if (!stats) return
+  // A project that was added just now is not in there yet, and has nothing done.
+  const mine = ids.flatMap((id) => stats.projects[id] ?? [])
+  const perDay = stats.days.map((_, day) => sum(mine.map((item) => item.perDay[day])))
+  return { perDay, week: sum(perDay.slice(-7)), done: sum(mine.map((item) => item.done)), worked: sum(mine.map((item) => item.worked)), last: mine.map((item) => item.last).sort().at(-1) ?? '' }
+}
+
+/** The last 7 days of a list that has a number for each day. */
+export const lastWeek = (values?: number[]) => values && sum(values.slice(-7))
+/** The code of these projects and what the AI used for them, together. Nothing while it is not read. */
+export function activityOf(activity: Activity | undefined, ids: string[]) {
+  if (!activity) return
+  const mine = ids.flatMap((id) => activity.projects[id] ?? [])
+  const byDay = (of: (item: (typeof mine)[number]) => number[] | undefined) => activity.days.map((_, day) => sum(mine.map((item) => of(item)?.[day] ?? 0)))
+  const code = mine.flatMap((item) => item.code ?? [])
+  // Without Git a folder has lines, but no changes.
+  const followed = code.filter((item) => item.added)
+  return {
+    lines: code.length ? sum(code.map((item) => item.lines)) : undefined,
+    added: followed.length ? byDay((item) => item.code?.added) : undefined,
+    removed: followed.length ? byDay((item) => item.code?.removed) : undefined,
+    dirty: followed.length ? { added: sum(followed.map((item) => item.dirty?.added ?? 0)), removed: sum(followed.map((item) => item.dirty?.removed ?? 0)) } : undefined,
+    withoutGit: code.length - followed.length,
+    notRead: mine.length - code.length,
+    prompts: byDay((item) => item.prompts), cost: byDay((item) => item.cost), read: byDay((item) => item.read), written: byDay((item) => item.written), unpriced: byDay((item) => item.unpriced),
+  }
+}
+
+export const whole = (number: number) => number.toLocaleString('en-GB')
+/** A big number in a few characters, such as 1.2M. */
+export const short = (number: number) => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(number)
+export function dollars(amount: number) {
+  if (amount > 0 && amount < 0.01) return '<$0.01'
+  const digits = amount < 100 ? 2 : 0
+  return `$${amount.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`
+}
+
 export function progressText(task: Task) {
   if (task.status === 'upcoming') return 'Not started'
   if (task.status === 'done') return 'All steps done'

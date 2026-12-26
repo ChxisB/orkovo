@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { AppSidebar } from '@/components/app-sidebar'
 import { Find } from '@/components/find'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { useWidth } from '@/components/resize'
+import { TaskDrawer } from '@/components/task-drawer'
 import { AskToStart } from '@/components/task-extras'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { Spinner } from '@/components/ui/spinner'
@@ -9,6 +11,7 @@ import { go, request, StoreContext, type SpaceId, type State } from '@/lib/api'
 import AddProjectPage from '@/pages/add-project'
 import ChatsPage from '@/pages/chats'
 import CleanUpPage from '@/pages/clean-up'
+import DashboardPage from '@/pages/dashboard'
 import { DesignPage, DesignsPage, ImportDesignPage } from '@/pages/designs'
 import NewTaskPage from '@/pages/new-task'
 import HomePage from '@/pages/home'
@@ -43,8 +46,9 @@ function Page({ path, space }: { path: string; space: SpaceId }) {
   if (name === 'settings' && id === 'design') return tab === 'import' ? <ImportDesignPage /> : tab ? <DesignPage key={tab} id={tab} part={artifact} /> : <DesignsPage />
   if (name === 'tasks' && id === 'new') return <NewTaskPage key={path} projectId={tab} artifact={artifact} />
   if (name === 'tasks') return id ? <TaskPage key={id} id={id} tab={tab} /> : <TasksPage />
+  if (name === 'dashboard') return <DashboardPage />
   if (name === 'chats') return <ChatsPage id={id} projectId={tab} />
-  if (name === 'projects' && id) return <ProjectPage key={id} id={id} tab={tab} />
+  if (name === 'projects' && id) return <ProjectPage key={id} id={id} tab={tab} part={artifact} />
   if (name === 'add') return <AddProjectPage />
   if (name === 'schedules') return <SchedulesPage />
   if (name === 'clean-up') return <CleanUpPage />
@@ -60,6 +64,7 @@ export default function App() {
   const [tag, setTag] = useState(() => localStorage.getItem('orkovo-tag') ?? '')
   /** The first steps: 'first' takes the whole window, 'saved' shows what is ready, until you go on. */
   const [setup, setSetup] = useState<'first' | 'saved' | ''>()
+  const [menuWidth, setMenuWidth] = useWidth('menu')
 
   const refresh = useCallback(
     () =>
@@ -134,14 +139,16 @@ export default function App() {
   const settingUp = (setup === 'saved' || (canSetUp(state) && !state.spaces[space].ready)) && !['settings', 'add', 'clean-up'].includes(path.split('/')[1])
   return (
     <StoreContext value={store}>
-      <SidebarProvider style={{ '--sidebar-width': '17rem' } as CSSProperties}>
-        <AppSidebar path={path} onSwap={swap} />
+      <SidebarProvider style={{ '--sidebar-width': menuWidth ? `${menuWidth}px` : '17rem' } as CSSProperties}>
+        <AppSidebar path={path} onSwap={swap} width={menuWidth} onWidth={setMenuWidth} />
         <SidebarInset className="h-[calc(100svh-1rem)] min-h-[560px] min-w-0 overflow-hidden">
           {banner}
           {settingUp ? <Setup key={space} side={space} onSaved={() => setSetup('saved')} onClose={leave} /> : <Page path={path} space={space} />}
         </SidebarInset>
         <AskToStart path={path} />
         <Find />
+        {/* Going to another page closes it. */}
+        <TaskDrawer key={path} />
       </SidebarProvider>
     </StoreContext>
   )

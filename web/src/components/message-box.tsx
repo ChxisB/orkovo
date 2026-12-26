@@ -29,12 +29,12 @@ const MODES = {
 const ORDER = Object.keys(MODES) as Mode[]
 const lastMode = () => ORDER.find((mode) => mode === localStorage.getItem('orkovo-mode')) ?? 'normal'
 
-/** The first message of something new: a chat that answers at once, a task for the Factory, or a test. */
-export async function begin({ mode, auto, stay, ...message }: Message, { project, provider, work, send }: { project: string; provider?: Provider; work?: Work; send: <T>(method: string, path: string, body: object) => Promise<T | undefined> }) {
+/** The first message of something new: a chat that answers at once, a task for the Factory, or a test. `at` is the address the new chat opens under. */
+export async function begin({ mode, auto, stay, ...message }: Message, { project, provider, work, send, at = '/chats' }: { project: string; provider?: Provider; work?: Work; send: <T>(method: string, path: string, body: object) => Promise<T | undefined>; at?: string }) {
   const kind = work ?? guessWork(message.text) ?? 'code'
   if (mode === 'normal') {
     const { id } = await request<{ id: string }>('POST', '/chats', { ...message, project, provider, mode, stay, work: kind })
-    return go(`/chats/${id}`)
+    return go(`${at}/${id}`)
   }
   const task = await send<Task>('POST', '/tasks', { projectId: project, ...titleOf(message.text || message.files[0].name), files: message.files, work: kind, auto, tryOut: mode === 'test', start: true })
   if (!task) return false

@@ -86,6 +86,40 @@ function projectAt(projects, cwd) {
   return projects.filter((project) => holds(project.path, cwd)).sort((a, b) => b.path.length - a.path.length)[0]
 }
 
+// The folders in which Claude Code keeps the chats of these projects, of every account. It has one for every folder it worked in.
+function* foldersOf(projects) {
+  const starts = [...projects.map((project) => project.path), TREES].map(folderName)
+  for (const account of claudeAccounts()) {
+    const all = sessionsFolder('', account)
+    for (const folder of names(all)) {
+      if (!starts.some((start) => folder.toLowerCase().startsWith(start))) continue
+      const dir = path.join(all, folder)
+      const cwd = cwdOf(dir)
+      const project = cwd && projectAt(projects, cwd)
+      if (project) yield { dir, cwd, project, account }
+    }
+  }
+}
+
+/** The chat files of each project that were written to since then, also those of a chat's helpers, which the list leaves out. */
+export function savedSince(projects, since) {
+  const found = new Map(projects.map((project) => [project.id, []]))
+  const add = (project, target) => {
+    try {
+      if (fs.statSync(target).mtimeMs >= since) found.get(project.id).push(target)
+    } catch {} // Claude Code can remove an old chat at any moment
+  }
+  for (const { dir, project } of foldersOf(projects))
+    for (const name of names(dir)) {
+      if (name.endsWith('.jsonl')) add(project, path.join(dir, name))
+      const helpers = path.join(dir, name, 'subagents')
+      for (const helper of names(helpers)) if (helper.endsWith('.jsonl')) add(project, path.join(helpers, helper))
+    }
+  // Chats with OpenAI and Google, which Orkovo writes down itself.
+  for (const project of projects) for (const name of names(path.join(CHATS, project.id))) add(project, path.join(CHATS, project.id, name))
+  return found
+}
+
 const known = new Map() // saved chat -> its name, for as long as the file stays the same
 function about(target, { size, mtimeMs }) {
   const before = known.get(target)
@@ -149,25 +183,16 @@ export function createChats({ runAI, factory, notify }) {
       })
     }
 
-    const starts = [...projects.map((project) => project.path), TREES].map(folderName)
-    for (const account of claudeAccounts()) {
-      const all = sessionsFolder('', account) // Claude Code keeps one folder in here for every folder it worked in
-      for (const folder of names(all)) {
-        if (!starts.some((start) => folder.toLowerCase().startsWith(start))) continue
-        const cwd = cwdOf(path.join(all, folder))
-        const project = cwd && projectAt(projects, cwd)
-        if (!project) continue
-        for (const name of names(path.join(all, folder))) {
-          const id = name.slice(0, -6)
-          if (!name.endsWith('.jsonl') || !CHAT_ID.test(id)) continue
-          const target = path.join(all, folder, name)
-          try {
-            const stat = fs.statSync(target)
-            add(id, project, cwd, account, target, stat, about(target, stat))
-          } catch {} // Claude Code can remove an old chat at any moment
-        }
+    for (const { dir, cwd, project, account } of foldersOf(projects))
+      for (const name of names(dir)) {
+        const id = name.slice(0, -6)
+        if (!name.endsWith('.jsonl') || !CHAT_ID.test(id)) continue
+        const target = path.join(dir, name)
+        try {
+          const stat = fs.statSync(target)
+          add(id, project, cwd, account, target, stat, about(target, stat))
+        } catch {} // Claude Code can remove an old chat at any moment
       }
-    }
     // Chats with OpenAI and Google, which Orkovo writes down itself.
     for (const project of projects)
       for (const name of names(path.join(CHATS, project.id))) {
@@ -187,7 +212,9 @@ export function createChats({ runAI, factory, notify }) {
   }
   const ORDER = ['ask', 'work', 'open', 'done']
   // shortcut: the 500 newest chats, add paging when someone needs older ones
-  const list = (chats) => [...chats.values()].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.at.localeCompare(a.at)).slice(0, 500).map(({ inner, ...chat }) => chat)
+  // One project leaves out the steps of its tasks, which are in its Tasks tab. Both are done before the cut, so its older
+  // chats are not lost behind those.
+  const list = (chats, project) => [...chats.values()].filter((chat) => !project || (chat.projectId === project && !chat.task)).sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.at.localeCompare(a.at)).slice(0, 500).map(({ inner, ...chat }) => chat)
 
   // ---- one chat -----------------------------------------------------------------
   // Messages leave this list when they are in the saved chat, which is when Claude has read them.
@@ -439,10 +466,16 @@ export function createChats({ runAI, factory, notify }) {
 
   const engine = {
     // Everything the page shows, in one go, so the list and the open chat always agree.
-    page({ open, from, have }) {
+    page({ open, from, have, project }) {
       const chats = all()
       const chat = chats.get(open)
-      return { chats: list(chats), chat: chat ? read(chat, from, have) : null }
+      return { chats: list(chats, project), chat: chat ? read(chat, from, have) : null }
+    },
+    // When each project's newest chat was last written to, for the Dashboard.
+    lastTimes() {
+      const last = {}
+      for (const { projectId, at } of all().values()) if (at > (last[projectId] ?? '')) last[projectId] = at
+      return last
     },
     // The part of a chat before the one that is on the page.
     earlier(id, before) {

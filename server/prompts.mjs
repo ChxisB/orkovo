@@ -293,9 +293,10 @@ export function commentsText(comments, kind, provider = 'claude', taskId = '') {
         ? 'say so in your reply, and that the Factory can make it.'
         : 'say so in your reply, and that they can ask for it again when the task is done.'
     parts.push(`The person wrote a comment on this task and waits for an answer to it. ${provider === 'claude' ? 'Before anything else, answer in a message of its own that starts with "Reply:", in one to three plain sentences. They read that message on the task.' : 'Put your answer in "reply" in your result, in one to three plain sentences.'} Then take the comment into account, carry on with this step and return its result as before.
+If you do not agree with what they ask, do not just go along with it: say in your answer that you do not agree, and why. If doing it could break something or can not be undone, return status "question" and let them decide. Otherwise do it, as it is their call.
 If you only do one piece of the work and the comment is about another piece, leave it and write no reply. If they ask for a change that this step must not make, ${refuse}`)
   }
-  parts.push(`${COMMENTS}\n${comments.map((item) => `${item.from ? NAMES[item.from] : 'The person'}: ${item.text}${item.about ? spotText(taskId, item.about) : ''}`).join('\n\n')}`)
+  parts.push(`${COMMENTS}\n${comments.map((item) => `${item.from ? NAMES[item.from] : 'The person'}: ${item.part ? `(On the sub-task "${item.part}") ` : ''}${item.text}${item.about ? spotText(taskId, item.about) : ''}`).join('\n\n')}`)
   return parts.join('\n\n')
 }
 

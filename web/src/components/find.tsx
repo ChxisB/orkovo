@@ -12,7 +12,7 @@ export const openFind = () => dispatchEvent(new Event(OPEN))
 
 type Found = { group: string; name: string; also?: string; word: string; tone?: Tone; live?: boolean; to: string; act?: () => void }
 const PLACES: [string, string, string][] = [
-  ['AI accounts', 'settings sign in claude openai google default plan claude.ai obsidian', '/settings'], ['Factory settings', 'steps model effort permissions worktrees subagents', '/settings/factory'], ['Coding standards', 'rules marketing seo', '/settings/standards'], ['Design systems', 'colours fonts', '/settings/design'],
+  ['Dashboard', 'stats numbers overview chart projects', '/dashboard'], ['AI accounts', 'settings sign in claude openai google default plan claude.ai obsidian', '/settings'], ['Factory settings', 'steps model effort permissions worktrees subagents', '/settings/factory'], ['Coding standards', 'rules marketing seo', '/settings/standards'], ['Design systems', 'colours fonts', '/settings/design'],
   ['This computer', 'settings vs code start login storage', '/settings/computer'], ['Schedules', 'reminder repeat', '/schedules'], ['Add a project', 'folder', '/add'], ['Clean up storage', 'disk space', '/clean-up'],
 ]
 
