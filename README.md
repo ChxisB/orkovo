@@ -97,11 +97,13 @@ or Chromium.
    | **Linux** | [Orkovo-Linux.AppImage](https://github.com/ChxisB/orkovo/releases/latest/download/Orkovo-Linux.AppImage) |
    | **Debian or Ubuntu** | [Orkovo-Linux.deb](https://github.com/ChxisB/orkovo/releases/latest/download/Orkovo-Linux.deb) |
 
-2. Open it, press **Add a project** and choose its folder.
+2. Open it and follow the setup: your projects, your AI accounts and the steps of
+   your factory.
 3. On **Home**, say what you want in your own words.
 
-Claude does every step, until you choose another **Default AI** in Settings. If
-Claude is not signed in on your computer, the first screen lets you choose.
+Claude does every step, until you make another AI the default. You can do that in
+the setup, or later in Settings under **Default AI**. If you did not connect Claude,
+another AI that you connected is the default.
 
 <details>
 <summary><b>Your computer warns you when you open it</b></summary>
