@@ -1,13 +1,15 @@
 import { useState } from 'react'
-import { PlusIcon, RefreshCwIcon, Undo2Icon, XIcon } from 'lucide-react'
-import { Chip, Nothing, PageTabs, Quiet, Row, Rows, Section, Setting, StateWord, Stepper } from '@/components/bits'
+import { PlusIcon, RefreshCwIcon, SettingsIcon, Undo2Icon, XIcon } from 'lucide-react'
+import { Chip, Nothing, Quiet, Row, Rows, Section, Setting, StateWord, Stepper } from '@/components/bits'
 import { Confirm } from '@/components/confirm'
 import { Strip } from '@/components/design'
 import { FactoryEditor } from '@/components/factory-editor'
 import { JiraSection, JiraTrouble } from '@/components/jira'
 import { Markdown } from '@/components/markdown'
-import { Page } from '@/components/page'
+import { Bar, Page } from '@/components/page'
 import { ProjectArtifacts } from '@/components/project-artifacts'
+import { ProjectChat } from '@/components/project-chat'
+import { ContextFacts, ProjectOverview } from '@/components/project-overview'
 import { RelatedProjects } from '@/components/related'
 import { PlanBar } from '@/components/task-extras'
 import { TaskViews, useView } from '@/components/task-views'
@@ -22,22 +24,36 @@ import { asRun, go, stepsOf, useRead, useStore, withSteps, type Context, type Pr
 import { ago, plural, SPACE, WORKS } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-const TABS = [{ id: 'tasks', name: 'Tasks' }, { id: 'artifacts', name: 'Artifacts' }, { id: 'context', name: 'Context' }, { id: 'related', name: 'Related' }, { id: 'factory', name: 'Settings' }]
-const WIDTH: Record<string, string> = { context: 'max-w-[760px]', factory: 'max-w-[860px]' }
+/** The parts of a project, by their address. The menu on the left leads to them, and the Overview has a cog for the Settings. */
+const PARTS: Record<string, string> = { overview: 'Overview', chat: 'Chats', tasks: 'Tasks', artifacts: 'Artifacts', context: 'Context', related: 'Related', factory: 'Settings' }
+const WIDTH: Record<string, string> = { overview: 'max-w-[860px]', context: 'max-w-[760px]', factory: 'max-w-[860px]' }
 
-export default function ProjectPage({ id, tab = 'tasks' }: { id: string; tab?: string }) {
+export default function ProjectPage({ id, tab = 'overview', part }: { id: string; tab?: string; /** What is open in the tab: in Chats, the chat. */ part?: string }) {
   const { state } = useStore()
   const { view, show, tabs } = useView()
   const project = state.projects.find((item) => item.id === id)
   if (!project) return <Page title="This project is gone" about="It was removed from Orkovo. Its folder is still on your computer."><div><Button asChild variant="outline"><a href="#/">Go to Home</a></Button></div></Page>
-  const at = TABS.some((item) => item.id === tab) ? tab : 'tasks'
+  const at = Object.hasOwn(PARTS, tab) ? tab : 'overview'
+  // The top line says which part this is, and the name of the project leads back to its Overview.
+  const title = at === 'overview' ? project.name : PARTS[at]
+  const trail: [string, string][] = at === 'overview' ? [] : [[project.name, `/projects/${id}`]]
+  const missing = project.missing && <Alert variant="destructive"><AlertTitle>The folder is not there any more</AlertTitle><AlertDescription>Orkovo looked in {project.path}. Put the folder back, or remove this project in <a href={`#/projects/${id}/factory`} className="underline underline-offset-4">its settings</a> and add it again from its new place.</AlertDescription></Alert>
+  // A chat fills the window, with the box to write in at the bottom, so it does not scroll like a page.
+  if (at === 'chat') return (
+    <>
+      <Bar title={title} trail={trail} />
+      {missing && <div className="shrink-0 px-4 pb-3">{missing}</div>}
+      <ProjectChat project={project} part={part} />
+    </>
+  )
   return (
     <Page
-      title={project.name} className={WIDTH[at]}
-      badge={<PageTabs label="Parts of this project" value={at} tabs={TABS} onChange={(next) => go(`/projects/${id}/${next}`)} />}
-      actions={at === 'tasks' && <>{tabs}<Button asChild variant="ghost" size="icon-sm" title="New task" className="rounded-[9px] text-muted-foreground"><a href={`#/tasks/new/${id}`}><PlusIcon /><span className="sr-only">New task in {project.name}</span></a></Button></>}
+      title={title} trail={trail} className={WIDTH[at]}
+      actions={at === 'tasks' ? <>{tabs}<Button asChild variant="ghost" size="icon-sm" title="New task" className="rounded-[9px] text-muted-foreground"><a href={`#/tasks/new/${id}`}><PlusIcon /><span className="sr-only">New task in {project.name}</span></a></Button></>
+        : at === 'overview' && <Button asChild variant="ghost" size="icon-sm" title="Project settings" className="rounded-[9px] text-muted-foreground"><a href={`#/projects/${id}/factory`}><SettingsIcon /><span className="sr-only">Settings of {project.name}</span></a></Button>}
     >
-      {project.missing && <Alert variant="destructive"><AlertTitle>The folder is not there any more</AlertTitle><AlertDescription>Orkovo looked in {project.path}. Put the folder back, or remove this project in its Settings and add it again from its new place.</AlertDescription></Alert>}
+      {missing}
+      {at === 'overview' && <ProjectOverview project={project} />}
       {at === 'tasks' && <Tasks project={project} view={view} onAll={() => show('list')} />}
       {at === 'artifacts' && <ProjectArtifacts project={project} />}
       {at === 'context' && <ContextTab project={project} />}
@@ -104,10 +120,6 @@ function ContextTab({ project }: { project: Project }) {
   if (error) return <Alert><AlertTitle>The folder could not be read</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>
   if (!context) return <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner />Reading the folder</p>
   if (context.missing) return null
-  const { git } = context
-  const facts = git
-    ? [['Branch', git.branch], ['Not saved yet', git.changed ? plural(git.changed, 'file') : 'Nothing'], git.worktrees.length > 0 && ['Worktrees', `${git.worktrees.length} open`], git.lastCommit && ['Last commit', `${git.lastCommit.subject}, ${ago(git.lastCommit.when)}`]]
-    : [['Git', 'Not used here, so tasks work in the folder itself, one at a time']]
   return (
     <>
       <Section
@@ -115,9 +127,7 @@ function ContextTab({ project }: { project: Project }) {
         about={context.description || 'This folder has no README or CLAUDE.md that says what it is.'}
         action={<Quiet title="Orkovo reads the folder again by itself when a file changes" onClick={() => { setAsked(asked + 1); setReading(true); setTimeout(() => setReading(false), 600) }}><RefreshCwIcon className={cn(reading && 'motion-safe:animate-spin')} /><span role="status">Read {ago(context.readAt)}</span></Quiet>}
       >
-        <dl className="lined text-[13px]">
-          {[context.stack.length > 0 && ['Made with', context.stack.join(', ')], ...facts].filter((fact) => fact && fact.length).map((fact) => { const [name, value] = fact as string[]; return <div key={name} className="flex justify-between gap-6 px-5 py-2.5"><dt className="shrink-0 text-muted-foreground">{name}</dt><dd className="text-right wrap-anywhere">{value}</dd></div> })}
-        </dl>
+        <ContextFacts context={context} />
       </Section>
       <Section title="What the AI follows">
         <Standards project={project} />

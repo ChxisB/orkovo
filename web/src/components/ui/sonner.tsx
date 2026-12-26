@@ -28,6 +28,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }}
       style={
         {
+          // An open drawer or dialog switches clicks off for the page behind it, and these are part of that page.
+          pointerEvents: "auto",
           "--normal-bg": "var(--popover)",
           "--normal-text": "var(--popover-foreground)",
           "--normal-border": "var(--border)",

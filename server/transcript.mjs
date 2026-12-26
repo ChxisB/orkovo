@@ -233,6 +233,13 @@ function take(event, rows, steps, place) {
   }
 }
 
+/** How many messages to the AI a saved line is: what the person wrote, and what Orkovo wrote to start a step. */
+export function promptsIn(event) {
+  const rows = []
+  take(event, rows, new Map(), '')
+  return rows.filter((row) => row.kind === 'me').length
+}
+
 const WANTED = /"type":"(user|assistant|attachment|system)"/
 function walk(target, bytes, rows, steps, offset) {
   const place = `/picture/${path.basename(target, '.jsonl')}`

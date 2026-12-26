@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/select'
 import { go, useStore, type Task, type Work } from '@/lib/api'
 import { isSnoozed, nearlyFull, questionsOf, SPACE, statusOf, when, WORK, WORKS } from '@/lib/format'
+import { peek } from '@/lib/peek'
 
 export default function HomePage() {
   const { state, tasks, projects, projectName, send, space } = useStore()
@@ -84,7 +85,7 @@ export default function HomePage() {
 function TaskRow({ task, about, children }: { task: Task; about: string; children: React.ReactNode }) {
   return (
     <LineRow>
-      <a href={`#/tasks/${task.id}`} className="min-w-0 truncate outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-3 focus-visible:after:ring-ring/50">{task.title}</a>
+      <a href={`#/tasks/${task.id}`} onClick={peek(task.id)} className="min-w-0 truncate outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-3 focus-visible:after:ring-ring/50">{task.title}</a>
       <span className="shrink-0 text-[13px] text-muted-foreground">{about}</span><span className="ml-auto flex shrink-0">{children}</span>
     </LineRow>
   )
@@ -131,10 +132,10 @@ function NewTask() {
 }
 
 /** Nothing here yet. */
-function Start() {
+export function Start({ title = 'Home' }: { title?: string }) {
   const { state, space } = useStore()
   return (
-    <Page title="Home" className="max-w-[720px] pt-[76px]">
+    <Page title={title} className="max-w-[720px] pt-[76px]">
       <h2 className="text-2xl font-semibold tracking-tight">No {space} projects yet</h2>
       <p className="-mt-3 text-sm text-muted-foreground">Add a project folder here{state.projects.length ? `, or open a project of the other side and set it to ${SPACE[space].name}` : ', and your first task can start'}.</p>
       <div><Button asChild size="lg"><a href="#/add"><PlusIcon />Add a project</a></Button></div>

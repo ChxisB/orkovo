@@ -24,6 +24,7 @@
   <a href="#get-started"><b>Get started</b></a> ·
   <a href="#the-factory"><b>The factory</b></a> ·
   <a href="#live-view"><b>Live view</b></a> ·
+  <a href="#dashboard"><b>Dashboard</b></a> ·
   <a href="#tasks"><b>Tasks</b></a> ·
   <a href="#claude-openai-and-google"><b>Claude, OpenAI and Google</b></a> ·
   <a href="#work-and-personal"><b>Work and Personal</b></a> ·
@@ -66,10 +67,11 @@ a part and do it later.
 | Can it test my app like a person would? | Yes. [Press Tab for Test](#normal-factory-and-test), say what to try, and it shows what it found |
 | Can I see a change before it is built? | Yes. A [flow map](#flow-maps) shows how it works now and how it will work |
 | Can I see and steer my chats? | Yes. Every Claude Code chat in your projects is [in one list](#chats) |
+| Can I see how my projects are doing? | Yes. The [Dashboard](#dashboard) shows all of them, and each one has an Overview |
 | Can it work through a list by itself? | Yes. Put tasks in [a plan](#plans) and let the plan run |
 | What if my plan runs out? | The work waits, and [carries on by itself](#when-a-plan-runs-out) when your plan starts again |
 | Can it use my Jira issues? | Yes. They [come in as tasks](#jira), and nothing changes in Jira |
-| Can I say something about a task? | Yes. Write a [comment](#tasks), and the AI working on it reads it |
+| Can I say something about a task? | Yes. Write a [comment](#tasks). The AI working on it reads it, and says so if it does not agree |
 | Can I show it a picture, or talk to it? | Yes. [Add pictures and documents, or speak your message](#add-things-to-a-message) |
 | Can it work across projects? | Yes. You choose per project: [look only, or look and change](#look-around) |
 | Where does it run? | macOS, Windows and Linux. [So far it has only been tried on macOS](#which-computers) |
@@ -271,9 +273,38 @@ it shows what is checked, what passed and what went wrong.
 
 </details>
 
+## Dashboard
+
+The **Dashboard** shows how your projects are doing. At the top you see how many
+tasks need you, are being worked on and are ready to check, and how many you
+finished in the last 7 days. A chart shows the finished tasks of each day for two
+weeks. Below it is one line for each project, with the ones that need you first.
+A line also says how long the AI worked there, and takes you to its chat.
+
+It also shows your code and your AI use, for all projects and for each one:
+
+| Number | Where it comes from |
+| --- | --- |
+| Lines of code | The code files in the folder. Documents, data, lock files and built files are not counted |
+| Lines added and removed each day | Git commits on the branch that is checked out. What is not committed yet is shown apart |
+| Prompts | Every message to the AI in your chats and task steps |
+| Tokens and estimated cost | What Claude Code saves about each answer. The cost is what the same tokens would cost at Anthropic's API prices |
+
+The cost is an estimate, not a bill: a Claude plan does not report credits.
+Tokens and cost count Claude only, not OpenAI or Google.
+
+Press a project in the menu on the left to open its **Overview**: what the project
+is and its last commit, its numbers and chart, the tasks that are going on and its
+newest chats.
+
+Under the project in the menu are **Chats**, **Tasks**, **Artifacts**,
+**Context** and **Related**. The cog at the top right of the Overview opens the
+project's settings. The arrow beside a project opens and
+closes that list. **Chats** holds only the chats of this project.
+
 ## Tasks
 
-The Tasks page shows your tasks in three ways. The Tasks tab of a project does the
+The Tasks page shows your tasks in three ways. **Tasks** under a project does the
 same for that project.
 
 | View | Good for |
@@ -289,10 +320,17 @@ same for that project.
   </picture>
 </p>
 
-Press a task to open it. It reads like a chat: what each step did, what it asks
-you, and what you said. Write a message about the task or one step at the bottom. If
-the task is being worked on, the AI reads it while it works. Google reads it when it
-is done with the step.
+Press a task and it opens in a drawer on the right, over the page you are on. It
+reads like a chat: what each step did, what it asks you, and what you said. The
+top shows how far it is. **Full view** gives it the whole window.
+
+Write a message about the task or one step at the bottom. If the task is being
+worked on, the AI reads it while it works. Google reads it when it is done with the
+step. The AI is asked to tell you when it does not agree, and why, and to ask you
+first if what you want could break something.
+
+You can drag the edge of the menu, the drawer, the side panel and the chat list to
+make them narrower or wider. Press an edge twice to put it back.
 
 When the work is done, you get a short summary: how it was before, how it is now,
 and a few things to check yourself. Press **Looks good**, or ask for a change.
@@ -307,6 +345,17 @@ question off in Settings.
 A task you do not need any more goes away with **No longer needed**. It is kept
 at the bottom of the list, and you can bring it back.
 
+### Sub-tasks
+
+When the plan splits a task into pieces, the task shows them as a **checklist**.
+The board shows each one as a card too, with the tag **Subtasks**. You see if it is
+not started, being worked on, waiting for you or done.
+
+Press a sub-task to read what was said about it, and to write about it. What you
+write goes to the AI that does that piece. If it has not started yet, it reads it
+when it does. When the whole task is finished, its cards leave the board and the
+checklist stays in the task.
+
 ### Plans
 
 A plan is a group of tasks that belong together. Every task shows the plan it is
@@ -315,9 +364,9 @@ itself**, and the next task starts when one is done. You still get the questions
 
 ### Jira
 
-In the Settings of a project, press **Sign in to Jira**. You sign in on
-Atlassian's own page. Choose a Jira project, and its open issues come in as
-tasks: only the ones assigned to you, or all of them. Issues of the same epic
+In the settings of a project (the cog on its Overview), press **Sign in to
+Jira**. You sign in on Atlassian's own page. Choose a Jira project, and its open
+issues come in as tasks: only the ones assigned to you, or all of them. Issues of the same epic
 become a plan.
 
 - Orkovo looks for changes every five minutes while it runs.
@@ -430,9 +479,9 @@ another AI go on. A chat does not carry on by itself.
 ## Work and Personal
 
 Every project is on one of two sides, **Work** or **Personal**. You are always in
-one of them and switch with the menu at the top left. Home, Tasks, Chats and the
-list of projects then show only that side. If something on the other side
-needs you, the menu says so.
+one of them and switch with the menu at the top left. Home, the Dashboard, Tasks,
+Chats and the list of projects then show only that side. If something on the other
+side needs you, the menu says so.
 
 Nothing is shared between the two. Each side has its own factory, limits,
 [AI accounts](#claude-openai-and-google), claude.ai connection, Obsidian vault,
@@ -447,8 +496,8 @@ keep it. If the page chooses it by itself, sign out on that website in your
 browser first. Accounts are told apart by their email address, so one email with
 two plans counts as one account.
 
-- **Move a project** to the other side with the Work or Personal button at the top
-  of its page. Its notes folder, design system and Jira link stay behind.
+- **Move a project** to the other side with **Work or Personal** in its settings (the
+  cog on its Overview). Its notes folder, design system and Jira link stay behind.
 - **Projects do not see across.** A project starts with no access to one on the
   other side, also when they have the same tag.
 - **Chats follow the project.** A chat that began with another account goes on as
@@ -497,6 +546,9 @@ Every Claude Code chat in your projects is in one list, with the live ones on
 top. A new chat starts in [Normal, Factory or Test](#normal-factory-and-test). Open one to read along, tell Claude something while it works, or carry on
 with an old one. Chats with OpenAI and Google that you start in Orkovo are in the
 same list.
+
+Each project also has its own **Chats**, with only the chats of that project.
+There you can talk to each project on its own.
 
 | Where the chat is | Read along | Send a message | Stop |
 | --- | --- | --- | --- |
@@ -608,7 +660,7 @@ Context page. A font only shows if it is installed on your computer.
 
 <br>
 
-Every project has an **Artifacts** tab. Press **Link an artifact** there to
+Every project has **Artifacts** in the menu. Press **Link an artifact** there to
 choose from everything you have on claude.ai, and **Sync** to bring in the
 newest. What Claude makes on claude.ai while it works on a project is added to
 that project by itself.

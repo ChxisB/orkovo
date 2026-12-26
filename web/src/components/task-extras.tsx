@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch'
 import { useStore, type Project, type Task } from '@/lib/api'
 import { SPACE, WORK } from '@/lib/format'
+import { peek } from '@/lib/peek'
 
 /** The names of the plans that these tasks are part of. */
 export const plansOf = (tasks: Task[]) => [...new Set(tasks.filter((task) => task.status !== 'dismissed').map((task) => task.group).filter(Boolean))].sort((a, b) => a.localeCompare(b))
@@ -105,7 +106,7 @@ export function AskToStart({ path }: { path: string }) {
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <h2 className="text-[13px] font-medium text-muted-foreground">Can I start this task?</h2>
-          <a href={`#/tasks/${task.id}`} className="mt-1 line-clamp-3 text-[15px] leading-[1.4] font-medium wrap-anywhere hover:underline">{task.title}</a>
+          <a href={`#/tasks/${task.id}`} onClick={peek(task.id)} className="mt-1 line-clamp-3 text-[15px] leading-[1.4] font-medium wrap-anywhere hover:underline">{task.title}</a>
           <p className="mt-0.5 text-[13px] text-muted-foreground">{projectName(task.projectId)}</p>
         </div>
       </div>

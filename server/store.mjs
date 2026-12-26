@@ -22,6 +22,8 @@ db.exec(`
   PRAGMA user_version = 1;
 `)
 
+// A run that did something, not one that only answered.
+const WORKED = "run.value ->> '$.status' = 'done' AND run.value ->> '$.answered' IS NULL"
 const sql = {
   load: db.prepare('SELECT value FROM saved WHERE name = ?'),
   save: db.prepare('INSERT INTO saved VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value'),
@@ -33,6 +35,20 @@ const sql = {
   // shortcut: the page shows the 200 newest finished tasks, add paging when someone needs older ones
   ofProject: db.prepare('SELECT data FROM tasks WHERE project_id = ?'),
   newest: db.prepare('SELECT data FROM tasks WHERE status = ? ORDER BY updated_at DESC LIMIT 200'),
+  // For the numbers. SQLite reads the JSON, because a task can be big. One that only got an answer was never work.
+  // A question about a finished task gives it a new doneAt. Then the day is the last one on which work ran, or the person
+  // said what to do with it.
+  finished: db.prepare(`SELECT project_id AS project, iif(data ->> '$.answered',
+      (SELECT nullif(max(max(ifnull(run.value ->> '$.endedAt', ''), ifnull(run.value ->> '$.answers[#-1].at', ''))), '')
+        FROM json_each(tasks.data, '$.runs') AS run WHERE ${WORKED}),
+      data ->> '$.doneAt') AS at
+    FROM tasks WHERE status = 'done' AND data ->> '$.kind' = 'task'
+      AND EXISTS (SELECT 1 FROM json_each(tasks.data, '$.runs') AS run WHERE ${WORKED})`),
+  // A run can't end after its task was last saved, so older tasks are not opened.
+  worked: db.prepare(`SELECT project_id AS project, total(run.value ->> '$.worked') AS worked
+    FROM tasks, json_each(tasks.data, '$.runs') AS run
+    WHERE updated_at >= ?1 AND run.value ->> '$.endedAt' >= ?1 GROUP BY project_id`),
+  touched: db.prepare("SELECT project_id AS project, max(updated_at) AS at FROM tasks WHERE data ->> '$.kind' = 'task' GROUP BY project_id"),
   log: db.prepare('INSERT INTO history (task_id, run_id, at, text) VALUES (?, ?, ?, ?)'),
   readLog: db.prepare('SELECT at, text FROM (SELECT id, at, text FROM history WHERE run_id = ? ORDER BY id DESC LIMIT 300) ORDER BY id'),
   changes: db.prepare('SELECT data FROM changes WHERE task_id = ?'),
@@ -53,6 +69,12 @@ export const activeTasks = () => sql.active.all().map(parse)
 export const openTasks = () => sql.open.all().map(parse)
 export const listTasks = () => [...sql.open.all(), ...sql.newest.all('done'), ...sql.newest.all('dismissed')].map(parse)
 export const tasksOf = (projectId) => sql.ofProject.all(projectId).map(parse)
+/** Every finished piece of work there ever was: its project, and when it was done. */
+export const finishedTasks = () => sql.finished.all()
+/** How long the AI worked for each project, in the runs that ended since then. */
+export const workedSince = (since) => sql.worked.all(since)
+/** When a task of each project was last changed, also one the page no longer gets. */
+export const lastTouched = () => sql.touched.all()
 export function removeTask(id) {
   for (const statement of sql.remove) statement.run(id)
 }

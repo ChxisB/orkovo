@@ -15,7 +15,8 @@ export function Bar({ title, trail = [], badge, actions }: Pick<Props, 'title' |
   return (
     <header className="flex min-h-13 shrink-0 items-center gap-2.5 py-2 pr-3 pl-3.5">
       <SidebarTrigger className="text-muted-foreground" />
-      <div className="mr-auto flex min-w-0 items-center gap-2 text-sm">
+      {/* Beside tabs the title keeps its width, and they go on a second line. A very long title still leaves them room. */}
+      <div className="mr-auto flex min-w-0 items-center gap-2 text-sm has-[[role=group]]:[&>h1]:max-w-[max(10rem,calc(100%-15rem))] has-[[role=group]]:[&>h1]:shrink-0">
         {trail.map(([name, to]) => (
           <Fragment key={to}>
             <a href={`#${to}`} className="max-w-48 shrink-0 truncate rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">{name}</a>
@@ -23,7 +24,7 @@ export function Bar({ title, trail = [], badge, actions }: Pick<Props, 'title' |
           </Fragment>
         ))}
         <h1 title={title} className="truncate font-medium">{title}</h1>
-        {badge && <span className="ml-1 flex shrink-0 items-center gap-2">{badge}</span>}
+        {badge && <span className="ml-1 flex shrink-0 items-center gap-2 has-[>[role=group]]:min-w-0 has-[>[role=group]]:shrink">{badge}</span>}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
     </header>

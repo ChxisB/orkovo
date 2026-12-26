@@ -71,7 +71,8 @@ const { googleAccount } = await import('./google.mjs')
 const { HOME } = await import('./home.mjs')
 assert.equal(HOME, process.env.ORKOVO_HOME, 'the tests must never use the real folder')
 const store = await import('./store.mjs')
-const { createFactory, CHOICE, fences, rulePath } = await import('./factory.mjs')
+const { taskStats } = await import('./stats.mjs')
+const { createFactory, CHOICE, checklistOf, fences, rulePath } = await import('./factory.mjs')
 const { toAsk } = await import('./next.mjs')
 const { fakeJira } = await import('./fake-jira.mjs')
 const { fromCron, nextRun } = await import('./schedules.mjs')
@@ -359,6 +360,7 @@ test('a greeting or a question is answered and runs no more steps, until work is
   await calls[2].reply({ status: 'done' })
   await calls[3].reply({ status: 'done' })
   assert.deepEqual([task().status, task().ready], ['done', true])
+  longAgo(task())
 
   // A question about finished work is answered without being built or reviewed again.
   engine.comment(task().id, { text: 'Which file is it in?' })
@@ -367,6 +369,8 @@ test('a greeting or a question is answered and runs no more steps, until work is
   await calls[4].reply({ status: 'answered', summary: 'search.js' })
   assert.deepEqual([task().status, task().ready, calls.length], ['done', true, 5])
   assert.equal(task().comments.at(-1).text, 'search.js')
+  const { done, perDay } = taskStats().projects.p
+  assert.deepEqual([done, perDay], [1, Array(14).fill(0)], 'an answer does not make old work done today')
 })
 
 test('a question about work that waits to be shipped is answered, and shipping is asked again', async () => {
@@ -378,7 +382,22 @@ test('a question about work that waits to be shipped is answered, and shipping i
   await until(() => calls.length === 2)
   await calls[1].reply({ status: 'answered', summary: '8 pixels' })
   assert.deepEqual([task().step, waiting().question.kind, calls.length], ['ship', 'ship', 2])
+  longAgo(task())
+  engine.answer(task().id, waiting().id, CHOICE.leave)
+  await settled()
+  assert.deepEqual([task().status, taskStats().projects.p.perDay.at(-1)], ['done', 1], 'work that was only now settled is done today')
 })
+
+// As if everything in a task so far happened a month ago.
+function longAgo(task) {
+  const then = new Date(Date.now() - 30 * 864e5).toISOString()
+  if (task.doneAt) task.doneAt = then
+  for (const run of task.runs) {
+    if (run.endedAt) run.endedAt = then
+    for (const answer of run.answers) answer.at = then
+  }
+  store.saveTask(task)
+}
 
 test('work from Jira or a schedule is never only answered', async () => {
   const { engine, calls, waiting } = setup({ steps: [step('plan'), step('build')] })
@@ -702,6 +721,46 @@ test('a comment is never lost: before the start, at the very end and after it', 
   assert.deepEqual([task().status, task().step, task().round], ['active', 'build', 3])
   await until(() => calls.length === 4)
   assert.match(calls[3].prompt, /Make fixes\nNot so big/)
+})
+
+test('the plan shows as a checklist, and a comment on a sub-task goes to who does it', async () => {
+  const { engine, calls, task, waiting } = setup({ maxSubagents: 2, steps: [step('plan'), step('build'), step('review', { back: 'build', max: 3 })] })
+  const list = () => checklistOf(task()).map((item) => [item.title, item.state, item.comments])
+  engine.add({ projectId: 'p', title: 'Search', start: true })
+  await settled()
+  await calls[0].reply({ status: 'done', plan: 'x', subtasks: [{ title: 'API', details: '' }, { title: 'API', details: '' }, { title: 'Page', details: '', dependsOn: [0] }] })
+  assert.deepEqual(list(), [['API', 'todo', 0], ['API (2)', 'todo', 0], ['Page', 'todo', 0]], 'there while the plan waits, with names that tell them apart')
+  assert.throws(() => engine.comment(task().id, { text: 'Hm', part: 'Gone' }), /not in the plan/)
+  engine.answer(task().id, waiting().id, CHOICE.build)
+  await settled()
+  assert.deepEqual(list().map(([, state]) => state), ['now', 'now', 'todo'])
+
+  engine.comment(task().id, { text: 'Page it', part: 'Page' })
+  engine.comment(task().id, { text: 'Cache it', part: 'API', step: 'review' })
+  await settled()
+  assert.deepEqual([calls[1].said.length, calls[2].said.length], [1, 0], 'only to who does that one')
+  assert.match(calls[1].said[0], /you do not agree[^]*The person: \(On the sub-task "API"\) Cache it$/)
+  assert.doesNotMatch(calls[1].said[0], /Page it/, 'one for a sub-task that still has to start waits')
+  calls[1].onActivity('Reply: I do not agree, a cache goes stale.', 'Reply: I do not agree, a cache goes stale.')
+  assert.deepEqual(task().comments.map((item) => [item.from, item.part, item.step, Boolean(item.seen), Boolean(item.answered)]), [[undefined, 'Page', '', false, false], [undefined, 'API', '', true, true], ['claude', 'API', 'build', false, false]])
+
+  await calls[1].reply({ status: 'done' })
+  assert.match(calls[3].prompt, /\(On the sub-task "Page"\) Page it[^]*# Your piece\nPage/)
+  calls[3].onActivity('Reply: Sure.', 'Reply: Sure.')
+  assert.deepEqual([task().comments.at(-1).part, task().comments[0].answered], ['Page', true])
+  await calls[2].reply({ status: 'done' })
+  await calls[3].reply({ status: 'done' })
+  assert.deepEqual(list(), [['API', 'done', 2], ['API (2)', 'done', 0], ['Page', 'done', 2]])
+})
+
+test('a checklist reads older tasks by name, and starts over with a new plan', () => {
+  const run = (change) => ({ kind: 'build', title: 'a', status: 'done', round: 0, ...change })
+  const states = (task) => checklistOf({ subtasks: [{ title: 'a' }], ...task }).map((item) => item.state)
+  assert.deepEqual(states({ runs: [run()] }), ['done'])
+  assert.deepEqual(states({ runs: [run({ part: 'a' })], listRound: 1 }), ['todo'], 'that was done for the plan before')
+  assert.deepEqual(states({ runs: [run({ part: 'a', status: 'waiting' })] }), ['you'])
+  assert.deepEqual(states({ runs: [run({ part: 'a', status: 'failed' })] }), ['failed'])
+  assert.deepEqual(checklistOf({ runs: [run()] }), [], 'no list without sub-tasks in the plan')
 })
 
 test('without worktrees, a second task waits before editing the same folder', async () => {
@@ -1566,6 +1625,51 @@ test('the list has the chats of every project, and says where each one is open',
     assert.deepEqual(found().find((chat) => chat[1] === 'inner').slice(2), ['Terminal', state])
   }
   assert.ok(!JSON.stringify(chats.page({})).includes(HOME), 'the page never gets a path')
+  const one = chats.page({ project: 'inner', open: IDS[0] })
+  assert.deepEqual(one.chats.map((chat) => chat.title), ['In the inner project'])
+  assert.equal(one.chat.title, 'A good name', 'the open chat comes along, also from another project')
+  assert.deepEqual(chats.page({ project: null }).chats.length, 3, 'without a project it is every chat')
+  assert.deepEqual(Object.keys(chats.lastTimes()).sort(), ['inner', 'p'])
+
+  // More steps of tasks than the list holds, all newer than the person's own chats.
+  const steps = Array.from({ length: 500 }, (_, at) => `7${String(at).padStart(7, '0')}-0000-4000-8000-000000000000`)
+  for (const id of steps) fs.utimesSync(saveChat(dir, id, [me('A step')]), new Date(), new Date(Date.now() + 60_000))
+  store.saveTask({ id: 'many', projectId: 'p', kind: 'task', title: 'Many steps', status: 'done', createdAt: minute(0), updatedAt: minute(0), steps: [], runs: steps.map((sessionId) => ({ sessionId, status: 'done', title: 'Build' })) })
+  assert.deepEqual(chats.page({ project: 'p' }).chats.map((chat) => chat.title).sort(), ['A good name', 'In a worktree'])
+})
+
+test('the numbers count every finished task of each project, by the day where the person is', () => {
+  setup({}, { more: ['q', 'idle'].map((id) => ({ id, name: id, path: folder(), tags: [], links: {}, overrides: {} })) })
+  // Local times, as the days are the person's own. The clock changes in this stretch in many places.
+  const at = (day, hours = 12, minutes = 0) => new Date(2026, 3, day, hours, minutes).toISOString()
+  const run = (change) => ({ status: 'done', worked: 0, ...change })
+  let saved = 0
+  const add = (change) => store.saveTask({ id: `n${++saved}`, projectId: 'p', kind: 'task', status: 'done', createdAt: at(1), updatedAt: change.doneAt ?? at(1), runs: [run()], ...change })
+  add({ doneAt: at(10, 23, 59) })
+  add({ doneAt: at(11, 0, 1) })
+  add({ doneAt: at(15) })
+  add({ doneAt: at(1) }) // before the 14 days
+  add({}) // from before the time was kept
+  add({ doneAt: at(15), runs: [run({ answered: true })] }) // only a greeting
+  add({ doneAt: at(15), runs: [run(), run({ answered: true })] }) // built, and a question later
+  add({ doneAt: at(15), kind: 'map' })
+  add({ status: 'active' })
+  add({ projectId: 'gone', doneAt: at(15), runs: [run({ endedAt: at(15), worked: 9 })] })
+  for (let i = 0; i < 205; i++) add({ projectId: 'q', doneAt: at(14) })
+  // Only the runs that ended in the last 7 days count, also in a task that is not finished.
+  add({ status: 'active', updatedAt: at(15), runs: [run({ endedAt: at(8, 23, 59), worked: 1 }), run({ endedAt: at(9, 0, 1), worked: 20 }), run({ status: 'failed', endedAt: at(15), worked: 300 }), run({ status: 'running' })] })
+
+  const { days, projects } = taskStats(new Date(2026, 3, 15, 18))
+  assert.deepEqual([days.length, days[0], days[9], days[13]], [14, '2026-04-02', '2026-04-11', '2026-04-15'])
+  assert.deepEqual(Object.keys(projects).sort(), ['idle', 'p', 'q'], 'a removed project is not in it')
+  assert.equal(projects.p.done, 6)
+  assert.deepEqual(projects.p.perDay, [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 2])
+  assert.equal(projects.p.worked, 320)
+  assert.deepEqual([projects.q.done, projects.q.perDay[12], projects.q.worked], [205, 205, 0])
+  assert.deepEqual(projects.idle, { done: 0, perDay: Array(14).fill(0), worked: 0, last: '' })
+  assert.equal(projects.q.last, at(14), 'also from tasks the page no longer gets')
+  const chatted = taskStats(new Date(2026, 3, 15, 18), { idle: at(3), q: at(2) }).projects
+  assert.deepEqual([chatted.idle.last, chatted.q.last], [at(3), at(14)], 'a chat counts too, and the newest wins')
 })
 
 test('a message for a chat in another program waits for its next step, and only that chat gets it', () => {
@@ -2884,4 +2988,149 @@ test('what a person wrote is split from the files they added', () => {
   })
   assert.equal(written('Files I added, read them:\n- /h/files/ab12/a.md').text, '', 'a comment with only files')
   assert.deepEqual(written('No files'), { text: 'No files' })
+})
+
+test('the menu, the Dashboard and a project count tasks and add up projects the same way', async () => {
+  // Read here, because it needs what `npm ci` puts in web.
+  const { boardParts, countsOf, goingOf, totalOf } = await import('../web/src/lib/format.ts')
+  const task = (status, more) => ({ status, runs: [], steps: [], step: '', ...more })
+
+  // A sub-task is on the board where its task is, until it is done. A finished task takes its sub-tasks off.
+  const listed = { steps: [{ id: 'build', name: 'Build' }], step: 'build', checklist: [{ title: 'a', state: 'done' }, { title: 'b', state: 'now' }] }
+  assert.deepEqual(boardParts([task('active', listed), task('done', listed), task('dismissed', listed)]).map(({ part, column }) => [part.title, column]), [['a', 'Done'], ['b', 'Build']])
+  const asks = (kind, more) => task('active', { runs: [{ status: 'waiting', question: { kind }, ...more }] })
+  const cases = [
+    [task('active', { runs: [{ status: 'running' }] }), 'working'],
+    [task('upcoming'), 'next'],
+    [asks('claude'), 'you'],
+    [task('failed'), 'you'],
+    [asks('ship'), 'check'],
+    [task('done', { ready: true }), 'check'],
+    [asks('claude', { snooze: new Date(Date.now() + 864e5).toISOString() }), undefined], // put off until tomorrow
+    [task('done'), undefined],
+    [task('dismissed'), undefined],
+    [task('stopped'), undefined],
+    [task('active', { heldBy: 'Another task' }), undefined],
+  ]
+  for (const [one, group] of cases) assert.equal(goingOf(one), group, `${one.status}, counted as ${group}`)
+  assert.deepEqual(countsOf(cases.map(([one]) => one)), { you: 2, working: 1, check: 2, next: 1 })
+
+  const days = Array.from({ length: 14 }, (_, at) => `day ${at}`)
+  const stats = { days, projects: {
+    a: { done: 40, perDay: days.map((_, at) => at), worked: 5, last: '2026-01-02' },
+    b: { done: 2, perDay: days.map(() => 1), worked: 7, last: '2026-03-04' },
+    other: { done: 9, perDay: days.map(() => 9), worked: 9, last: '2026-12-31' },
+  } }
+  // One that was added just now is not in the numbers yet.
+  assert.deepEqual(totalOf(stats, ['a', 'b', 'just added']), { perDay: days.map((_, at) => at + 1), week: 77, done: 42, worked: 12, last: '2026-03-04' })
+  assert.deepEqual(totalOf(stats, []), { perDay: days.map(() => 0), week: 0, done: 0, worked: 0, last: '' })
+  assert.equal(totalOf(undefined, ['a']), undefined, 'not read yet')
+})
+
+test('the code and AI use of projects add up, and a folder without Git or one that was not read is said so', async () => {
+  const { activityOf, dollars, lastWeek, short, whole } = await import('../web/src/lib/format.ts')
+  const days = Array.from({ length: 14 }, (_, at) => `day ${at}`)
+  const each = (value) => days.map(() => value)
+  const use = (value) => ({ prompts: each(value), cost: each(value), read: each(value), written: each(value), unpriced: each(0) })
+  const git = { lines: 100, files: 2, added: each(3), removed: each(1), dirty: { added: 5, removed: 2 } }
+  const activity = { days, projects: { git: { ...use(1), code: git }, plain: { ...use(2), code: { lines: 40, files: 1 } }, unread: { ...use(4), code: null } } }
+
+  const all = activityOf(activity, ['git', 'plain', 'unread', 'just added'])
+  assert.deepEqual([all.lines, all.withoutGit, all.notRead], [140, 1, 1])
+  assert.deepEqual([all.added, all.removed, all.dirty], [each(3), each(1), { added: 5, removed: 2 }])
+  assert.deepEqual([all.prompts, all.cost, all.read, all.written, all.unpriced], [each(7), each(7), each(7), each(7), each(0)])
+  assert.equal(lastWeek(all.added), 21)
+
+  // Without Git there are lines but no changes, which is not the same as no changes made.
+  const plain = activityOf(activity, ['plain'])
+  assert.deepEqual([plain.lines, plain.added, plain.removed, plain.dirty], [40, undefined, undefined, undefined])
+  assert.equal(activityOf(activity, ['unread']).lines, undefined)
+  assert.equal(activityOf(undefined, ['git']), undefined, 'not read yet')
+
+  assert.deepEqual([0, 0.004, 0.01, 12.5, 99.99, 1234.5].map(dollars), ['$0.00', '<$0.01', '$0.01', '$12.50', '$99.99', '$1,235'])
+  assert.deepEqual([whole(1234567), short(21_400), short(1_300_000)], ['1,234,567', '21.4K', '1.3M'])
+})
+
+test('the cost of tokens is what the API would ask, and a model without a known price has none', async () => {
+  const { costOf } = await import('./activity.mjs')
+  const near = (got, wanted) => assert.ok(Math.abs(got - wanted) < 1e-9, `${got} is not ${wanted}`)
+  const million = { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 1e6, cache_creation_input_tokens: 2e6, cache_creation: { ephemeral_5m_input_tokens: 1e6, ephemeral_1h_input_tokens: 1e6 } }
+  near(costOf('claude-opus-5', million), 5 + 25 + 0.5 + 6.25 + 10)
+  near(costOf('claude-sonnet-5-6', million), 2 + 10 + 0.1 + 2.5 + 4)
+  near(costOf('claude-haiku-4-5-20251001', { input_tokens: 1e6 }), 1)
+  near(costOf('claude-haiku-5-5', { input_tokens: 1e5, output_tokens: 1e6 }), 0.51)
+  near(costOf('claude-haiku-5-5', { input_tokens: 2e5 }), 0.1) // a long prompt costs more
+  near(costOf('claude-opus-5', { output_tokens: 1e6, speed: 'fast', server_tool_use: { web_search_requests: 2 } }), 50.02)
+  assert.equal(costOf('claude-3-5-haiku-20241022', million), undefined)
+})
+
+test('the Dashboard counts the code, what changed, the prompts and the cost of each project', async () => {
+  const { measure } = await import('./activity.mjs')
+  for (const old of [process.env.CLAUDE_CONFIG_DIR, path.join(HOME, 'chats')]) fs.rmSync(old, { recursive: true, force: true })
+  const project = (id, at) => ({ id, name: id, path: at, tags: [], links: {}, overrides: {} })
+  setup({}, { repo: true, more: [project('inner', folder()), project('plain', folder())] })
+  const config = store.getConfig()
+  const [dir, , plain] = config.projects.map((item) => item.path)
+  const inner = path.join(dir, 'inner')
+  config.projects[1].path = inner
+  store.saveConfig(config)
+
+  const now = new Date()
+  const noon = (ago) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - ago, 12).toISOString()
+  const write = (at, name, text) => (fs.mkdirSync(path.dirname(path.join(at, name)), { recursive: true }), fs.writeFileSync(path.join(at, name), text))
+  const commit = (ago) => {
+    const run = (...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { stdio: 'ignore', env: { ...process.env, GIT_AUTHOR_DATE: noon(ago), GIT_COMMITTER_DATE: noon(ago) } })
+    run('add', '.')
+    run('commit', '-q', '-m', 'work')
+  }
+  write(dir, 'app.js', 'a\nb\nc\n')
+  write(dir, 'package-lock.json', '{\n}\n')
+  write(dir, 'dist/out.js', 'built\n')
+  commit(2)
+  write(dir, 'app.js', 'a\nc\nd\ne\n')
+  write(inner, 'x.js', '1\n2\n3\n4\n5\n')
+  commit(1)
+  write(dir, 'app.js', 'a\nc\nd\ne\nf\n')
+  write(dir, 'new.py', 'one\ntwo') // Git does not follow it yet, and the last line has no end
+  write(plain, 'main.go', '1\n2\n3\n4\n')
+  write(plain, 'node_modules/thing/index.js', 'x\n')
+
+  const typed = (uuid, ago, text = 'Do it') => ({ type: 'user', uuid, timestamp: noon(ago), message: { content: text } })
+  const answer = (id, ago, model, usage, more) => ({ type: 'assistant', uuid: `line-${id}`, timestamp: noon(ago), message: { id, model, content: [], usage }, ...more })
+  const first = answer('m1', 0, 'claude-opus-5', { input_tokens: 1e6, output_tokens: 1e5 })
+  const main = saveChat(dir, IDS[0], [
+    typed('u1', 0), first, first, // one answer is saved as more than one line
+    { type: 'user', uuid: 't', timestamp: noon(0), message: { content: [{ type: 'tool_result', tool_use_id: '1', content: 'ok' }] } },
+    { ...typed('meta', 0), isMeta: true },
+    answer('s', 0, '<synthetic>', { input_tokens: 5 }),
+    answer('m2', 0, 'claude-next-9', { input_tokens: 10, output_tokens: 5 }),
+    typed('long ago', 30), answer('old', 30, 'claude-opus-5', { input_tokens: 1e6 }),
+  ])
+  saveChat(dir, IDS[1], [typed('u1', 0), first, typed('u2', 1)]) // carried on in a new file, with a copy of the old one
+  saveChat(dir, `${IDS[0]}/subagents/agent-a1`, [
+    { ...typed('helper', 0), isSidechain: true },
+    answer('m3', 0, 'claude-haiku-4-5', { input_tokens: 1e6 }, { isSidechain: true }),
+  ])
+  saveChat(inner, IDS[2], [typed('u3', 1)])
+  write(path.join(HOME, 'chats', 'p'), `${IDS[3]}.jsonl`, [1, 2].map(() => JSON.stringify({ type: 'user', timestamp: noon(0), cwd: dir, message: { role: 'user', content: 'Hello' } }) + '\n').join(''))
+
+  const two = (values) => values.slice(-3)
+  let { days, projects } = await measure(now)
+  assert.equal(days.length, 14)
+  const { p } = projects
+  assert.deepEqual(two(p.prompts), [0, 1, 3])
+  assert.equal(p.prompts.reduce((sum, count) => sum + count), 4)
+  assert.equal(p.cost.at(-1), 5 + 2.5 + 1)
+  assert.deepEqual([p.read.at(-1), p.written.at(-1), p.unpriced.at(-1)], [2e6 + 10, 1e5 + 5, 15])
+  assert.deepEqual([p.code.lines, p.code.files], [7, 2], 'not the lock file, what was built or the project inside it')
+  assert.deepEqual([two(p.code.added), two(p.code.removed), p.code.dirty], [[3, 2, 0], [0, 1, 0], { added: 3, removed: 0 }])
+  assert.deepEqual([projects.inner.code.lines, two(projects.inner.code.added), two(projects.inner.prompts)], [5, [0, 5, 0], [0, 1, 0]])
+  assert.deepEqual(projects.plain.code, { lines: 4, files: 1 }, 'without Git there are no changes to tell')
+
+  // Only what is new is read, and a line that is still being written waits.
+  const line = JSON.stringify({ cwd: dir, ...typed('u4', 0) }) + '\n'
+  fs.appendFileSync(main, line.slice(0, 20))
+  assert.equal((await measure(now)).projects.p.prompts.at(-1), 3)
+  fs.appendFileSync(main, line.slice(20))
+  assert.equal((await measure(now)).projects.p.prompts.at(-1), 4)
 })

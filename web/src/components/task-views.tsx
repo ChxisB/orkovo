@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { PlayIcon, PlusIcon } from 'lucide-react'
-import { Fold, LineRow, PageTabs, Quiet, SmallHead, useClock, Word } from '@/components/bits'
-import { useStore, type Step, type Task, type Work } from '@/lib/api'
-import { ago, duration, guessWork, progressText, roundOf, statusOf, stepNow, stepSetup, wordOf, workedMs, type Status } from '@/lib/format'
+import { ListChecksIcon, MessageSquareIcon, PlayIcon, PlusIcon } from 'lucide-react'
+import { Chip, Fold, LineRow, PageTabs, Quiet, SmallHead, useClock, Word } from '@/components/bits'
+import { useStore, type Part, type Step, type Task, type Work } from '@/lib/api'
+import { ago, boardParts, duration, guessWork, PART, plural, progressText, roundOf, statusOf, stepNow, stepSetup, wordOf, workedMs, type Status } from '@/lib/format'
+import { peek } from '@/lib/peek'
 import { cn } from '@/lib/utils'
 
 const VIEWS = [{ id: 'board', name: 'Board' }, { id: 'list', name: 'List' }, { id: 'flow', name: 'Flow' }]
@@ -47,7 +48,14 @@ function Doing({ task }: { task: Task }) {
   const { label, tone } = wordOf(task)
   return <Word tone={tone}>{label}</Word>
 }
-const Name = ({ task, className }: { task: Task; className?: string }) => <a href={`#/tasks/${task.id}`} className={cn('font-medium outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-3 focus-visible:after:ring-ring/50', className)}>{task.title}</a>
+/** Opens the task in the drawer. With `part`, at that sub-task. */
+const Name = ({ task, part, className }: { task: Task; part?: string; className?: string }) => <a href={`#/tasks/${task.id}`} onClick={peek(task.id, part)} className={cn('font-medium outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-3 focus-visible:after:ring-ring/50', className)}>{part ?? task.title}</a>
+/** How many of its sub-tasks are done. */
+function Ticked({ task }: { task: Task }) {
+  const list = task.checklist ?? []
+  const done = list.filter((item) => item.state === 'done').length
+  return list.length > 0 && <span className="flex shrink-0 items-center gap-1 text-[13px] text-muted-foreground tabular-nums" title={`Checklist: ${done} of ${list.length} done`}><ListChecksIcon aria-label="Checklist" className="size-3.5" />{done}/{list.length}</span>
+}
 /** Where it belongs: its project, its plan and its issue in Jira. */
 const useAbout = (projectId?: string) => {
   const { projectName } = useStore()
@@ -58,27 +66,53 @@ const SHOWN = 20
 /** Columns side by side. The board scrolls to the side, each column up and down. `data-fill` makes the page as high as the window. */
 function Board(props: Props) {
   const about = useAbout(props.projectId)
+  const parts = boardParts(props.tasks)
+  const card = (task: Task) => {
+    const round = roundOf(task)
+    return (
+      <li key={task.id} className="relative flex shrink-0 flex-col gap-3 rounded-xl border bg-card px-4 py-3.5 text-sm hover:border-ring">
+        <Name task={task} className="leading-[1.45] wrap-anywhere" />
+        <span className="flex min-h-5 items-center justify-between gap-3 text-[13px] text-muted-foreground"><span className="mr-auto truncate" title={about(task)}>{round ? `Round ${round.round} of ${round.max}` : about(task)}</span><Ticked task={task} /><Doing task={task} /></span>
+      </li>
+    )
+  }
   return (
     <section data-fill aria-label="Tasks in each step" tabIndex={0} className="side-scroll -mx-6 flex min-h-0 flex-1 gap-5 overflow-x-auto px-6 outline-none">
-      {columnsOf(props).map(({ name, tasks }) => (
-        <section key={name} aria-label={name} className="flex max-h-full w-[252px] shrink-0 flex-col gap-2">
-          <h2 className="flex items-center justify-between px-1 text-[13px] font-medium">{name}<span className="font-normal text-muted-foreground tabular-nums">{tasks.length || ''}</span></h2>
-          <ul className="-mx-1 flex min-h-0 flex-col gap-2.5 overflow-y-auto p-1 [scrollbar-width:none]">
-            {(name === 'Done' ? tasks.slice(0, SHOWN) : tasks).map((task) => {
-              const round = roundOf(task)
-              return (
-                <li key={task.id} className="relative flex shrink-0 flex-col gap-3 rounded-xl border bg-card px-4 py-3.5 text-sm hover:border-ring">
-                  <Name task={task} className="leading-[1.45] wrap-anywhere" />
-                  <span className="flex min-h-5 items-center justify-between gap-3 text-[13px] text-muted-foreground"><span className="truncate" title={about(task)}>{round ? `Round ${round.round} of ${round.max}` : about(task)}</span><Doing task={task} /></span>
-                </li>
-              )
-            })}
-            {name === 'Up next' && props.projectId && <li><AddTask projectId={props.projectId} group={props.group ?? ''} work={props.work ?? 'code'} /></li>}
-            {name === 'Done' && tasks.length > SHOWN && <li><Quiet onClick={props.onAll}>See all {tasks.length}</Quiet></li>}
-          </ul>
-        </section>
-      ))}
+      {columnsOf(props).map(({ name, tasks }) => {
+        const mine = parts.filter((item) => item.column === name)
+        const shown = name === 'Done' ? tasks.slice(0, SHOWN) : tasks
+        // In Done, sub-tasks come after what waits for a look. In a step, each one comes under its task.
+        const ready = shown.filter((task) => task.ready).length
+        return (
+          <section key={name} aria-label={name} className="flex max-h-full w-[252px] shrink-0 flex-col gap-2">
+            <h2 className="flex items-center justify-between px-1 text-[13px] font-medium">{name}<span className="font-normal text-muted-foreground tabular-nums">{tasks.length + mine.length || ''}</span></h2>
+            <ul className="-mx-1 flex min-h-0 flex-col gap-2.5 overflow-y-auto p-1 [scrollbar-width:none]">
+              {name === 'Done'
+                ? [...shown.slice(0, ready).map(card), ...mine.map((item) => <PartCard key={`${item.task.id} ${item.part.title}`} {...item} />), ...shown.slice(ready).map(card)]
+                : shown.flatMap((task) => [card(task), ...mine.filter((item) => item.task === task).map((item) => <PartCard key={`${task.id} ${item.part.title}`} {...item} />)])}
+              {name === 'Up next' && props.projectId && <li><AddTask projectId={props.projectId} group={props.group ?? ''} work={props.work ?? 'code'} /></li>}
+              {name === 'Done' && tasks.length > SHOWN && <li><Quiet onClick={props.onAll}>See all {tasks.length}</Quiet></li>}
+            </ul>
+          </section>
+        )
+      })}
     </section>
+  )
+}
+
+/** One sub-task on the board, set in a little so that it reads as part of a task. */
+function PartCard({ task, part }: { task: Task; part: Part }) {
+  const { label, tone } = PART[part.state]
+  return (
+    <li className="relative ml-3 flex shrink-0 flex-col gap-1.5 rounded-xl border bg-card px-3.5 py-2.5 text-[13px] hover:border-ring">
+      <Name task={task} part={part.title} className="leading-[1.45] wrap-anywhere" />
+      <span className="truncate text-muted-foreground" title={task.title}>{task.title}</span>
+      <span className="flex items-center gap-2">
+        <Chip className="bg-muted/60">Subtasks</Chip>
+        {part.comments > 0 && <span className="flex items-center gap-1 text-muted-foreground tabular-nums" title={plural(part.comments, 'comment')}><MessageSquareIcon aria-label="Comments" className="size-3.5" />{part.comments}</span>}
+        <Word tone={tone} live={part.state === 'now'} className="ml-auto">{label}</Word>
+      </span>
+    </li>
   )
 }
 
@@ -111,6 +145,7 @@ function Line({ task, about, step = true }: { task: Task; about: string; /** Say
       <Name task={task} className="max-w-[360px] min-w-0 truncate font-normal" />
       <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">{about}</span>
       {step && ['active', 'stopped', 'failed'].includes(task.status) && <span className="shrink-0 text-[13px] text-muted-foreground">{progressText(task)}</span>}
+      <Ticked task={task} />
       <Doing task={task} />
     </LineRow>
   )

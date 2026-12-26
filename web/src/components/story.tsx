@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefO
 import { ChevronRightIcon, FileIcon, Maximize2Icon, Minimize2Icon, PanelRightIcon, TriangleAlertIcon } from 'lucide-react'
 import { Tab } from '@/components/bits'
 import { Added } from '@/components/code'
+import { Edge, useWidth } from '@/components/resize'
 import { Button } from '@/components/ui/button'
 import { Documents, Pictures, WithLinks } from '@/components/viewer'
 import type { ChatFile, ChatPicture } from '@/lib/api'
@@ -30,11 +31,13 @@ export const SideButton = ({ side }: { side: Side }) => (
 export function Split({ side, panels, label, children }: { side: Side; panels: Panel[]; label: string; children: ReactNode }) {
   const panel = panels.find(({ id }) => id === side.tab) ?? panels[0]
   const open = side.open && panel
+  const [width, setWidth] = useWidth('panel')
   return (
     <div className="flex min-h-0 flex-1">
       <section aria-label={label} className={cn('flex min-w-0 flex-1 flex-col', open && side.big && 'hidden')}>{children}</section>
       {open && (
-        <aside aria-label="Result" className={cn('flex min-w-0 flex-col border-l', side.big ? 'flex-1 border-l-0' : panel.roomy ? 'w-[min(640px,56%)]' : 'w-[min(520px,50%)]')}>
+        <aside aria-label="Result" style={!side.big && width ? { width: `min(${width}px, calc(100% - 360px))` } : undefined} className={cn('relative flex min-w-0 flex-col border-l', side.big ? 'flex-1 border-l-0' : !width && (panel.roomy ? 'w-[min(640px,56%)]' : 'w-[min(520px,50%)]'))}>
+          {!side.big && <Edge side="left" label="Width of the side panel" min={320} max={(part) => part.parentElement!.clientWidth - 360} width={width} onWidth={setWidth} />}
           <div className="flex shrink-0 items-center gap-0.5 px-3 pt-1 pb-2">
             {panels.map(({ id, name }) => <Tab key={id} on={id === panel.id} onClick={() => side.show(id)}>{name}</Tab>)}
             <Button variant="ghost" size="icon-sm" aria-label={side.big ? 'Make smaller' : 'Enlarge'} title={side.big ? 'Make smaller' : 'Enlarge'} onClick={side.grow} className="ml-auto rounded-[9px] text-muted-foreground">{side.big ? <Minimize2Icon /> : <Maximize2Icon />}</Button>
@@ -83,6 +86,8 @@ export function Log({ end, gap = 'gap-3.5 pt-3 pb-6', onClick, children }: { end
     </div>
   )
 }
+/** Above the story: what stays in view. */
+export const Top = ({ children }: { children: ReactNode }) => <div className={cn(EDGES, 'shrink-0 overflow-hidden pt-1 pb-2')}><div className={cn(COLUMN, 'flex flex-col gap-2')}>{children}</div></div>
 /** Under the story, where the person writes. */
 export const Foot = ({ children }: { children: ReactNode }) => <div className={cn(EDGES, 'shrink-0 overflow-hidden pt-1 pb-4')}><div className={COLUMN}>{children}</div></div>
 

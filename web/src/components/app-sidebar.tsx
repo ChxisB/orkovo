@@ -1,31 +1,34 @@
-import { CalendarClockIcon, ChevronsUpDownIcon, FolderIcon, HouseIcon, ListChecksIcon, MessageSquareIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunIcon, TagIcon } from 'lucide-react'
+import { useState } from 'react'
+import { CalendarClockIcon, ChevronRightIcon, ChevronsUpDownIcon, FolderIcon, HouseIcon, LayoutDashboardIcon, ListChecksIcon, MessageSquareIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunIcon, TagIcon } from 'lucide-react'
 import { useTheme } from 'next-themes'
-import { Word } from '@/components/bits'
 import { openFind } from '@/components/find'
+import { Edge } from '@/components/resize'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar'
-import { useStore, type Limit, type SpaceId, type Task } from '@/lib/api'
-import { AI, aiName, isOpen, plural, PROVIDERS, SPACE, statusOf, when, wordOf } from '@/lib/format'
+import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from '@/components/ui/sidebar'
+import { useStore, withSteps, type Limit, type SpaceId } from '@/lib/api'
+import { AI, aiName, isOpen, plural, PROVIDERS, SPACE, waits, when } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const PAGES = [
   { to: '/', name: 'Home', icon: HouseIcon },
+  { to: '/dashboard', name: 'Dashboard', icon: LayoutDashboardIcon },
   { to: '/tasks', name: 'Tasks', icon: ListChecksIcon },
   { to: '/chats', name: 'Chats', icon: MessageSquareIcon },
   { to: '/schedules', name: 'Schedules', icon: CalendarClockIcon },
 ]
-/** The tasks under a project, at most. The rest is on its page. */
-const MOST = 6
+/** The parts of a project under its name. Its name opens the Overview, which has a cog for its settings. */
+const PARTS = [['chat', 'Chats'], ['tasks', 'Tasks'], ['artifacts', 'Artifacts'], ['context', 'Context'], ['related', 'Related']]
 
-const waits = (tasks: Task[]) => tasks.filter((task) => ['answer', 'failed'].includes(statusOf(task)) && wordOf(task).tone !== 'plain').length
 const needs = (count: number) => `${count} ${count === 1 ? 'needs' : 'need'} you`
 export const keys = (letter: string) => (/Mac/.test(navigator.userAgent) ? `⌘${letter}` : `Ctrl ${letter}`)
 
 /** You are always in Work or in Personal. The menu at the top changes sides. */
-export function AppSidebar({ path, onSwap }: { path: string; onSwap: (space: SpaceId) => void }) {
+export function AppSidebar({ path, onSwap, width, onWidth }: { path: string; onSwap: (space: SpaceId) => void; /** How wide it was dragged. */ width?: number; onWidth: (width?: number) => void }) {
   const { state, here, projects, tasks, space, tag, setTag } = useStore()
+  // Which projects were opened or closed by hand. The others show their parts while you are in them.
+  const [folded, setFolded] = useState<Record<string, boolean | undefined>>({})
   const { resolvedTheme, setTheme } = useTheme()
   const needYou = waits(tasks)
   const isOn = (to: string) => (to === '/tasks' ? path === '/tasks' : to === '/' ? path === '/' : path.startsWith(to))
@@ -38,6 +41,14 @@ export function AppSidebar({ path, onSwap }: { path: string; onSwap: (space: Spa
   // Before there were two sides, people used tags with these names.
   const tags = [...new Set(here.flatMap((project) => project.tags))].filter((name) => !(name.toLowerCase() in SPACE)).sort((a, b) => a.localeCompare(b))
   const dark = resolvedTheme === 'dark'
+  // The project you are in and the part of it, also on the page of one of its tasks.
+  const [, page, at, tab] = path.split('/')
+  const task = page === 'tasks' ? state.tasks.find((item) => item.id === at && item.kind === 'task') : undefined
+  const current = page === 'projects' ? at : task?.projectId
+  // Its settings are reached from the Overview, so there the name of the project stays lit.
+  const part = task ? 'tasks' : PARTS.some(([id]) => id === tab) ? tab : 'overview'
+  // The project you are in stays listed when the tag leaves it out, as this menu is the way to its parts.
+  const listed = here.filter((project) => project.id === current || projects.includes(project))
 
   return (
     <Sidebar variant="inset">
@@ -100,18 +111,43 @@ export function AppSidebar({ path, onSwap }: { path: string; onSwap: (space: Spa
           <SidebarGroupLabel className="font-normal text-muted-foreground">{tag ? `${tag} projects` : 'Projects'}</SidebarGroupLabel>
           <SidebarGroupAction asChild title="Add a project" className="top-2 text-muted-foreground"><a href="#/add"><PlusIcon /><span className="sr-only">Add a project</span></a></SidebarGroupAction>
           <SidebarGroupContent>
-            <SidebarMenu className="gap-0">
-              {projects.map((project) => {
-                const open = tasks.filter((task) => task.projectId === project.id && isOpen(task))
+            <SidebarMenu className="gap-0.5">
+              {listed.map((project) => {
+                const mine = state.tasks.filter((item) => item.projectId === project.id && item.kind === 'task').map((item) => withSteps(state, item))
+                const open = mine.filter(isOpen).length
+                const waiting = waits(mine)
+                const expanded = folded[project.id] ?? project.id === current
+                const on = project.id === current && part === 'overview'
                 return (
-                  <SidebarMenuItem key={project.id} className="pb-1.5">
-                    <SidebarMenuButton asChild isActive={path.startsWith(`/projects/${project.id}`)}><a href={`#/projects/${project.id}`}><FolderIcon /><span className="truncate">{project.name}</span></a></SidebarMenuButton>
-                    {open.length > 0 && <ul>{open.slice(0, MOST).map((task) => <li key={task.id}><TaskLine task={task} on={path.split('/')[2] === task.id} /></li>)}</ul>}
-                    {open.length > MOST && <a href={`#/projects/${project.id}`} className="flex min-h-7 items-center rounded-md pl-[34px] text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">{open.length - MOST} more</a>}
+                  <SidebarMenuItem key={project.id}>
+                    <SidebarMenuButton asChild isActive={on}>
+                      <a href={`#/projects/${project.id}`} aria-current={on ? 'page' : undefined} onClick={() => setFolded((now) => ({ ...now, [project.id]: undefined }))}>
+                        <FolderIcon /><span className="truncate">{project.name}</span>
+                        {!expanded && waiting > 0 && <span className="ml-auto text-xs text-tone-amber-fg tabular-nums" aria-label={needs(waiting)}>{waiting}</span>}
+                      </a>
+                    </SidebarMenuButton>
+                    <SidebarMenuAction aria-expanded={expanded} aria-label={`${expanded ? 'Hide' : 'Show'} the parts of ${project.name}`} className="text-muted-foreground" onClick={() => setFolded((now) => ({ ...now, [project.id]: !expanded }))}><ChevronRightIcon className={cn('transition-transform', expanded && 'rotate-90')} /></SidebarMenuAction>
+                    {expanded && (
+                      <SidebarMenuSub className="mr-0 pr-0">
+                        {PARTS.map(([id, name]) => {
+                          const here = project.id === current && part === id
+                          return (
+                            <SidebarMenuSubItem key={id}>
+                              <SidebarMenuSubButton asChild isActive={here} className="text-[13px]">
+                                <a href={`#/projects/${project.id}/${id}`} aria-current={here ? 'page' : undefined}>
+                                  <span>{name}</span>
+                                  {id === 'tasks' && open > 0 && <span className={cn('ml-auto text-xs tabular-nums', waiting ? 'text-tone-amber-fg' : 'text-muted-foreground')} aria-label={waiting ? needs(waiting) : `${open} open`}>{waiting || open}</span>}
+                                </a>
+                              </SidebarMenuSubButton>
+                            </SidebarMenuSubItem>
+                          )
+                        })}
+                      </SidebarMenuSub>
+                    )}
                   </SidebarMenuItem>
                 )
               })}
-              {!projects.length && <SidebarMenuItem><SidebarMenuButton asChild className="text-muted-foreground"><a href="#/add"><PlusIcon />Add a project</a></SidebarMenuButton></SidebarMenuItem>}
+              {!listed.length && <SidebarMenuItem><SidebarMenuButton asChild className="text-muted-foreground"><a href="#/add"><PlusIcon />Add a project</a></SidebarMenuButton></SidebarMenuItem>}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
@@ -124,16 +160,8 @@ export function AppSidebar({ path, onSwap }: { path: string; onSwap: (space: Spa
           <Button variant="ghost" size="icon-sm" className="rounded-[9px] text-muted-foreground" title={dark ? 'Light mode' : 'Dark mode'} aria-label={dark ? 'Light mode' : 'Dark mode'} onClick={() => setTheme(dark ? 'light' : 'dark')}>{dark ? <SunIcon /> : <MoonIcon />}</Button>
         </div>
       </SidebarFooter>
+      <Edge side="right" label="Width of the menu" min={220} max={() => Math.min(440, window.innerWidth - 560)} width={width} onWidth={onWidth} className="hidden md:block" />
     </Sidebar>
-  )
-}
-
-function TaskLine({ task, on }: { task: Task; on: boolean }) {
-  const { label, tone, live } = wordOf(task)
-  return (
-    <a href={`#/tasks/${task.id}`} aria-current={on ? 'page' : undefined} title={task.title} className={cn('flex min-h-[30px] items-center gap-2 rounded-md pr-2 pl-[34px] text-[13px] outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-3 focus-visible:ring-ring/50', on ? 'bg-sidebar-accent text-sidebar-accent-foreground' : tone === 'amber' || tone === 'green' || tone === 'red' ? 'text-foreground' : 'text-muted-foreground')}>
-      <span className="min-w-0 flex-1 truncate">{task.title}</span><Word tone={tone} live={live}>{label}</Word>
-    </a>
   )
 }
 

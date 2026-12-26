@@ -45,6 +45,25 @@ const since = (time) => (time ? Date.now() - new Date(time) : 0)
 export const stepOf = (task, id = task.step) => task.steps.find((step) => step.id === id)
 export const providerOf = (task, id) => stepOf(task, id)?.provider ?? 'claude'
 
+// The sub-tasks of a plan are told apart by their names, so no two have the same one.
+const piecesOf = (list) => (Array.isArray(list) ? list : []).reduce((done, item, at) => {
+  const name = line(item?.title, 200) || `Part ${at + 1}`
+  let title = name
+  for (let n = 2; done.some((other) => other.title === title); n++) title = `${name} (${n})`
+  return [...done, { ...item, title }]
+}, [])
+
+/** The checklist of a task: the sub-tasks of its plan, how far each one is, and how many comments are about it. */
+export function checklistOf({ subtasks = [], runs = [], comments = [], status, listRound = 0 }) {
+  // A task from before the runs said which sub-task they do has only their names to go by.
+  const old = !runs.some((run) => run.part)
+  return subtasks.map(({ title }) => {
+    const run = runs.findLast((item) => item.round >= listRound && (old ? item.kind === 'build' && item.title : item.part) === title)
+    const state = status === 'done' || run?.status === 'done' ? 'done' : !run || run.status === 'queued' ? 'todo' : { running: 'now', waiting: 'you' }[run.status] ?? run.status
+    return { title, state, comments: comments.filter((item) => item.part === title).length }
+  })
+}
+
 // Related projects this task may use. The person can leave some of them out.
 export function relatedTo(config, project, task = {}) {
   return Object.entries(project.links ?? {}).flatMap(([id, link]) => {
@@ -170,7 +189,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const runs = list.map((item) => {
         const name = String(item.project ?? '').trim().toLowerCase()
         const other = name && name !== project.name.toLowerCase() && related.find((one) => one.name.toLowerCase() === name)
-        return newRun(task, step, item.title, { details: item.details, agent: item.agent ?? '', ...(other && { projectId: other.id }) })
+        return newRun(task, step, item.title, { details: item.details, agent: item.agent ?? '', ...(task.subtasks?.length && { part: item.title }), ...(other && { projectId: other.id }) })
       })
       // A subtask can only wait for one listed before it, so two can never wait for each other.
       runs.forEach((run, index) => {
@@ -227,11 +246,15 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   }
   const unread = (task) => comments(task).filter((item) => !item.from && !item.seen)
   const unanswered = (task) => comments(task).filter((item) => !item.from && !item.answered)
+  // Whether this run is one to get a comment. One on a sub-task is for who does that sub-task, while that is still to
+  // come. A part that is done in a related project takes no comments, so then the others get it.
+  const isFor = (task, run, { part }) => !part || run.part === part || !currentRuns(task).some((other) => other.part === part && other.status !== 'done' && !other.projectId)
+  const onPart = ({ part }) => (part ? `(On the sub-task "${part}") ` : '')
 
   // Goes back for what the person wrote: to Build, or to the first step when nothing was built yet, so it is decided again
   // whether there is work to do. False when there is nothing to go back for.
   function reopen(task) {
-    const wishes = unread(task).map((item) => item.text + (item.about ? spotText(task.id, item.about) : '')).join('\n\n')
+    const wishes = unread(task).map((item) => onPart(item) + item.text + (item.about ? spotText(task.id, item.about) : '')).join('\n\n')
     const to = task.answered && !built(task) ? task.steps[0] : task.steps.find((step) => step.kind === 'build') ?? task.steps.find((step) => step.kind !== 'ship')
     if (!wishes || !to) return false
     const asked = { done: task.status === 'done', ready: Boolean(task.ready) }
@@ -247,10 +270,15 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     const fresh = unread(task)
     if (!fresh.length) return
     const runs = currentRuns(task)
-    const told = runs.filter((run) => live.get(run.id)?.say?.(commentsText(fresh, run.kind, providerOf(task, run.step), task.id)))
-    for (const run of told) live.get(run.id).asked = true
-    if (told.length) return fresh.forEach((item) => (item.seen = true))
-    const run = runs.find((item) => item.question)
+    const told = new Set()
+    for (const run of runs) {
+      const mine = fresh.filter((item) => isFor(task, run, item))
+      if (!mine.length || !live.get(run.id)?.say?.(commentsText(mine, run.kind, providerOf(task, run.step), task.id))) continue
+      live.get(run.id).asked = true
+      for (const item of mine) told.add(item)
+    }
+    if (told.size) return told.forEach((item) => (item.seen = true))
+    const run = runs.find((item) => item.question && fresh.some((comment) => isFor(task, item, comment)))
     if (run?.question.kind === 'ship') {
       if (!reopen(task)) return
       unask(run)
@@ -261,19 +289,26 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       Object.assign(run, { status: 'queued', next: 'The person did not answer your question yet, but wrote a comment. Do what it asks if that belongs to this step, such as changing the plan. Then return the whole result again, with your question if you still need the answer.' })
     }
   }
-  function reply(taskId, step, text, from = 'claude') {
+  // Marks what a run was told as answered. An answer to comments on one sub-task belongs to it too.
+  function answerTo(task, run) {
+    const open = unanswered(task).filter((item) => item.seen && isFor(task, run, item))
+    for (const item of open) item.answered = true
+    const part = open[0]?.part
+    return { count: open.length, ...(part && open.every((item) => item.part === part) && { part }) }
+  }
+  function reply(taskId, runId, text, from = 'claude') {
     update(taskId, (task) => {
+      const run = task.runs.find((item) => item.id === runId)
       // Of several runs that got the same comment, the first one answers it.
-      const open = unanswered(task).filter((item) => item.seen)
-      for (const item of open) item.answered = true
-      if (open.length) task.comments.push({ id: newId(), from, step, text: text.trim().slice(0, 5000), at: now() })
+      const { count, ...on } = answerTo(task, run)
+      if (count) task.comments.push({ id: newId(), from, step: run.step, ...on, text: text.trim().slice(0, 5000), at: now() })
     })
   }
   let picking
-  function addComment(taskId, text, step, about) {
+  function addComment(taskId, text, step, about, part) {
     update(taskId, (task) => {
-      const later = task.status !== 'done' && stepOf(task, step ?? '')
-      ;(task.comments ??= []).push({ id: newId(), step: later ? step : '', text, at: now(), ...(about && { about }) })
+      const later = !part && task.status !== 'done' && stepOf(task, step ?? '')
+      ;(task.comments ??= []).push({ id: newId(), step: later ? step : '', text, at: now(), ...(about && { about }), ...(part && { part }) })
       if (task.status === 'done') reopen(task)
     })
     clearTimeout(picking)
@@ -567,19 +602,19 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const artifacts = (task.artifacts ?? []).map((item) => ({ ...item, path: artifactPath(item.slug) }))
       const notes = notesFolder(config.spaces[project.space].obsidian, project)
       const design = designFor(project)
-      const open = unanswered(task)
+      const open = unanswered(task).filter((item) => isFor(task, run, item))
       const tries = triesOut(task, step)
       const second = step.ask && { who: NAMES[step.ask], ask: (question) => askSecond(taskId, runId, provider, step.ask, cwd, question) }
       if (tries || second) service = views.begin({ tries, second, taskId, runId, step: step.id, round: run.round, work: task.work, provider, who: NAMES[provider], projectId: project.id, servers: project.testServers, cwd, ask: (...question) => askPerson(...question) })
       const prompt = run.next ? [run.next, open.length && commentsText(open, step.kind, provider, taskId)].filter(Boolean).join('\n\n') : promptFor(step.kind, {
-        task, step, run, project, agents, diff, notes, artifacts, related, comments: comments(task), provider,
+        task, step, run, project, agents, diff, notes, artifacts, related, comments: comments(task).filter((item) => isFor(task, run, item)), provider,
         standards: standardsText(standardsFor(project)), design: design && designText(design),
         sums: sums(task, step), answers: mayAnswer(task, step), live: tries && { command: provider === 'google' && service.command, phones: phonesHere(), starts: isCode(task) ? startFiles(cwd, liveDir(taskId)) : [] },
         second: second && { who: second.who, command: provider === 'google' && service.command },
       })
       if (open.length) {
         entry.asked = true
-        update(taskId, (item) => unread(item).forEach((one) => (one.seen = true)))
+        update(taskId, (item) => unread(item).filter((one) => isFor(item, run, one)).forEach((one) => (one.seen = true)))
       }
 
       const note = (activity, whole = '') => {
@@ -588,7 +623,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         const at = entry.asked && REPLY.exec(whole)
         if (!at) return changed()
         entry.asked = false
-        reply(taskId, step.id, whole.slice(at.index + at[0].length))
+        reply(taskId, runId, whole.slice(at.index + at[0].length))
       }
       // One question at a time, even when Claude asks for several things at once.
       let asking = Promise.resolve()
@@ -695,14 +730,14 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         return
       }
       const { status, summary, question, options, plan, subtasks, map, files, sources } = result.output
-      if (result.output.reply) answered = [step.id, result.output.reply, providerOf(task, step.id)]
+      if (result.output.reply) answered = [runId, result.output.reply, providerOf(task, step.id)]
       Object.assign(run, { sessionId: result.sessionId, summary, denied: result.denied })
       if (status === 'question') return ask(task, run, 'claude', question || summary, options)
       if (status === 'answered' && mayAnswer(task, step)) {
         // The answer is a message of the task like any other, so later steps read it too. Claude may have sent it already.
-        if (!(task.comments ?? []).some((item) => item.from && item.at >= run.startedAt))
-          (task.comments ??= []).push({ id: newId(), from: providerOf(task, step.id), step: step.id, text: String(result.output.reply || summary).trim().slice(0, 20_000), at: now() })
-        for (const item of unanswered(task)) if (item.seen) item.answered = true
+        const said = (task.comments ?? []).some((item) => item.from && item.at >= run.startedAt)
+        const { count: _, ...on } = answerTo(task, run)
+        if (!said) (task.comments ??= []).push({ id: newId(), from: providerOf(task, step.id), step: step.id, ...on, text: String(result.output.reply || summary).trim().slice(0, 20_000), at: now() })
         delete run.summary
         run.answered = task.answered = true
         return rest(run, 'done')
@@ -719,7 +754,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       }
       if (step.kind === 'plan') {
         task.plan = plan ?? summary
-        task.subtasks = subtasks ?? []
+        task.subtasks = piecesOf(subtasks)
+        task.listRound = task.round
         const project = projectOf(config, task)
         if (task.approve || factoryFor(config, project).approvePlan) return ask(task, run, 'plan', PLANNED[task.work ?? 'code'], [isCode(task) ? CHOICE.build : CHOICE.good])
         writeNote(config, project, task)
@@ -882,13 +918,14 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     },
 
     // A comment on a task, or on one of its later steps. On a finished task it is answered, or goes back to Build.
-    // `about` is the place in the live view that it points at.
-    comment(taskId, { text: input, step, about }) {
+    // `about` is the place in the live view that it points at, and `part` the name of the sub-task it is on.
+    comment(taskId, { text: input, step, about, part }) {
       const text = String(input ?? '').trim().slice(0, 50_000)
       if (!text) throw new Error('Write a comment first.')
-      mustFind(taskId)
-      if (about) return views.pin(taskId, about).then((place) => addComment(taskId, text, step, place))
-      addComment(taskId, text, step)
+      const task = mustFind(taskId)
+      if (part && !task.subtasks?.some((item) => item.title === part)) throw new Error('That sub-task is not in the plan any more.')
+      if (about) return views.pin(taskId, about).then((place) => addComment(taskId, text, step, place, part))
+      addComment(taskId, text, step, undefined, part)
     },
 
     // The plan a task belongs to. Tasks with the same name here are one group.

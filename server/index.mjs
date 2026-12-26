@@ -12,7 +12,7 @@ import { addSchedule, changeSchedule, getCloud, getSchedules, removeSchedule, ru
 import { artifactPage, listArtifacts, scanArtifacts } from './artifacts.mjs'
 import { syncArtifacts, syncProgress } from './previews.mjs'
 import { listNotes, machine, noteFolders, notesFolder, notify, obsidianVaults } from './machine.mjs'
-import { createFactory } from './factory.mjs'
+import { checklistOf, createFactory } from './factory.mjs'
 import { createChats } from './chats.mjs'
 import { linkCopy, openLink } from './links.mjs'
 import { showAdded, showFile } from './reading.mjs'
@@ -22,6 +22,8 @@ import { cleanDesign, getDesigns, readDesign, removeDesign, saveDesign, syncDesi
 import { clearRows, lookForSpace, openTrash, storage, trashName } from './storage.mjs'
 import { chooseJira, finishJira, jiraAccount, jiraProjects, jiraSites, jiraSync, signInToJira, signOutOfJira, syncJira } from './jira.mjs'
 import { toAsk } from './next.mjs'
+import { taskStats } from './stats.mjs'
+import { activity } from './activity.mjs'
 import { AI, runAI, usage } from './providers.mjs'
 import { keepLogin, setStartAtLogin, startsAtLogin } from './login.mjs'
 import { joinsChats, setJoinChats } from './hooks.mjs'
@@ -165,15 +167,17 @@ const routes = {
       spaces: { work: await spaceOf(config, 'work'), personal: await spaceOf(config, 'personal') },
       vaults: obsidianVaults(),
       projects: config.projects.map((project) => ({ artifacts: [], ...project, jiraSync: jiraSync(project.id), factory: factoryFor(config, project), busy: factory.busyIn(project.id), filesAt: filesAt.get(project.path) ?? 0, missing: !fs.existsSync(project.path) })),
-      // The plan, the flow and the full instructions are only sent with the task itself.
+      // The plan, the flow and the full instructions are only sent with the task itself. Of the sub-tasks, only the list.
       tasks: listTasks().filter((task) => config.projects.some((project) => project.id === task.projectId)).map(({ map, plan, subtasks, base, details, found, tries = [], comments = [], ...task }) => ({
-        ...task, live: factory.views.state(task.id), trying: tries.some((item) => !item.endedAt), comments: comments.length, hasMap: Boolean(map), hasPlan: Boolean(plan),
+        ...task, live: factory.views.state(task.id), trying: tries.some((item) => !item.endedAt), comments: comments.length, hasMap: Boolean(map), hasPlan: Boolean(plan), checklist: checklistOf({ ...task, subtasks, comments }),
         runs: task.runs.map(({ details, next, asks, ...run }) => ({ ...run, activity: factory.activity(run.id), ...(asks && { asks: asks.map(({ answer, ...ask }) => ({ ...ask, activity: factory.asking(ask.id) })) }) })),
       })),
       schedules: getSchedules(), cloud: getCloud(), artifacts: { ...listArtifacts(), syncing: syncProgress() }, machine: await machine(), storage: storage(), trashName: trashName(),
       standards: getStandards(), standardKinds: STANDARD_KINDS, designs: getDesigns(), designsSynced: load('designsSynced', null),
     }
   },
+  'GET /api/stats': () => taskStats(new Date(), chats.lastTimes()),
+  'GET /api/activity': () => activity(),
   'PATCH /api/spaces/:id': ({ id, body }) =>
     configChange((config) => {
       const space = config.spaces[spaceNamed(id)]
@@ -425,7 +429,7 @@ const routes = {
   'GET /api/runs/:id/log': ({ id }) => readLog(id),
 
   // The page asks for this every second or so while it is open: chats in other programs change without telling Orkovo.
-  'GET /api/chats': ({ query }) => chats.page({ open: query.get('open'), from: query.has('from') ? Number(query.get('from')) : null, have: query.get('have') }),
+  'GET /api/chats': ({ query }) => chats.page({ open: query.get('open'), from: query.has('from') ? Number(query.get('from')) : null, have: query.get('have'), project: query.get('project') }),
   'POST /api/chats': async ({ body }) => (await keepApart(), chats.start(body)),
   'GET /api/chats/:id/earlier': ({ id, query }) => chats.earlier(id, Number(query.get('before'))),
   'POST /api/chats/:id/send': async ({ id, body }) => (await keepApart(), chats.send(id, body)),
