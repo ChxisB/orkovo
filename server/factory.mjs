@@ -617,8 +617,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         schema: schemaFor(step.kind, task.work, provider, sums(task, step), mayAnswer(task, step)),
         service,
         permissionMode: readOnly ? 'dontAsk' : factory.permissions,
-        // A step that only reads can't ask, and facts are checked where they came from.
-        ...(readOnly && !isCode(task) && { allow: ['WebSearch', 'WebFetch'] }),
+        // A step that only reads can't ask. Facts are checked where they came from, and packages in the public lists.
+        ...(readOnly && (!isCode(task) || step.kind === 'security') && { allow: ['WebSearch', 'WebFetch'] }),
         // Without its own subagents, one run is one subagent, and the project's limit is exact.
         deny: ['Agent', 'Task', 'Workflow', 'AskUserQuestion', ...(readOnly || step.kind === 'try' ? ['Edit', 'Write', 'NotebookEdit'] : []), ...fences(config, project, related)],
         addDirs: [...related.map((item) => item.path), ...(diff ? [path.dirname(diff)] : []), ...(notes ? [notes] : []), ...[artifacts.some((item) => item.path) && 'artifacts', 'files', `live/${taskId}`].filter(Boolean).map((name) => path.join(HOME, name)).filter((dir) => fs.existsSync(dir))],

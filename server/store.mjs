@@ -85,7 +85,8 @@ const step = (id, kind, name, about, effort, back = '') => ({ id, kind, name, ab
 const FIRST_STEPS = [
   step('plan', 'plan', 'Plan', 'Reads the code, writes the plan and draws the flow', 'xhigh'),
   step('build', 'build', 'Build', 'Makes the changes, split between subagents', 'high'),
-  step('review', 'review', 'Review', 'Looks for bugs and missing parts', 'xhigh', 'build'),
+  step('review', 'review', 'Code review', 'Looks for bugs, missing parts and broken standards', 'xhigh', 'build'),
+  step('security', 'security', 'Security', 'Looks for ways in, leaked passwords and unsafe packages', 'xhigh', 'build'),
   step('test', 'test', 'Test', 'Runs your tests and checks it works', 'high', 'build'),
   step('ship', 'ship', 'Ship', 'Asks you, then commits or opens a pull request', 'medium'),
 ]
@@ -93,7 +94,6 @@ const FIRST_STEPS = [
 export const MORE_STEPS = [
   ...FIRST_STEPS,
   step('second', 'review', 'Second review', 'A fresh pair of eyes reads the changes again', 'high', 'build'),
-  step('security', 'security', 'Security check', 'Looks for ways in and leaked passwords', 'max', 'build'),
   step('docs', 'docs', 'Write the docs', 'Updates the README and the notes', 'medium'),
 ]
 // The first steps for work that is not code.
@@ -141,7 +141,10 @@ export function getConfig() {
     config.spaces[space].provider ??= 'claude'
     config.spaces[space].factory.works = { ...structuredClone(WORK_STEPS), ...config.spaces[space].factory.works }
   }
-  for (const project of config.projects) project.space ??= project.tags.some((tag) => /^personal$/i.test(tag)) ? 'personal' : 'work'
+  for (const project of config.projects) {
+    project.space ??= project.tags.some((tag) => /^personal$/i.test(tag)) ? 'personal' : 'work'
+    config.spaces[project.space].ready = true // a side with projects needs no setup
+  }
   // Until 0.3.0 a step that named nobody was Claude's. One with a model or an agent still is.
   for (const { steps, works = {} } of [...SPACES.map((space) => config.spaces[space].factory), ...config.projects.map((project) => project.overrides ?? {})])
     for (const step of [steps, ...Object.values(works).map((own) => own.steps ?? own)].flatMap((some) => Object.values(some ?? {})))
@@ -194,6 +197,22 @@ export function splitShared() {
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 /** The steps of a factory for one kind of work. */
 export const stepsFor = (factory, work = 'code') => factory.works[work] ?? factory.steps
+
+/** The steps of Work for Personal. An AI, a model or an agent that Personal does not have stays behind: its default does that step. */
+export function copyFactory({ factory, provider: first }, to, ai, agents) {
+  const copy = (steps) => steps.map(({ provider, ask, ...item }) => {
+    const who = provider ?? first
+    const has = Boolean(ai[who].signedIn)
+    return {
+      ...item,
+      model: has && (who === 'claude' || ai[who].models?.some(({ id }) => id === item.model)) ? item.model : '',
+      agent: has && agents.includes(item.agent) ? item.agent : '',
+      ...(has && (provider || who !== to.provider) && { provider: who }),
+      ...(ask && ai[ask].signedIn && ask !== (has ? who : to.provider) && { ask }),
+    }
+  })
+  return { steps: copy(factory.steps), works: Object.fromEntries(Object.entries(factory.works).map(([work, steps]) => [work, copy(steps)])) }
+}
 
 // The steps of a side with those of a project over them. A step is overridden whole.
 function mixSteps(base, { steps: own = {}, order } = {}) {

@@ -1,12 +1,12 @@
 import { useState } from 'react'
-import { CheckIcon, CircleCheckIcon, FolderOpenIcon, PlusIcon, SearchIcon } from 'lucide-react'
+import { CheckIcon, CircleCheckIcon, PlusIcon, SearchIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Chip, Choice, Label, Nothing, Pick, Row, Rows, Section } from '@/components/bits'
+import { FolderPick } from '@/components/folder-pick'
 import { Page } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Spinner } from '@/components/ui/spinner'
-import { request, useRead, useStore, type Context, type Project, type SpaceId } from '@/lib/api'
+import { useRead, useStore, type Context, type Project, type SpaceId } from '@/lib/api'
 import { aiName, folderName, plural, SPACE } from '@/lib/format'
 
 export default function AddProjectPage() {
@@ -16,8 +16,6 @@ export default function AddProjectPage() {
   const space = picked ?? here
   const { data: folders } = useRead<{ path: string; name: string }[]>('/folders', state.projects.length)
   const [search, setSearch] = useState('')
-  const [picking, setPicking] = useState(false)
-  const [typing, setTyping] = useState(false)
   const [chosen, setChosen] = useState<{ path: string; context: Context }>()
   const [mine, setMine] = useState<string[]>([])
   const [extra, setExtra] = useState<string[]>([])
@@ -27,17 +25,6 @@ export default function AddProjectPage() {
     const context = await send<Context>('POST', '/folders/look', { path })
     if (context?.missing) toast.error('That folder is not there.')
     else if (context) setChosen({ path, context })
-  }
-  const pick = async () => {
-    setPicking(true)
-    try {
-      const { path } = await request<{ path: string }>('POST', '/folders/pick')
-      if (path) await look(path)
-    } catch (error) {
-      toast.error((error as Error).message)
-      setTyping(true)
-    }
-    setPicking(false)
   }
   const start = () => { setChosen(undefined); setAdded(undefined); setMine([]) }
   const shown = folders?.filter((folder) => folder.path.toLowerCase().includes(search.trim().toLowerCase()))
@@ -79,13 +66,7 @@ export default function AddProjectPage() {
         </Section>
       ) : (
         <>
-          <button type="button" disabled={picking} onClick={pick} className="flex flex-col items-center gap-2.5 rounded-xl border border-dashed border-control bg-card px-5 py-9 text-sm outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50">
-            {picking ? <Spinner className="size-5" /> : <FolderOpenIcon aria-hidden className="size-5 text-muted-foreground" />}
-            <span><span className="block font-medium">{picking ? 'Choose it in the window that opened' : 'Choose a folder…'}</span><span className="text-muted-foreground">Opens the folder window on your computer</span></span>
-          </button>
-          {typing ? (
-            <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); look(String(new FormData(event.currentTarget).get('path')).trim()) }}><Input name="path" required autoFocus aria-label="Folder path" placeholder="~/code/my-project" className="min-w-0 flex-1 basis-60 font-mono" /><Button type="submit" variant="outline">Choose</Button></form>
-          ) : <Button variant="link" className="h-auto self-start p-0 text-[13px] text-muted-foreground" onClick={() => setTyping(true)}>Type the folder path instead</Button>}
+          <FolderPick text="Choose a folder…" onPick={look} />
           <Section title="Or pick one you know" about="Folders where you already use Claude." action={<div className="relative w-56"><SearchIcon aria-hidden className="absolute top-2 left-3 size-4 text-muted-foreground" /><Input type="search" aria-label="Search folders" placeholder="Search folders" value={search} onChange={(event) => setSearch(event.target.value)} className="h-8 pl-9 text-[13px]" /></div>}>
             {shown?.length ? (
               <Rows className="max-h-[440px] overflow-y-auto">

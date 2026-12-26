@@ -16,6 +16,7 @@ export type Link = { level: Level; ask: boolean; hand: boolean; tags: string[] }
 export type SpaceId = 'work' | 'personal'
 export type Space = {
   factory: Factory; relatedStart: 'none' | 'look'; agents: string[]
+  /** The first steps are done here. */ ready?: boolean; /** What Personal gets when it copies the factory of Work. Only until it is ready. */ fromWork?: { steps: Step[] }
   /** Its Claude account: '' is the one that Claude Code uses on this computer. */ account: string; folder: string
   claudeAi: boolean; obsidian: { on: boolean; vault: string; savePlans: boolean }
   ai: Record<Provider, AiAccount>; /** The default: for new chats, and for every step where nobody else was chosen. */ provider: Provider

@@ -6,7 +6,7 @@ import { QuietTrigger } from '@/components/message-box'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
-import { useStore, type Provider, type SpaceId } from '@/lib/api'
+import { useStore, type Provider, type Space, type SpaceId } from '@/lib/api'
 import { AI, PROVIDERS, SPACE } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -47,7 +47,14 @@ export function SignIn({ space, provider }: { space: SpaceId; provider: Provider
   )
 }
 
-function Account({ space, provider }: { space: SpaceId; provider: Provider }) {
+/** Who does the steps where nobody was chosen. */
+export function firstAi({ ai, provider }: Space) {
+  const on = PROVIDERS.filter((id) => ai[id].signedIn)
+  return { on, first: ai[provider].signedIn ? provider : (on[0] ?? provider) }
+}
+
+/** `simple`: in the first steps, with only what you need to begin. */
+export function Account({ space, provider, simple }: { space: SpaceId; provider: Provider; simple?: boolean }) {
   const { state, send } = useStore()
   const { installed, signedIn, email, plan, own, holder, problem, signingIn, checking, withKey } = state.spaces[space].ai[provider]
   const { name, program, planName } = AI[provider]
@@ -56,22 +63,28 @@ function Account({ space, provider }: { space: SpaceId; provider: Provider }) {
     ? 'Sign in on the page that opened in your browser. Check which account it shows before you agree.'
     : checking && !signedIn ? 'Looking for your account'
     : !installed ? `First get ${program}, the program ${name === 'Claude' ? 'Anthropic' : name} makes for this. Then press Check again.`
+    : signedIn && simple ? email || 'Signed in'
     : signedIn ? `${email || 'Signed in'} · only for your ${space} projects${own ? '' : `, through ${program} on this computer`}`
       : provider === 'google' && holder && holder !== space ? `${other} has ${name} on this computer, and ${program} keeps only one account.`
       : withKey ? `${program} is signed in with an API key here. Orkovo does not use those, so sign in with your own plan.`
+      : simple ? `Uses your ${provider === 'google' ? 'Google AI plan' : planName('')}`
       : `Use a ${name} plan of its own for your ${space} projects. You sign in on ${name}’s own page.`
   const ends = own || provider === 'google'
+  const { on, first } = firstAi(state.spaces[space])
+  const badge = signedIn && !signingIn && <Chip tone="green" dot>{planName(plan)}</Chip>
+  const Name = simple ? 'h2' : 'h3'
   return (
     <Row className="flex-wrap py-4">
       <AiTile provider={provider} big />
       <div className="min-w-0 flex-1 basis-56">
-        <h3 className="font-medium">{name}</h3>
+        <span className="flex items-center gap-2"><Name className="font-medium">{name}</Name>{simple && badge}</span>
         <p className="mt-0.5 text-[13px] leading-5 text-muted-foreground wrap-anywhere">{about}</p>
         {problem && !signingIn && <p role="alert" className="mt-1 text-[13px] leading-5 text-tone-amber-fg wrap-anywhere">{problem}</p>}
       </div>
-      {signedIn && !signingIn && <Chip tone="green" dot>{planName(plan)}</Chip>}
+      {!simple && badge}
       <SignIn space={space} provider={provider} />
-      {!signingIn && signedIn && (
+      {simple && badge && on.length > 1 && (provider === first ? <span className="text-[13px] text-muted-foreground">Default</span> : <Button variant="ghost" size="sm" aria-label={`Make ${name} the default`} onClick={() => send('PATCH', `/spaces/${space}`, { provider })}>Make default</Button>)}
+      {!simple && badge && (
         <Confirm
           title={`Stop using this ${name} account for ${SPACE[space].name}?`}
           text={provider === 'google' ? `This signs ${program} out on this computer. You can sign in again later.` : own ? `Orkovo signs out of ${email || 'this account'}. Its chats stay on this computer, and you can sign in again later.` : `${program} stays signed in on this computer. Only ${SPACE[space].name} stops using it.`}

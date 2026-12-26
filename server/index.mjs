@@ -5,8 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { HOME, SPACES, claudeDir, holds, readServer, saveServer } from './home.mjs'
-import { EFFORTS, LEVELS, MODELS, MORE_STEPS, NAMES, PROVIDERS, WORK_STEPS, accountOf, accountsInUse, cleanFactory, cleanTags, factoryFor, firstLevel, getConfig, getTask, line, listTasks, load, newId, overrideFactory, readLog, saveConfig, savedChanges, splitShared } from './store.mjs'
-import { knownFolders, pickFolder, projectContext, projectFiles, readContextFile, userAgents, watchProject } from './project.mjs'
+import { EFFORTS, LEVELS, MODELS, MORE_STEPS, NAMES, PROVIDERS, WORK_STEPS, accountOf, accountsInUse, cleanFactory, cleanTags, copyFactory, factoryFor, firstLevel, getConfig, getTask, line, listTasks, load, newId, overrideFactory, readLog, saveConfig, savedChanges, splitShared } from './store.mjs'
+import { foldersIn, knownFolders, pickFolder, projectContext, projectFiles, readContextFile, userAgents, watchProject } from './project.mjs'
 import { addedFile } from './transcript.mjs'
 import { addSchedule, changeSchedule, getCloud, getSchedules, removeSchedule, runDue, syncCloud } from './schedules.mjs'
 import { artifactPage, listArtifacts, scanArtifacts } from './artifacts.mjs'
@@ -122,7 +122,11 @@ async function spaceOf(config, id) {
     const account = accountOf(config, id, name)
     return [name, { ...(await soon(AI[name].account(account))), own: Boolean(account), holder: config.computer[name], problem: problems.get(`${id}:${name}`) ?? '', limits: plans.get(`${name}:${account}`) ?? [], signingIn: AI[name].signingIn(id) }]
   })
-  return { ...config.spaces[id], account: accountOf(config, id), folder: claudeDir(id), agents: userAgents(accountOf(config, id)), ai: Object.fromEntries(await Promise.all(ai)), jira: jiraAccount(id), asking: toAsk(config, id)?.id ?? '' }
+  const agents = userAgents(accountOf(config, id))
+  const accounts = Object.fromEntries(await Promise.all(ai))
+  const { work, [id]: side } = config.spaces
+  const fromWork = id === 'personal' && !side.ready && work.ready && copyFactory(work, side, accounts, agents)
+  return { ...side, ...(fromWork && { fromWork }), account: accountOf(config, id), folder: claudeDir(id), agents, ai: accounts, jira: jiraAccount(id), asking: toAsk(config, id)?.id ?? '' }
 }
 // How much of each plan is used. Only looked up while someone has Orkovo open.
 const plans = new Map() // provider and account -> its limits
@@ -150,6 +154,8 @@ const folderAt = (input) => {
   if (!input || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error('That folder could not be found.')
   return fs.realpathSync(dir)
 }
+
+const newProject = (dir, space, tags = []) => ({ id: newId(), name: path.basename(dir), path: dir, space, tags, tagsOff: [], overrides: {}, links: {}, notes: '' })
 
 const routes = {
   'GET /api/state': async () => {
@@ -179,6 +185,19 @@ const routes = {
       if (PROVIDERS.includes(body.provider)) space.provider = body.provider
       if (body.claudeAi !== undefined) space.claudeAi = Boolean(body.claudeAi)
     }),
+  // What the person chose in the first steps, all at once, so that a side is never half set up.
+  'POST /api/spaces/:id/set-up': async ({ id, body }) => {
+    const space = spaceNamed(id)
+    const dirs = [...new Set((body.projects ?? []).map(folderAt))]
+    const { steps, works } = (body.same && (await spaceOf(getConfig(), space)).fromWork) || cleanFactory({ steps: body.steps })
+    return configChange((config) => {
+      const side = config.spaces[space]
+      for (const dir of dirs) if (!config.projects.some((project) => project.path === dir)) config.projects.push(newProject(dir, space))
+      if (steps) side.factory.steps = steps
+      Object.assign(side.factory.works, works)
+      side.ready = true
+    })
+  },
   'PATCH /api/spaces/:id/obsidian': ({ id, body }) =>
     configChange((config) => {
       const { obsidian } = config.spaces[spaceNamed(id)]
@@ -264,11 +283,17 @@ const routes = {
   'POST /api/folders/pick': async () => ({ path: await pickFolder() }),
   // What Orkovo finds in a folder, before it is added.
   'POST /api/folders/look': ({ body }) => projectContext(folderAt(body.path)),
+  // The folders in one, and the side of those that are a project already.
+  'POST /api/folders/inside': ({ body }) => {
+    const dir = folderAt(body.path)
+    const { projects } = getConfig()
+    return { path: dir, folders: foldersIn(dir).map((folder) => ({ ...folder, side: projects.find((project) => project.path === folder.path)?.space })) }
+  },
   'POST /api/projects': ({ body }) =>
     configChange((config) => {
       const real = folderAt(body.path)
       if (config.projects.some((project) => project.path === real)) throw new Error('That folder is already a project.')
-      const project = { id: newId(), name: path.basename(real), path: real, space: spaceNamed(body.space ?? 'work'), tags: cleanTags(body.tags), tagsOff: [], overrides: {}, links: {}, notes: '' }
+      const project = newProject(real, spaceNamed(body.space ?? 'work'), cleanTags(body.tags))
       config.projects.push(project)
       return project
     }),

@@ -202,7 +202,7 @@ test('the one factory of before becomes that of both sides', () => {
   const factory = store.cleanFactory({ steps: [step('build')], maxSubagents: 3 })
   store.save('config', { factory, relatedStart: 'none', projects: [{ id: 'a', tags: ['personal', 'Shop'] }, { id: 'b', tags: ['Work'] }] })
   const config = store.getConfig()
-  assert.deepEqual(config.spaces, Object.fromEntries(['work', 'personal'].map((space) => [space, { factory: { ...factory, works: store.WORK_STEPS }, relatedStart: 'none', askToStart: true, provider: 'claude', claudeAi: true, obsidian: { on: false, vault: '', savePlans: true } }])))
+  assert.deepEqual(config.spaces, Object.fromEntries(['work', 'personal'].map((space) => [space, { factory: { ...factory, works: store.WORK_STEPS }, relatedStart: 'none', askToStart: true, provider: 'claude', claudeAi: true, obsidian: { on: false, vault: '', savePlans: true }, ready: true }])), 'a side with projects needs no setup')
   assert.deepEqual(config.projects.map((project) => project.space), ['personal', 'work'])
   assert.ok(!('factory' in config) && !('relatedStart' in config))
   config.spaces.work.factory.maxSubagents = 9
@@ -312,8 +312,13 @@ test('plan, approve, build in parallel up to the limit, review, test', async () 
   await calls[1].reply({ status: 'done' })
   await calls[4].reply({ status: 'done' })
   assert.equal(task().step, 'review')
+  assert.match(calls[5].prompt, /Another step checks the security/)
   await calls[5].reply({ status: 'done' })
+  assert.equal(task().step, 'security')
+  assert.match(calls[6].prompt, /osv\.dev/)
+  assert.deepEqual(calls[6].allow, ['WebSearch', 'WebFetch'], 'it may look up packages, although it can change nothing')
   await calls[6].reply({ status: 'done' })
+  await calls[7].reply({ status: 'done' })
   assert.equal(task().status, 'done', 'nothing to ship outside a git repository')
 })
 
@@ -746,13 +751,13 @@ test('with worktrees, subtasks share one worktree and shipping waits for the per
   fs.writeFileSync(path.join(calls[1].cwd, 'new file.txt'), 'hi\n')
   assert.equal(calls[1].cwd, calls[2].cwd)
   assert.ok(fs.existsSync(calls[1].cwd) && calls[1].cwd !== store.getConfig().projects[0].path)
-  for (const at of [1, 2, 3, 4]) {
+  for (const at of [1, 2, 3, 4, 5]) {
     await until(() => calls.length > at)
     await calls[at].reply({ status: 'done' })
   }
   assert.equal(waiting().question.kind, 'ship')
   assert.deepEqual((await engine.changes(task().id)).map((file) => [file.path, file.status, file.added, file.removed]), [['a.txt', 'changed', 1, 1], ['new file.txt', 'added', 1, 0]])
-  assert.equal(calls.length, 5, 'nothing is committed without an answer')
+  assert.equal(calls.length, 6, 'nothing is committed without an answer')
   engine.answer(task().id, waiting().id, CHOICE.leave)
   assert.equal(task().status, 'done')
   await assert.rejects(engine.removeWorktree(task().id), /not committed/)
@@ -1065,7 +1070,8 @@ test('Build, Review and Plan are told the standards and the design system of the
   assert.match(calls[1].prompt, /A change that breaks one is a "problem"[^]*Never use var/)
   await calls[1].reply({ status: 'done' })
   await until(() => calls.length === 3)
-  assert.doesNotMatch(calls[2].prompt, /Never use var|Court Club/)
+  assert.match(calls[2].prompt, /security, privacy and data[^]*Never use var/)
+  assert.doesNotMatch(calls[2].prompt, /Court Club/)
   store.save('standards', [])
 })
 
@@ -1979,6 +1985,61 @@ test('Work and Personal get different accounts, also after an update from the ve
   }
 })
 
+test('Personal can copy the factory of Work, without what it does not have', () => {
+  const work = { provider: 'openai', factory: store.cleanFactory({
+    steps: [step('plan', { provider: 'claude', model: 'opus', agent: 'planner' }), step('build', { agent: 'mine' }), step('review', { provider: 'google', model: 'gemini-4-neon', ask: 'claude' }), step('security', { provider: 'claude', ask: 'google' })],
+    works: { other: [step('build', { model: 'gpt-6-luna', provider: 'openai' })] },
+  }) }
+  const ai = (...names) => Object.fromEntries(store.PROVIDERS.map((name) => [name, { signedIn: names.includes(name), models: [{ id: 'gpt-6.3-astra' }] }]))
+  const copy = (...names) => {
+    const { steps, works } = store.copyFactory(work, { provider: 'claude' }, ai(...names), ['planner'])
+    return [...steps, ...works.other].map(({ provider, model, agent, ask }) => [provider, model, agent, ask].map((value) => value ?? '').join(' ').trim())
+  }
+  assert.deepEqual(copy('claude'), ['claude opus planner', 'claude', '', 'claude', ''])
+  assert.deepEqual(copy('claude', 'openai'), ['claude opus planner', 'claude', '', 'claude', 'openai'], 'a model it can not use becomes the default one')
+  assert.equal(work.factory.steps[2].model, 'gemini-4-neon', 'Work stays as it was')
+})
+
+test('the first steps set up a side at once: its projects and its factory', async () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(HOME, 'first-')))
+  const root = path.join(home, 'code')
+  for (const name of ['shop/.git', 'notes', '.hidden', 'node_modules/x']) fs.mkdirSync(path.join(root, name), { recursive: true })
+  fs.writeFileSync(path.join(root, 'shop/tsconfig.json'), '{}')
+  fs.writeFileSync(path.join(root, 'shop/package.json'), '{}')
+  const link = new URL((await runStart(['--app'], { ORKOVO_HOME: home, ORKOVO_PORT: '47921', ORKOVO_NO_SCAN: '1', ORKOVO_APP: home })).split('\n').find((text) => text.startsWith('orkovo-app ')).slice('orkovo-app '.length))
+  const { pid } = JSON.parse(fs.readFileSync(path.join(home, 'server.json')))
+  try {
+    const cookie = (await fetch(link)).headers.get('set-cookie').split(';')[0]
+    const call = async (method, url, body) => (await fetch(link.origin + '/api/' + url, { method, headers: { cookie }, body: body && JSON.stringify(body) })).json()
+    const { spaces } = await call('GET', 'state')
+    assert.deepEqual([spaces.work.ready, spaces.personal.ready, spaces.personal.fromWork], [undefined, undefined, undefined])
+    assert.deepEqual(spaces.work.factory.steps.map((item) => item.name), ['Plan', 'Build', 'Code review', 'Security', 'Test', 'Ship'])
+
+    const inside = async () => (await call('POST', 'folders/inside', { path: root })).folders.map(({ name, about, side }) => [name, about.split(', ')[0], side])
+    assert.deepEqual(await inside(), [['notes', '', undefined], ['shop', 'Git', undefined]])
+    assert.match((await call('POST', 'folders/inside', { path: path.join(root, 'nowhere') })).error, /could not be found/)
+    assert.deepEqual((await call('POST', 'folders/inside', { path: path.join(root, 'shop') })).folders.map((item) => item.name), ['shop'], 'a project folder can be chosen itself')
+
+    assert.match((await call('POST', 'spaces/work/set-up', { projects: [path.join(root, 'shop'), path.join(root, 'nowhere')] })).error, /could not be found/)
+    assert.deepEqual([(await call('GET', 'state')).projects.length, (await call('GET', 'state')).spaces.work.ready], [0, undefined], 'all of it or nothing')
+    const steps = spaces.work.factory.steps.map((item) => (item.id === 'test' ? { ...item, provider: 'claude', model: 'haiku' } : item))
+    assert.deepEqual(await call('POST', 'spaces/work/set-up', { projects: [path.join(root, 'shop')], steps }), {})
+    const now = await call('GET', 'state')
+    assert.deepEqual([now.projects.map((project) => [project.name, project.space]), now.spaces.work.ready, now.spaces.personal.ready], [[['shop', 'work']], true, undefined])
+    assert.deepEqual(await inside(), [['notes', '', undefined], ['shop', 'Git', 'work']])
+
+    await call('POST', 'spaces/personal/sign-in')
+    for (let i = 0; i < 100 && !(await call('GET', 'state')).spaces.personal.ai.claude.signedIn; i++) await settled()
+    assert.equal((await call('GET', 'state')).spaces.personal.fromWork.steps[4].model, 'haiku')
+    await call('POST', 'spaces/personal/set-up', { projects: [path.join(root, 'shop'), path.join(root, 'notes')], same: true })
+    const end = await call('GET', 'state')
+    assert.deepEqual(end.projects.map((project) => [project.name, project.space]), [['shop', 'work'], ['notes', 'personal']], 'a project of Work stays there')
+    assert.deepEqual([end.spaces.personal.factory.steps[4].model, end.spaces.personal.ready, end.spaces.personal.fromWork], ['haiku', true, undefined])
+  } finally {
+    process.kill(pid)
+  }
+})
+
 test('a standard or design system that was for both sides gets a copy for each', () => {
   setup({}, { more: [{ id: 'h', name: 'H', space: 'personal', path: folder(), tags: [], links: {}, overrides: {}, design: 'd1' }] })
   store.save('standards', [{ id: 's1', rule: 'All', kind: 'Coding', tags: [] }])
@@ -2365,7 +2426,7 @@ async function shop(t) {
     const { pathname, searchParams } = new URL(request.url, 'http://x')
     if (pathname === '/page') {
       response.setHeader('content-type', 'text/html')
-      return response.end('<title>Shop</title><body style="height:3000px"><label>Name <input id="n"></label><button onclick="document.body.insertAdjacentText(\'afterbegin\', \'Hello \' + n.value)">Greet</button><button style="position:absolute;top:2000px" onclick="this.textContent=\'Pressed\'">Far down</button>')
+      return response.end('<title>Shop</title><body style="height:3000px"><label>Name <input id="n"></label><button onclick="document.body.insertAdjacentText(\'afterbegin\', \'Hello \' + n.value)">Greet</button><button style="position:absolute;top:2000px" onclick="this.textContent=\'Pressed\'">Far down</button><div style="position:absolute;top:300px;height:100px;overflow:auto"><p style="height:200px"></p><div id="pick" role="menuitemradio">Under the edge</div><p style="height:200px"></p></div><script>pick.addEventListener("click", () => { pick.textContent = "Chosen" })</script>')
     }
     if (pathname === '/v1/sign-in') return answer(200, { token: { ada: 'a1', ben: 'b2' }[JSON.parse(body).name] })
     const me = names[request.headers.authorization?.slice(7)] ?? names[searchParams.get('token')]
@@ -2670,6 +2731,7 @@ test('a website is opened, used and kept as pictures, while the person can take 
   assert.deepEqual([first.data[0], first.data[1]], [0xff, 0xd8])
   await use(call, 'do', { action: 'type', ref: ref(opened, 'Name'), text: 'Cleo' })
   assert.match(await use(call, 'do', { action: 'tap', ref: ref(opened, 'Greet') }), /Hello Cleo/)
+  assert.match(await use(call, 'do', { action: 'tap', ref: ref(await use(call, 'look', { picture: false }), 'Under the edge') }), /Chosen/, 'a menu entry that its list hides')
   assert.match(await use(call, 'check', { id: 1, result: 'pass' }), /Next: 2\. Far down/)
   const far = await use(call, 'do', { action: 'tap', ref: ref(await use(call, 'look', { picture: false }), 'Far down') })
   assert.match(far, /Pressed/)

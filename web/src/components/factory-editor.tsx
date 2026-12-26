@@ -28,6 +28,25 @@ function Picker({ label, value, options, onChange }: { label: string; value: str
   )
 }
 
+/** Adds a step that is not there yet, in the place where it usually is. */
+export function AddStep({ steps, listed, order = ORDER, onAdd }: { steps: Step[]; listed: Step[]; order?: string[]; onAdd: (steps: Step[], added: Step) => void }) {
+  if (steps.length >= 15) return null
+  const add = (step: Step) => {
+    const at = steps.findIndex((item) => rank(order, item.id) > rank(order, step.id))
+    onAdd(steps.toSpliced(at < 0 ? steps.length : at, 0, step), step)
+  }
+  const own = (): Step => ({ id: `own-${Date.now().toString(36)}`, kind: 'own', name: 'My step', about: '', agent: '', model: '', effort: 'high', back: '', max: 3, must: '' })
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t bg-muted/55 px-5 py-3.5">
+      <span className="mr-1.5 font-medium">Add a step</span>
+      {listed.filter((step, at, all) => all.findIndex((item) => item.id === step.id) === at && !steps.some((item) => item.id === step.id)).map((step) => (
+        <Button key={step.id} variant="outline" size="sm" onClick={() => add(step)}><PlusIcon />{step.name}</Button>
+      ))}
+      <Button variant="outline" size="sm" onClick={() => add(own())}><PlusIcon />My own step</Button>
+    </div>
+  )
+}
+
 /** The steps for each kind of work. */
 export function FactoryEditor({ title, about, action, factory, follows, agents, onChange: save }: { title: string; about: ReactNode; action?: ReactNode; factory: Factory; /** The side whose steps a project follows, when these are the steps of one project. */ follows?: SpaceId; agents: string[]; onChange: (change: { steps: Step[] } | { works: Partial<Record<Work, Step[]>> }) => void }) {
   const { state, space } = useStore()
@@ -39,12 +58,6 @@ export function FactoryEditor({ title, about, action, factory, follows, agents, 
   const onChange = (next: Step[]) => save(work === 'code' ? { steps: next } : { works: { [work]: next } })
   const { name: side } = SPACE[follows ?? 'work']
   const [open, setOpen] = useState('')
-  const add = (listed: Step) => {
-    const at = steps.findIndex((item) => rank(order, item.id) > rank(order, listed.id))
-    onChange(steps.toSpliced(at < 0 ? steps.length : at, 0, listed))
-    setOpen(listed.id)
-  }
-  const own = (): Step => ({ id: `own-${Date.now().toString(36)}`, kind: 'own', name: 'My step', about: '', agent: '', model: '', effort: 'high', back: '', max: 3, must: '' })
 
   return (
     <Section title={title} about={about} action={action}>
@@ -95,15 +108,7 @@ export function FactoryEditor({ title, about, action, factory, follows, agents, 
           )
         })}
       </ol>
-      {steps.length < 15 && (
-        <div className="flex flex-wrap items-center gap-2 border-t bg-muted/55 px-5 py-3.5">
-          <span className="mr-1.5 font-medium">Add a step</span>
-          {[...(theirs ?? []), ...listed].filter((step, at, all) => all.findIndex((item) => item.id === step.id) === at && !steps.some((item) => item.id === step.id)).map((step) => (
-            <Button key={step.id} variant="outline" size="sm" onClick={() => add(step)}><PlusIcon />{step.name}</Button>
-          ))}
-          <Button variant="outline" size="sm" onClick={() => add(own())}><PlusIcon />My own step</Button>
-        </div>
-      )}
+      <AddStep steps={steps} listed={[...(theirs ?? []), ...listed]} order={order} onAdd={(next, added) => (onChange(next), setOpen(added.id))} />
     </Section>
   )
 }
