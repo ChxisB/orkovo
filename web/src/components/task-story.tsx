@@ -2,7 +2,7 @@ import { Fragment, useState, type MouseEvent, type ReactNode } from 'react'
 import { CheckIcon, ChevronRightIcon, MinusIcon, XIcon } from 'lucide-react'
 import { AiTile } from '@/components/ai'
 import { Fold, LineRow, Quiet, Word } from '@/components/bits'
-import { Place, reading } from '@/components/comments'
+import { canAnswer, Place, reading } from '@/components/comments'
 import { Markdown } from '@/components/markdown'
 import { QuestionCard } from '@/components/question'
 import { Did, FilesRow, Mine, NowLine, Trouble } from '@/components/story'
@@ -17,7 +17,8 @@ import { written } from '@/lib/written'
 export function Told({ task, full }: { task: Task; full?: FullTask | null }) {
   const [open, setOpen] = useState<Shown | null>(null)
   const looped = new Set(task.runs.filter((run) => run.round).map((run) => run.step))
-  const runs = task.runs.filter((run) => run.startedAt && (run.childId || run.answers.length || run.status !== 'queued'))
+  // One that was held stays in view: it has done something already.
+  const runs = task.runs.filter((run) => run.startedAt && (run.childId || run.sessionId || run.answers.length || run.status !== 'queued'))
   const items: { at: string; run?: Run; comment?: Comment }[] = [
     ...runs.map((run) => ({ at: run.startedAt!, run })),
     ...(full?.comments ?? []).map((comment) => ({ at: comment.at, comment })),
@@ -122,7 +123,7 @@ export function Now({ task, files, onPlan, onFiles, onDocument }: { task: Task; 
       {busy.map((run) => <NowLine key={run.id}>{again && run === busy[0] && `Fixing what ${again.name} found. `}{busy.length > 1 && run.title && `${run.title}: `}{run.asks?.some((ask) => !ask.endedAt) ? `${aiOf(task, run.step)} waits for the answer, then carries on` : run.activity || 'Starting'}</NowLine>)}
       {limit && <NowLine live={false}><span className="flex flex-wrap items-center gap-1">Waiting for your {aiOf(task, task.step)} plan. Carries on by itself at {clock(limit)}.<Quiet onClick={() => send('POST', `/tasks/${task.id}/start`, {})}>Try now</Quiet></span></NowLine>}
       {task.heldBy && <NowLine live={false}>Waiting its turn. This task works in the same folder as “{task.heldBy}”, so it starts when that one is done. Turn on worktrees to let them run side by side.</NowLine>}
-      {task.status === 'stopped' && <NowLine live={false}>Stopped. “Carry on” goes on from here, nothing is lost.</NowLine>}
+      {task.status === 'stopped' && <NowLine live={false}>Stopped. {canAnswer(task) && 'You can ask something first. '}“Continue” goes on from here, nothing is lost.</NowLine>}
       {task.status === 'upcoming' && <NowLine live={false}>Not started yet.</NowLine>}
       {task.status === 'dismissed' && <NowLine live={false}>{task.gone ? 'Closed, or given to someone else in Jira.' : 'You put this aside.'}</NowLine>}
       {task.note && <p className="text-[13px] text-muted-foreground wrap-anywhere">{task.note}</p>}

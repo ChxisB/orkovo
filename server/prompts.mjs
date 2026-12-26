@@ -154,12 +154,13 @@ const OTHER = {
 }
 // Claude answers a comment while it works. The others only show their result, so there it is a part of that.
 const REPLY = { ...text, description: 'Only when the person wrote a comment that waits for an answer: your answer, in one to three plain sentences.' }
+// One that waited when Claude started, and that it did not answer in a message, is not left without an answer.
+const LATE_REPLY = { ...text, description: 'Only when a comment still waits and you did not answer it with "Reply:" yet: your answer, in one to three plain sentences.' }
 export function schemaFor(kind, work = 'code', provider = 'claude', last = false, answers = false) {
   const schema = (work !== 'code' && OTHER[kind]) || SCHEMAS[kind]
-  if (provider === 'claude' && !last && !answers) return schema
   const { status, summary } = schema.properties
   const answered = answers && { status: { ...status, enum: [...status.enum, 'answered'] }, summary: { ...summary, description: `${summary.description} With status "answered": everything you want to say to the person.` } }
-  return { ...schema, properties: { ...schema.properties, ...answered, ...(last && { result }), ...(provider !== 'claude' && { reply: REPLY }) } }
+  return { ...schema, properties: { ...schema.properties, ...answered, ...(last && { result }), reply: provider === 'claude' ? LATE_REPLY : REPLY } }
 }
 
 export const TASK_STEP = 'You are one step of a task run from the Orkovo dashboard.'
@@ -283,22 +284,45 @@ export function spotText(taskId, { name, at, shot, place, words, step }) {
 }
 
 export const COMMENTS = '# Comments on this task'
+const sendsBack = (kind) => SCHEMAS[kind].properties.status.enum.includes('problem')
+// What to do when the person asks for a change that this step must not make.
+const refuseText = (kind) =>
+  sendsBack(kind)
+    ? 'return "problem" with what they want in the summary, so it goes back to be built.'
+    : kind === 'try'
+      ? 'say so in your reply, and that the Factory can make it.'
+      : 'say so in your reply, and that they can ask for it again when the task is done.'
+const conversation = (comments, taskId) => `${COMMENTS}\n${comments.map((item) => `${item.from ? NAMES[item.from] : 'The person'}: ${item.part ? `(On the sub-task "${item.part}") ` : ''}${item.text}${item.about ? spotText(taskId, item.about) : ''}`).join('\n\n')}`
 // The comments on a task, as one conversation. Claude's answer is a message of its own, so the person need not wait for the step to end.
 export function commentsText(comments, kind, provider = 'claude', taskId = '') {
   const parts = []
   if (comments.some((item) => !item.from && !item.answered)) {
-    const refuse = SCHEMAS[kind].properties.status.enum.includes('problem')
-      ? 'return "problem" with what they want in the summary, so it goes back to be built.'
-      : kind === 'try'
-        ? 'say so in your reply, and that the Factory can make it.'
-        : 'say so in your reply, and that they can ask for it again when the task is done.'
     parts.push(`The person wrote a comment on this task and waits for an answer to it. ${provider === 'claude' ? 'Before anything else, answer in a message of its own that starts with "Reply:", in one to three plain sentences. They read that message on the task.' : 'Put your answer in "reply" in your result, in one to three plain sentences.'} Then take the comment into account, carry on with this step and return its result as before.
 If you do not agree with what they ask, do not just go along with it: say in your answer that you do not agree, and why. If doing it could break something or can not be undone, return status "question" and let them decide. Otherwise do it, as it is their call.
-If you only do one piece of the work and the comment is about another piece, leave it and write no reply. If they ask for a change that this step must not make, ${refuse}`)
+If you only do one piece of the work and the comment is about another piece, leave it and write no reply. If they ask for a change that this step must not make, ${refuseText(kind)}`)
   }
-  parts.push(`${COMMENTS}\n${comments.map((item) => `${item.from ? NAMES[item.from] : 'The person'}: ${item.part ? `(On the sub-task "${item.part}") ` : ''}${item.text}${item.about ? spotText(taskId, item.about) : ''}`).join('\n\n')}`)
+  parts.push(conversation(comments, taskId))
   return parts.join('\n\n')
 }
+
+/** The answer of an AI that was stopped in its step to answer the person. */
+export const TALK = {
+  type: 'object',
+  properties: {
+    summary: { ...text, description: 'Your answer to the person, in short and plain sentences.' },
+    next: { type: 'string', enum: ['wait', 'carry on'], description: '"carry on" only when they told you what to do and nothing is left to decide. Otherwise "wait".' },
+  },
+  required: ['summary', 'next'],
+}
+/** What that AI is told, in the chat of its step. */
+export const talkText = (comments, kind, taskId) => [
+  `The person stopped you to say something. Your work so far is kept. Answer them now and do nothing else: change nothing, and read a file only if the answer needs it.
+In "summary", first answer what they asked, honestly, in short and plain sentences. If you do not agree with what they ask, say so and why. If they ask for a change that this step must not make, ${sendsBack(kind) ? 'then when you carry on, ' : ''}${refuseText(kind)}
+In "next", choose "carry on" only when they told you what to do and nothing is left to decide. Choose "wait" when they asked something, are not happy with the direction, or have to decide something. When in doubt, choose "wait".`,
+  conversation(comments, taskId),
+].join('\n\n')
+/** For an AI that does not answer itself, because another one on the same step does. */
+export const toldText = (comments, taskId) => `The person said this about the task. Write no reply to it: another one answers it. Take it into account if it is about your piece, and carry on with your work.\n\n${conversation(comments, taskId)}`
 
 const ACCESS = { look: 'read it, but never change anything in it', change: 'read it, and have parts of the work done in it' }
 

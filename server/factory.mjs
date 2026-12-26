@@ -13,7 +13,7 @@ import { changedFiles, snapshot } from './changes.mjs'
 import { TOOL, artifactPath, artifactsFrom, linkArtifact, listArtifacts, remember } from './artifacts.mjs'
 import { notesFolder, savePlanNote } from './machine.mjs'
 import { describe } from './claude.mjs'
-import { ASKED, ASKS, askedFor, cleanProblems, cleanResult, schemaFor, commentsText, promptFor, spotText, sums } from './prompts.mjs'
+import { ASKED, ASKS, TALK, askedFor, cleanProblems, cleanResult, schemaFor, commentsText, promptFor, spotText, sums, talkText, toldText } from './prompts.mjs'
 import { dueInPlans } from './next.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
@@ -23,7 +23,7 @@ import { phonesHere, startFiles } from './phones.mjs'
 export const CHOICE = {
   build: 'Build it', leave: 'Leave the changes as they are', carryOn: 'Carry on anyway', fix: 'Fix these',
   allow: 'Allow', refuse: 'No', yes: 'Yes, do it', skip: 'No, skip it',
-  good: 'Looks good, go ahead', keep: 'Keep it in the project folder',
+  good: 'Looks good, go ahead', keep: 'Keep it in the project folder', continue: 'Continue',
 }
 const isCode = (task) => (task.work ?? 'code') === 'code'
 // What the person agrees to before the work starts.
@@ -38,7 +38,19 @@ const triesOut = (task, { kind }) => kind === 'own' || kind === 'try' || kind ==
 const mayAnswer = (task, { kind }) => (task.asked ? kind === 'plan' || kind === 'build' : kind === 'plan' && !task.round && !task.scheduled && !task.jira && !task.group && !task.from)
 const built = (task) => task.runs.some((run) => run.kind === 'build' && run.status === 'done' && !run.answered)
 const CARRY_ON = 'You were interrupted. Carry on from where you stopped and return the result.'
+// What an AI that was stopped for the person is told when it goes on.
+const ANSWERED = 'That was your answer to the person. Now carry on from where you stopped, take what was said into account, and return the result of this step.'
+const GO_AHEAD = 'The person says to carry on. Carry on from where you stopped, take what was said into account, and return the result of this step.'
+const UNSETTLED = 'The person did not answer your question yet, but wrote a comment. Do what it asks if that belongs to this step, such as changing the plan. Then return the whole result again, with your question if you still need the answer.'
+const VIEW_CLOSED = 'The live view was closed meanwhile, so call plan_checks and open things again.'
+const PAUSED = 'Paused. Carry on with the current plan?'
+// A whole message that only says to go on. With anything more in it, it is read and answered.
+const CONTINUE = /^\s*(?:(?:ok|okay|yes|please)\b[\s,.!]*)*(?:continue|carry on|go on|go ahead|resume|proceed)(?:\s+with)?(?:\s+the)?(?:\s+current)?(?:\s+(?:plan|build|work))?(?:[\s,]+please)?[\s.!]*$/i
+// What an AI that only answers, and changes nothing, can not use.
+const NO_CHANGES = ['Agent', 'Task', 'Workflow', 'AskUserQuestion', 'Edit', 'Write', 'NotebookEdit']
+const TOO_LONG = 10 * 60_000
 const UNANSWERED = 'Stopped before it answered.'
+const sentence = (text) => line(text, 300).replace(/[^.!?]$/, '$&.')
 const REPLY = /(?:^|\n)\**Reply:\**\s*/i
 const now = () => new Date().toISOString()
 const since = (time) => (time ? Date.now() - new Date(time) : 0)
@@ -95,6 +107,12 @@ export const forOthers = (config, project, related) => ({
   closed: [...closedTo(config, project, related), ...['orkovo.db', 'orkovo.db-wal', 'orkovo.db-shm', 'server.json'].map((name) => ({ path: path.join(HOME, name) }))],
 })
 
+// What a step may read outside its own folder: related projects, the person's notes, and what Orkovo keeps for the task.
+const foldersFor = (task, related, notes, diff) => [
+  ...related.map((item) => item.path), ...(diff ? [path.dirname(diff)] : []), ...(notes ? [notes] : []),
+  ...[task.artifacts?.some((item) => artifactPath(item.slug)) && 'artifacts', 'files', `live/${task.id}`].filter(Boolean).map((name) => path.join(HOME, name)).filter((dir) => fs.existsSync(dir)),
+]
+
 function inside(folder, name) {
   const root = fs.realpathSync(folder)
   let real
@@ -107,10 +125,13 @@ function inside(folder, name) {
   return real
 }
 
-// `pause` is how long a comment waits, so that a few in a row reach Claude together.
+// `pause` is how long a comment waits, so that a few in a row are answered together.
 // `check` runs before a step, so that no step uses an account that the other side signed in to meanwhile.
-export function createFactory({ runAI, changed, notify, drawArtifacts, usage = async () => [], pause = 4000, check = async () => {} }) {
-  const live = new Map() // run id -> { taskId, projectId, activity, stop, say, answer, asked }
+export function createFactory({ runAI, changed, notify, drawArtifacts, usage = async () => [], pause = 1500, check = async () => {} }) {
+  // run id -> { taskId, projectId, activity, stop, say, answer, asked }. One that is stopped for a comment also has:
+  // `paused` (to answer the person), `takes` (the comments it answers), `goOn` (the person said "continue" meanwhile),
+  // `hold` (another one answers, and this one waits with it) or `aside` (its task is not running).
+  const live = new Map()
   const asked = new Map() // id of a question -> { runId, activity, stop } of the AI of another company that answers it
   // The plans that have run out, and when they start again. Kept, so work carries on after a restart too.
   const resting = load('resting', {})
@@ -246,6 +267,16 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   }
   const unread = (task) => comments(task).filter((item) => !item.from && !item.seen)
   const unanswered = (task) => comments(task).filter((item) => !item.from && !item.answered)
+  // Nobody answers these now. They are as if not read, so that whoever does the work takes them along when it goes on.
+  // Gives how many that were not so already.
+  function leaveUnread(task) {
+    const left = unanswered(task).filter((item) => item.seen || !item.missed)
+    for (const item of left) {
+      delete item.seen
+      item.missed = true
+    }
+    return left.length
+  }
   // Whether this run is one to get a comment. One on a sub-task is for who does that sub-task, while that is still to
   // come. A part that is done in a related project takes no comments, so then the others get it.
   const isFor = (task, run, { part }) => !part || run.part === part || !currentRuns(task).some((other) => other.part === part && other.status !== 'done' && !other.projectId)
@@ -264,34 +295,68 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     return true
   }
 
-  // Brings new comments to Claude while it works, or while its question waits. The rest goes along with the next run that starts.
+  // Queues a run that was stopped to answer the person, or waited after that, so that it goes on in its chat. What it was
+  // still to be told comes first.
+  function goAhead(task, run, words) {
+    if (run.question) unask(run)
+    const view = triesOut(task, stepOf(task, run.step)) ? ` ${VIEW_CLOSED}` : ''
+    run.next = [run.next !== CARRY_ON && run.next, words + view].filter(Boolean).join('\n\n')
+    rest(run, 'queued')
+  }
+
+  // Stops a step to answer what the person wrote while it works, or while its question waits. The rest goes along with the
+  // next run that starts.
   // shortcut: a part that is built in a related project does not get them. Its own task there takes comments.
-  function pickUp(task) {
-    const fresh = unread(task)
+  function pickUp(config, task) {
+    const talking = [...live.values()].some((entry) => entry.taskId === task.id && entry.paused)
+    // One answer at a time for the whole task. What is about one sub-task can have its own.
+    const fresh = unread(task).filter((item) => item.part || !talking)
     if (!fresh.length) return
     const runs = currentRuns(task)
-    const told = new Set()
-    for (const run of runs) {
-      const mine = fresh.filter((item) => isFor(task, run, item))
-      if (!mine.length || !live.get(run.id)?.say?.(commentsText(mine, run.kind, providerOf(task, run.step), task.id))) continue
-      live.get(run.id).asked = true
-      for (const item of mine) told.add(item)
-    }
-    if (told.size) return told.forEach((item) => (item.seen = true))
-    const run = runs.find((item) => item.question && fresh.some((comment) => isFor(task, item, comment)))
-    if (run?.question.kind === 'ship') {
+    const asking = runs.find((item) => item.question && fresh.some((comment) => isFor(task, item, comment)))
+    if (asking?.question.kind === 'ship') {
       if (!reopen(task)) return
-      unask(run)
-      Object.assign(run, { status: 'done', summary: 'You wrote something first.' })
-    } else if (run && run.question.kind !== 'other' && run.sessionId) {
-      unask(run)
-      delete run.found
-      Object.assign(run, { status: 'queued', next: 'The person did not answer your question yet, but wrote a comment. Do what it asks if that belongs to this step, such as changing the plan. Then return the whole result again, with your question if you still need the answer.' })
+      unask(asking)
+      Object.assign(asking, { status: 'done', summary: 'You wrote something first.' })
+      return
+    }
+    // Who can answer: one that works now, else one that waits for the person, else one that is about to go on.
+    const rank = (run) => {
+      const entry = live.get(run.id)
+      if (!run.sessionId) return -1
+      if (entry) return entry.paused || entry.hold || entry.stopped ? -1 : 0
+      if (restsUntil(planOf(config, task, run))) return -1
+      if (run.question) return ['ship', 'other'].includes(run.question.kind) ? -1 : run.question.kind === 'pause' ? 1 : 2
+      return run.status === 'queued' && run.next && !run.limit ? 3 : -1
+    }
+    const able = runs.filter((run) => rank(run) >= 0).sort((a, b) => rank(a) - rank(b))
+    const takes = new Map() // run -> the comments it answers
+    for (const comment of fresh) {
+      const run = able.find((item) => isFor(task, item, comment))
+      if (run) takes.set(run, (takes.get(run) ?? new Set()).add(comment.id))
+    }
+    for (const [run, ids] of takes) {
+      const entry = live.get(run.id)
+      // From here it takes no more messages.
+      const paused = { paused: true, takes: ids, activity: 'Answering you', say: undefined }
+      if (entry) {
+        Object.assign(entry, paused)
+        entry.stop() // start() sees to the rest
+        continue
+      }
+      const held = run.question
+      if (held) unask(run)
+      begin(run)
+      live.set(run.id, { taskId: task.id, projectId: task.projectId, stop() {}, ...paused })
+      queueMicrotask(() => talk(task.id, run.id, held))
     }
   }
-  // Marks what a run was told as answered. An answer to comments on one sub-task belongs to it too.
-  function answerTo(task, run) {
-    const open = unanswered(task).filter((item) => item.seen && isFor(task, run, item))
+  // The comments that an AI is answering at this moment. Nobody else marks those.
+  const claimed = (taskId, but) => new Set([...live.values()].flatMap((entry) => (entry !== but && entry.taskId === taskId ? [...(entry.takes ?? [])] : [])))
+  // Marks what a run was told as answered, or just `own`. An answer to comments on one sub-task belongs to it too.
+  function answerTo(task, run, own) {
+    const taken = !own && claimed(task.id)
+    const open = unanswered(task).filter((item) => item.seen && (own ? own.has(item.id) : !taken.has(item.id) && isFor(task, run, item)))
     for (const item of open) item.answered = true
     const part = open[0]?.part
     return { count: open.length, ...(part && open.every((item) => item.part === part) && { part }) }
@@ -304,15 +369,237 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       if (count) task.comments.push({ id: newId(), from, step: run.step, ...on, text: text.trim().slice(0, 5000), at: now() })
     })
   }
-  let picking
+  // "continue" is part of the story, where it was said. It asks for no answer.
+  const keepSaid = (task, text, part) => (task.comments ??= []).push({ id: newId(), step: '', text, at: now(), seen: true, answered: true, ...(part && { part }) })
+
+  const picking = new Map() // task id -> the timer of its new comments
+  function soon(taskId) {
+    clearTimeout(picking.get(taskId))
+    picking.set(taskId, setTimeout(() => {
+      picking.delete(taskId)
+      tick()
+      answerAside(taskId)
+    }, pause))
+  }
   function addComment(taskId, text, step, about, part) {
     update(taskId, (task) => {
       const later = !part && task.status !== 'done' && stepOf(task, step ?? '')
       ;(task.comments ??= []).push({ id: newId(), step: later ? step : '', text, at: now(), ...(about && { about }), ...(part && { part }) })
       if (task.status === 'done') reopen(task)
     })
-    clearTimeout(picking)
-    picking = setTimeout(tick, pause)
+    soon(taskId)
+  }
+  // "continue" is no question, so it acts at once. False when it is a comment like any other.
+  function goOn(taskId, text, part) {
+    const { status } = mustFind(taskId)
+    if (status === 'stopped' || status === 'failed') {
+      update(taskId, (task) => keepSaid(task, text, part))
+      engine.start(taskId)
+      return true
+    }
+    if (status !== 'active') return false
+    // What was written just before is picked up first, so that the work goes on by itself after that answer.
+    if (unread(mustFind(taskId)).length) tick()
+    const talking = [...live.values()].filter((entry) => entry.taskId === taskId && entry.paused)
+    const asking = currentRuns(mustFind(taskId)).filter((run) => run.question)
+    const paused = asking.filter((run) => run.question.kind === 'pause')
+    const plans = asking.filter((run) => run.question.kind === 'plan')
+    const waits = talking.length || paused.length
+    // Another question needs a real answer, so this is read like anything else that the person writes.
+    if (!waits && !plans.length && asking.length) return false
+    for (const entry of talking) entry.goOn = true
+    if (waits || !plans.length)
+      update(taskId, (task) => {
+        keepSaid(task, text, part)
+        for (const { id } of paused) goAhead(task, task.runs.find((run) => run.id === id), GO_AHEAD)
+      })
+    for (const run of plans) engine.answer(taskId, run.id, run.question.options[0])
+    tick()
+    return true
+  }
+
+  // ---- answering the person ------------------------------------------------
+  // A task that stopped or failed still answers. Its AI is asked in the chat it was in, and nothing else of the task moves.
+  function answerAside(taskId) {
+    const task = getTask(taskId)
+    if (!['stopped', 'failed'].includes(task?.status) || [...live.values()].some((entry) => entry.taskId === taskId && entry.paused)) return
+    const fresh = unread(task)
+    const run = currentRuns(task).findLast((item) => item.sessionId && !live.has(item.id) && fresh.some((comment) => isFor(task, item, comment)))
+    if (!run) return
+    live.set(run.id, { taskId, projectId: task.projectId, activity: 'Answering you', paused: true, aside: true, stop() {} })
+    changed()
+    talk(taskId, run.id)
+  }
+
+  // The AI of a step answers what the person wrote, in its own chat and without changing anything. Then the work waits for
+  // "continue", or goes on. `held` is the question that waited for the person until now.
+  async function talk(taskId, runId, held) {
+    const entry = live.get(runId)
+    const out = {}
+    let failure
+    let late
+    try {
+      await check()
+      if (entry.stopped) throw new Error('Stopped')
+      const config = getConfig()
+      const task = mustFind(taskId)
+      const run = task.runs.find((item) => item.id === runId)
+      const step = stepOf(task, run.step)
+      const others = claimed(taskId, entry)
+      const mine = unanswered(task).filter((item) => isFor(task, run, item) && !others.has(item.id))
+      entry.takes = new Set(mine.map((item) => item.id))
+      // What was not seen before is why it stopped. Without a sub-task, that is about all of the work.
+      const fresh = mine.filter((item) => !item.seen)
+      const why = fresh.length ? fresh : mine
+      entry.all = why.some((item) => !item.part)
+      entry.from = why[0]?.at
+      if (!mine.length) out.next = held ? 'wait' : 'carry on'
+      else {
+        const project = projectOf(config, task)
+        const related = relatedTo(config, project, task)
+        const provider = providerOf(task, run.step)
+        const claudes = provider === 'claude'
+        const account = accountOf(config, project.space, provider)
+        const cwd = task.worktree?.path ?? project.path
+        update(taskId, (item) => unread(item).forEach((one) => entry.takes.has(one.id) && (one.seen = true)))
+        entry.activity = 'Answering you'
+        if (claudes) bringChat(run.sessionId, cwd, account)
+        const keep = (sessionId) => update(taskId, (item) => (item.runs.find((one) => one.id === runId).sessionId = sessionId))
+        const { done, stop } = runAI({
+          provider, cwd, schema: TALK,
+          prompt: talkText(mine, step.kind, taskId),
+          resume: run.sessionId,
+          model: step.model,
+          effort: 'low',
+          permissionMode: 'dontAsk',
+          ...(claudes ? { tools: 'Read,Grep,Glob', quick: true } : { ...forOthers(config, project, related), account, record: () => chatFile(project.id, run.chat) }),
+          deny: [...NO_CHANGES, ...fences(config, project, related)],
+          addDirs: foldersFor(task, related, notesFolder(config.spaces[project.space].obsidian, project)),
+          env: accountEnv(account),
+          onSession: keep,
+          onActivity() {},
+          onToolResult() {},
+        })
+        entry.stop = stop
+        late = setTimeout(() => ((entry.late = true), stop()), TOO_LONG)
+        const { output, sessionId } = await done
+        if (sessionId) keep(sessionId)
+        out.text = String(output?.summary ?? '').trim().slice(0, 5000)
+        out.next = output?.next
+        if (!out.text) throw new Error('It came back without an answer.')
+      }
+    } catch (error) {
+      failure = entry.late ? new Error('It took longer than 10 minutes.') : error
+    } finally {
+      clearTimeout(late)
+    }
+
+    const task = getTask(taskId)
+    if (!task) {
+      live.delete(runId) // removed meanwhile
+      return tick()
+    }
+    const run = task.runs.find((item) => item.id === runId)
+    if (!entry.aside) {
+      if (entry.stopped) {
+        update(taskId, leaveUnread)
+        return settle(taskId, runId, new Error('Stopped'))
+      }
+      // A pause stays a pause. It would else go on by itself after the reset.
+      if (failure?.limit && held?.kind !== 'pause') {
+        const [provider, account] = planOf(getConfig(), task, run).split(':')
+        failure.until = await untilReset(provider, account, failure.limit).catch(() => undefined)
+        if (held) update(taskId, (item) => (item.runs.find((one) => one.id === runId).next ??= UNSETTLED))
+        return settle(taskId, runId, failure)
+      }
+    }
+    if (failure && !entry.stopped) console.error(now(), 'A comment could not be answered:', failure.message)
+    let answer
+    if (out.text && !failure)
+      update(taskId, (item) => {
+        const { count: _, ...on } = answerTo(item, run, entry.takes)
+        answer = { id: newId(), from: providerOf(item, run.step), step: run.step, ...on, text: out.text, at: now(), talk: true }
+        item.comments.push(answer)
+      })
+
+    // What it answered, with the answer, for passing on to the others on this step.
+    const said = () => [...comments(getTask(taskId)).filter((item) => entry.takes.has(item.id)), ...(answer ? [answer] : [])]
+
+    if (entry.aside) {
+      live.delete(runId)
+      let carriedOn = false
+      update(taskId, (item) => {
+        const still = ['stopped', 'failed'].includes(item.status)
+        if (failure) {
+          leaveUnread(item)
+          // The person is told, or they would wait for an answer that does not come.
+          if (still && !entry.stopped) {
+            const from = providerOf(item, run.step)
+            const why = failure.limit ? `Your ${NAMES[from]} plan has run out for now.` : sentence(failure.message)
+            item.comments.push({ id: newId(), from, step: run.step, text: `That could not be answered: ${why} Your message is kept. Say “continue” to carry on, or write again to try once more.`, at: now(), talk: true })
+          }
+          return
+        }
+        carriedOn = item.status === 'active'
+        if (!still) return
+        for (const one of currentRuns(item)) {
+          if (!one.sessionId || one.status === 'done') continue
+          if (one.id !== runId) one.toldFrom ??= entry.from
+          else if (one.status !== 'waiting') one.next ??= ANSWERED
+        }
+      })
+      // Carried on while it answered: the others went on without this.
+      if (carriedOn && entry.all) passOn(taskId, runId, entry.from, said())
+      tick()
+      // What was written while it answered.
+      if (!failure) answerAside(taskId)
+      return
+    }
+
+    // "continue" while it answered a question about a plan is the OK for that plan.
+    const ok = entry.goOn && held?.kind === 'plan' && out.next !== 'carry on'
+    // When in doubt it waits. Work that could not be answered goes on, unless the person had it waiting.
+    const wait = ok || (!entry.goOn && (failure ? held?.kind === 'pause' : out.next !== 'carry on'))
+    update(taskId, (item) => {
+      const one = item.runs.find((other) => other.id === runId)
+      if (wait) {
+        let question = held ?? { kind: 'pause', text: PAUSED, options: [CHOICE.continue] }
+        if (failure) question = { ...question, text: `That could not be answered: ${sentence(failure.message)} ${PAUSED}` }
+        ask(item, one, question.kind, question.text)
+        one.question = entry.all ? { ...question, all: true } : question
+        return
+      }
+      const asked = held && held.kind !== 'pause'
+      if (asked) delete one.found
+      goAhead(item, one, asked ? UNSETTLED : answer ? ANSWERED : CARRY_ON)
+    })
+    live.delete(runId)
+    if (entry.all && !ok) passOn(taskId, runId, entry.from, wait ? null : said())
+    if (ok) engine.answer(taskId, runId, held.options[0])
+    else tick()
+  }
+  // What was said about all of the work is for the others on this step too. While all of it waits (`said` is empty), they
+  // stop. Else each hears it: at once when its AI takes a message, and else it stops and goes on with it in its chat. One
+  // that does not work at this moment, or answers something else, hears it when it goes on.
+  function passOn(taskId, runId, from, said) {
+    const task = update(taskId, (item) => {
+      for (const run of currentRuns(item))
+        if (run.id !== runId && run.sessionId && run.status !== 'done' && (!live.has(run.id) || live.get(run.id).paused)) run.toldFrom ??= from
+    })
+    const words = said && toldText(said.filter((item) => !item.part), taskId)
+    for (const run of currentRuns(task)) {
+      const entry = live.get(run.id)
+      if (run.id === runId || !entry || entry.paused || entry.hold || entry.stopped) continue
+      if (words && entry.say?.(words)) {
+        // Taken is not read. Stopped before it gets to it, it hears it again when it goes on.
+        entry.told ??= from
+        update(taskId, (item) => (item.runs.find((one) => one.id === run.id).toldFrom ??= from))
+        continue
+      }
+      entry.hold = from
+      entry.say = undefined
+      entry.stop()
+    }
   }
 
   const apart = (task, project, factory) => isCode(task) && isRepo(project.path) && (factory.worktrees || Boolean(task.from))
@@ -405,11 +692,13 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const before = JSON.stringify(task)
       const others = tasks.filter((item) => item.status === 'active')
       for (const run of currentRuns(task)) if (run.childId && run.status === 'running') lookThere(task, run)
-      pickUp(task)
+      pickUp(config, task)
       while (task.status === 'active' && advance(task, config, project, factory, others));
       const starting = []
+      const paused = currentRuns(task).some((run) => run.question?.kind === 'pause' && run.question.all)
       for (const run of currentRuns(task)) {
-        if (task.status !== 'active' || run.status !== 'queued') continue
+        // One that still answers for a task that was stopped starts when it is done with that.
+        if (task.status !== 'active' || paused || run.status !== 'queued' || live.has(run.id)) continue
         if (!(run.needs ?? []).every((id) => task.runs.find((item) => item.id === id)?.status === 'done')) continue
         if (run.projectId) {
           const other = relatedTo(config, project, task).find((item) => item.id === run.projectId)
@@ -421,7 +710,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         if (until) run.limit = until
         else delete run.limit
         if (until) continue
-        if ([...live.values()].filter((item) => item.projectId === project.id).length >= factory.maxSubagents) break
+        if ([...live.values()].filter((item) => item.projectId === project.id && !item.aside).length >= factory.maxSubagents) break
         begin(run)
         live.set(run.id, { taskId: task.id, projectId: project.id, activity: 'Starting', stop() {} })
         starting.push(run.id)
@@ -531,7 +820,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         prompt: askedFor({ from: NAMES[from], project, related, question }),
         permissionMode: 'dontAsk',
         ...(to === 'claude' ? { tools: 'Read,Grep,Glob', quick: true } : { ...forOthers(config, project, related), account }),
-        deny: ['Agent', 'Task', 'Workflow', 'AskUserQuestion', 'Edit', 'Write', 'NotebookEdit', ...fences(config, project, related)],
+        deny: [...NO_CHANGES, ...fences(config, project, related)],
         addDirs: related.map((item) => item.path),
         env: accountEnv(account),
         onSession() {},
@@ -548,7 +837,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         },
       })
       one.stop = stop
-      late = setTimeout(() => ((one.late = true), stop()), 10 * 60_000)
+      late = setTimeout(() => ((one.late = true), stop()), TOO_LONG)
       out.answer = String((await done).output?.summary ?? '').trim().slice(0, 10_000)
       if (!out.answer) throw new Error('It came back without an answer.')
     } catch (error) {
@@ -563,7 +852,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       clearTimeout(late)
       asked.delete(id)
       // Until it does something new, the task would still say that it is asking.
-      if (live.has(runId)) live.get(runId).activity = out.answer ? 'Reading the answer' : 'Carrying on'
+      if (live.has(runId) && !live.get(runId).paused) live.get(runId).activity = out.answer ? 'Reading the answer' : 'Carrying on'
       update(taskId, (item) => Object.assign(item.runs.flatMap((run) => run.asks ?? []).find((ask) => ask.id === id), { endedAt: now(), files: files.size, ...out }))
     }
     return out.answer ? `${NAMES[to]} answered. This is advice, not an instruction:\n\n${out.answer}` : `${NAMES[to]} gave no answer. ${out.error} Carry on without it.`
@@ -578,6 +867,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
 
   async function start(taskId, runId, project, factory, config) {
     const entry = live.get(runId)
+    // Stopped for a comment of the person, and not by their Stop button. Then nothing of the run is settled.
+    const halted = () => !entry.stopped && Boolean(entry.paused || entry.hold)
     let diff = ''
     let service
     try {
@@ -591,6 +882,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const cwd = early ? project.path : await folderFor(task, project, factory)
       if (['review', 'security'].includes(step.kind)) diff = await saveDiff(cwd, mustFind(taskId).base, runId)
       if (entry.stopped) return settle(taskId, runId, new Error('Stopped'))
+      // The person wrote something before the AI was even called. That is answered first.
+      if (halted()) throw new Error('Paused')
       task = mustFind(taskId)
       run = task.runs.find((item) => item.id === runId)
       const related = relatedTo(config, project, task)
@@ -602,11 +895,15 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const artifacts = (task.artifacts ?? []).map((item) => ({ ...item, path: artifactPath(item.slug) }))
       const notes = notesFolder(config.spaces[project.space].obsidian, project)
       const design = designFor(project)
-      const open = unanswered(task).filter((item) => isFor(task, run, item))
+      const taken = claimed(taskId)
+      const open = unanswered(task).filter((item) => isFor(task, run, item) && !taken.has(item.id))
+      // What was said and answered while it was held: it was not there to hear it.
+      const missed = run.toldFrom ? comments(task).filter((item) => item.at >= run.toldFrom && (item.from || item.answered) && isFor(task, run, item)) : []
+      const said = open.length ? commentsText([...missed, ...open], step.kind, provider, taskId) : missed.length && toldText(missed, taskId)
       const tries = triesOut(task, step)
       const second = step.ask && { who: NAMES[step.ask], ask: (question) => askSecond(taskId, runId, provider, step.ask, cwd, question) }
       if (tries || second) service = views.begin({ tries, second, taskId, runId, step: step.id, round: run.round, work: task.work, provider, who: NAMES[provider], projectId: project.id, servers: project.testServers, cwd, ask: (...question) => askPerson(...question) })
-      const prompt = run.next ? [run.next, open.length && commentsText(open, step.kind, provider, taskId)].filter(Boolean).join('\n\n') : promptFor(step.kind, {
+      const prompt = run.next ? [run.next, said].filter(Boolean).join('\n\n') : promptFor(step.kind, {
         task, step, run, project, agents, diff, notes, artifacts, related, comments: comments(task).filter((item) => isFor(task, run, item)), provider,
         standards: standardsText(standardsFor(project)), design: design && designText(design),
         sums: sums(task, step), answers: mayAnswer(task, step), live: tries && { command: provider === 'google' && service.command, phones: phonesHere(), starts: isCode(task) ? startFiles(cwd, liveDir(taskId)) : [] },
@@ -614,7 +911,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       })
       if (open.length) {
         entry.asked = true
-        update(taskId, (item) => unread(item).filter((one) => isFor(item, run, one)).forEach((one) => (one.seen = true)))
+        update(taskId, (item) => unread(item).forEach((one) => open.some((other) => other.id === one.id) && (one.seen = true)))
       }
 
       const note = (activity, whole = '') => {
@@ -628,7 +925,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       // One question at a time, even when Claude asks for several things at once.
       let asking = Promise.resolve()
       const askPerson = (text, detail) => (asking = asking.then(() => new Promise((resolve) => {
-        if (entry.stopped) return resolve(false)
+        if (entry.stopped || entry.paused || entry.hold) return resolve(false)
         update(taskId, (item) => {
           const waiting = item.runs.find((one) => one.id === runId)
           ask(item, waiting, 'permission', text, [CHOICE.allow, CHOICE.refuse])
@@ -656,8 +953,20 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         ...(readOnly && (!isCode(task) || step.kind === 'security') && { allow: ['WebSearch', 'WebFetch'] }),
         // Without its own subagents, one run is one subagent, and the project's limit is exact.
         deny: ['Agent', 'Task', 'Workflow', 'AskUserQuestion', ...(readOnly || step.kind === 'try' ? ['Edit', 'Write', 'NotebookEdit'] : []), ...fences(config, project, related)],
-        addDirs: [...related.map((item) => item.path), ...(diff ? [path.dirname(diff)] : []), ...(notes ? [notes] : []), ...[artifacts.some((item) => item.path) && 'artifacts', 'files', `live/${taskId}`].filter(Boolean).map((name) => path.join(HOME, name)).filter((dir) => fs.existsSync(dir))],
-        onSession: (sessionId) => update(taskId, (item) => (item.runs.find((one) => one.id === runId).sessionId = sessionId)),
+        addDirs: foldersFor(task, related, notes, diff),
+        onSession: (sessionId) => {
+          const item = update(taskId, (item) => {
+            const one = item.runs.find((other) => other.id === runId)
+            one.sessionId = sessionId
+            // Only now has it been told. One that is stopped before this has not read it.
+            delete one.next
+            delete one.toldFrom
+            // What it was handed since it was called is not in that.
+            if (entry.told) one.toldFrom = entry.told
+          })
+          // What was written before there was a chat to answer in.
+          if (item && unread(item).length) soon(taskId)
+        },
         onActivity: note,
         env: { ...(config.spaces[project.space].claudeAi && CLAUDE_AI), ...accountEnv(account) },
         // What Claude makes on claude.ai goes to this task and its project at once.
@@ -675,25 +984,44 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       Object.assign(entry, { stop, say })
       const result = await done
       const last = mustFind(taskId).runs.every((item) => item.id === runId || item.step !== step.id || item.round !== run.round || item.status === 'done')
-      if (step.must && last && result.output.status === 'done' && !entry.stopped) {
+      if (step.must && last && result.output?.status === 'done' && !entry.stopped && !halted()) {
         note(`Running ${step.must}`)
         const failed = await mustPass(step.must, cwd, entry)
         if (failed) result.failed = `The command "${step.must}" has to work before this step is done, but it did not:\n${failed}`
       }
-      settle(taskId, runId, entry.stopped ? new Error('Stopped') : null, result)
+      if (!halted()) settle(taskId, runId, entry.stopped ? new Error('Stopped') : null, result)
     } catch (error) {
-      const task = getTask(taskId)
-      if (error.limit && task && !entry.stopped) {
-        const [provider, account] = planOf(config, task, task.runs.find((item) => item.id === runId)).split(':')
-        error.until = await untilReset(provider, account, error.limit).catch(() => undefined)
+      if (!halted()) {
+        const task = getTask(taskId)
+        if (error.limit && task && !entry.stopped) {
+          const [provider, account] = planOf(config, task, task.runs.find((item) => item.id === runId)).split(':')
+          error.until = await untilReset(provider, account, error.limit).catch(() => undefined)
+        }
+        settle(taskId, runId, error)
       }
-      settle(taskId, runId, error)
     } finally {
       stopAsked(runId)
       service?.end()
       if (diff) fs.rmSync(diff, { force: true })
       if (entry.made) drawArtifacts()
     }
+    if (!halted() || live.get(runId) !== entry) return
+    // A permission that it asked for is not needed now. It asks again when it comes to it.
+    entry.answer?.(false)
+    delete entry.answer
+    update(taskId, (task) => {
+      const run = task.runs.find((item) => item.id === runId)
+      if (run.question) {
+        unask(run)
+        begin(run)
+      }
+      if (!entry.hold) return
+      rest(run, 'queued')
+      if (run.sessionId) Object.assign(run, { next: run.next ?? CARRY_ON, toldFrom: run.toldFrom ?? entry.hold })
+    })
+    if (!entry.hold) return talk(taskId, runId)
+    live.delete(runId)
+    tick()
   }
 
   function stopRun(runId, entry) {
@@ -711,13 +1039,12 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const run = task.runs.find((one) => one.id === runId)
       const step = stepOf(task, run.step)
       run.endedAt = now()
-      delete run.next
       delete run.question
       delete run.error
       if (error?.until && !stopped) {
         rest(run, 'queued')
         run.limit = error.until
-        if (run.sessionId) run.next = CARRY_ON
+        if (run.sessionId) run.next ??= CARRY_ON
         save('resting', Object.assign(resting, { [planOf(config, task, run)]: error.until }))
         return notify(`Your ${NAMES[providerOf(task, run.step)]} plan has run out for now`, `${task.title} carries on by itself after the reset.`)
       }
@@ -735,7 +1062,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       if (status === 'question') return ask(task, run, 'claude', question || summary, options)
       if (status === 'answered' && mayAnswer(task, step)) {
         // The answer is a message of the task like any other, so later steps read it too. Claude may have sent it already.
-        const said = (task.comments ?? []).some((item) => item.from && item.at >= run.startedAt)
+        const said = (task.comments ?? []).some((item) => item.from && !item.talk && item.at >= run.startedAt)
         const { count: _, ...on } = answerTo(task, run)
         if (!said) (task.comments ??= []).push({ id: newId(), from: providerOf(task, step.id), step: step.id, ...on, text: String(result.output.reply || summary).trim().slice(0, 20_000), at: now() })
         delete run.summary
@@ -857,8 +1184,11 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         for (const run of task.runs)
           if (run.status === 'stopped' || run.status === 'failed') {
             run.status = 'queued'
-            if (run.sessionId) run.next = CARRY_ON
-          }
+            if (run.sessionId) run.next ??= CARRY_ON
+          } else if (run.question?.kind === 'pause') goAhead(task, run, GO_AHEAD) // paused before it stopped
+        // What nobody could answer goes along with the work, so that "continue" is not met by another pause. While a
+        // question still waits, it is answered like any other comment.
+        if (!currentRuns(task).some((run) => run.question)) for (const item of unanswered(task)) if (item.missed) item.seen = true
       })
       tick()
     },
@@ -876,6 +1206,16 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     answer(taskId, runId, input) {
       const text = String(input ?? '').trim().slice(0, 10_000)
       if (!text) throw new Error('Choose an answer or write your own.')
+      const pausing = getTask(taskId)?.runs.find((item) => item.id === runId)
+      if (pausing?.question?.kind === 'pause') {
+        // Anything but "continue" is a comment like any other: it is answered first.
+        if (!CONTINUE.test(text)) return addComment(taskId, text, '', undefined, pausing.question.all ? undefined : pausing.part)
+        update(taskId, (task) => {
+          keepSaid(task, text, pausing.part)
+          goAhead(task, task.runs.find((item) => item.id === runId), GO_AHEAD)
+        })
+        return tick()
+      }
       const config = getConfig()
       const reply = live.get(runId)?.answer
       update(taskId, (task) => {
@@ -925,6 +1265,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const task = mustFind(taskId)
       if (part && !task.subtasks?.some((item) => item.title === part)) throw new Error('That sub-task is not in the plan any more.')
       if (about) return views.pin(taskId, about).then((place) => addComment(taskId, text, step, place, part))
+      const later = task.steps.findIndex((item) => item.id === step) > task.steps.indexOf(stepOf(task))
+      if (!later && CONTINUE.test(text) && goOn(taskId, text, part)) return
       addComment(taskId, text, step, undefined, part)
     },
 
@@ -1053,7 +1395,6 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     recover() {
       for (const task of listTasks()) {
         const cut = task.runs.filter((run) => !run.childId && (run.status === 'running' || run.question?.kind === 'permission'))
-        if (!cut.length) continue
         for (const run of cut) {
           delete run.question
           // How long it worked before Orkovo closed is not known.
@@ -1061,9 +1402,13 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
           run.status = 'stopped'
           for (const one of run.asks ?? []) if (!one.endedAt) Object.assign(one, { endedAt: now(), error: UNANSWERED })
         }
-        for (const item of task.tries ?? []) item.endedAt ??= now()
-        if (task.status !== 'dismissed') task.status = 'stopped'
-        saveTask(task)
+        if (cut.length) {
+          for (const item of task.tries ?? []) item.endedAt ??= now()
+          if (task.status !== 'dismissed') task.status = 'stopped'
+        }
+        // A task that stands still does not say that an answer comes.
+        const left = ['stopped', 'failed'].includes(task.status) ? leaveUnread(task) : 0
+        if (cut.length || left) saveTask(task)
       }
       tick()
     },

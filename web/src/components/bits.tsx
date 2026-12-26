@@ -14,10 +14,11 @@ const TONES: Record<Tone, string> = {
 }
 const DOTS: Record<Tone, string> = { plain: 'bg-ring', amber: 'bg-tone-amber', blue: 'bg-tone-blue', green: 'bg-tone-green', red: 'bg-tone-red' }
 
-export function Chip({ tone = 'plain', dot, className, children, ...props }: ComponentProps<'span'> & { tone?: Tone; dot?: boolean }) {
+/** `dot="live"`: someone works on it at this moment. */
+export function Chip({ tone = 'plain', dot, className, children, ...props }: ComponentProps<'span'> & { tone?: Tone; dot?: boolean | 'live' }) {
   return (
     <span className={cn('inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs font-medium whitespace-nowrap [&_svg]:size-3', TONES[tone], className)} {...props}>
-      {dot && <span aria-hidden className={cn('size-[7px] rounded-full', DOTS[tone])} />}
+      {dot && <span aria-hidden className={cn('size-[7px] rounded-full', DOTS[tone], dot === 'live' && 'motion-safe:animate-pulse')} />}
       {children}
     </span>
   )

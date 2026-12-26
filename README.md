@@ -71,7 +71,7 @@ a part and do it later.
 | Can it work through a list by itself? | Yes. Put tasks in [a plan](#plans) and let the plan run |
 | What if my plan runs out? | The work waits, and [carries on by itself](#when-a-plan-runs-out) when your plan starts again |
 | Can it use my Jira issues? | Yes. They [come in as tasks](#jira), and nothing changes in Jira |
-| Can I say something about a task? | Yes. Write a [comment](#tasks). The AI working on it reads it, and says so if it does not agree |
+| Can I say something about a task? | Yes. Ask, steer or interrupt with a [message](#tasks). The AI working on it answers you, and says so if it does not agree |
 | Can I show it a picture, or talk to it? | Yes. [Add pictures and documents, or speak your message](#add-things-to-a-message) |
 | Can it work across projects? | Yes. You choose per project: [look only, or look and change](#look-around) |
 | Where does it run? | macOS, Windows and Linux. [So far it has only been tried on macOS](#which-computers) |
@@ -324,10 +324,22 @@ Press a task and it opens in a drawer on the right, over the page you are on. It
 reads like a chat: what each step did, what it asks you, and what you said. The
 top shows how far it is. **Full view** gives it the whole window.
 
-Write a message about the task or one step at the bottom. If the task is being
-worked on, the AI reads it while it works. Google reads it when it is done with the
-step. The AI is asked to tell you when it does not agree, and why, and to ask you
-first if what you want could break something.
+Write a message about the task or one step at the bottom. You can ask, steer or
+interrupt while the AI works. It stops what it does and answers you first.
+
+A line along the bottom of the message box says how the task is doing, such as
+**Ready to check**, with **Stop** or **Continue** beside it.
+
+- **After a question it waits.** Write **continue**, or press **Continue**, and it
+  goes on with the plan. The word is understood in English only.
+- **After a clear instruction it goes on by itself.**
+- **A command that was running is cut off**, and run again.
+- **A stopped task answers too.** It stays stopped until you say continue. If it
+  cannot answer, it says why.
+- **A message for a later step** waits for that step.
+
+The AI is asked to tell you when it does not agree, and why, and to ask you first
+if what you want could break something.
 
 You can drag the edge of the menu, the drawer, the side panel and the chat list to
 make them narrower or wider. Press an edge twice to put it back.
@@ -348,13 +360,14 @@ at the bottom of the list, and you can bring it back.
 ### Sub-tasks
 
 When the plan splits a task into pieces, the task shows them as a **checklist**.
-The board shows each one as a card too, with the tag **Subtasks**. You see if it is
-not started, being worked on, waiting for you or done.
+The board shows each one as a ticket of its own too, with the name of its task
+above it. It waits in **Up next** until it starts, then goes through the steps with
+its task. You see if it is not started, being worked on, waiting for you or done.
 
 Press a sub-task to read what was said about it, and to write about it. What you
 write goes to the AI that does that piece. If it has not started yet, it reads it
-when it does. When the whole task is finished, its cards leave the board and the
-checklist stays in the task.
+when it does. When the whole task is finished, its tickets move to **Done** with
+it.
 
 ### Plans
 
@@ -427,7 +440,7 @@ it, so one can build and another can review.
 | Plan, build, review and test | Yes | Yes | Yes |
 | Chat in Orkovo | Yes | Yes | Yes |
 | Asks when it needs a yes | While it works | While it works | Skips that part, then tells you |
-| Reads your message while it works | Yes | Yes | When it is done |
+| Answers you while it works | Yes | Yes | Yes |
 | Same chat in VS Code | Yes | No | No |
 | Claude agents, and artifacts on claude.ai | Yes | No | No |
 
@@ -460,8 +473,10 @@ another AI while it works** choose who it can ask.
 
 ### When a plan runs out
 
-The bottom left shows how much of your Claude and OpenAI plan is used. Press it to
-see when each limit starts again. Google does not tell Orkovo.
+The bottom left has a line for each AI you are signed in to: Claude and OpenAI.
+It shows how much is used of the limit you are closest to, such as the one for 5
+hours or for the week. Press it to see every limit and when each starts again.
+Google does not tell Orkovo.
 
 When a plan runs out during a task, the task waits and says until when. It then
 carries on by itself from the step it was in, as long as Orkovo runs. Steps with
@@ -552,7 +567,7 @@ There you can talk to each project on its own.
 
 | Where the chat is | Read along | Send a message | Stop |
 | --- | --- | --- | --- |
-| Started in Orkovo | Yes | Yes, the AI [reads it while it works](#claude-openai-and-google) | Yes |
+| Started in Orkovo | Yes | Yes. Claude and OpenAI read it while they work, Google when it is done | Yes |
 | Working in VS Code or a terminal | Yes | With the switch on, Claude reads it at its next step | Stop it there |
 | Open there, but not working | Yes | With the switch on, Claude answers in the same chat | |
 | Finished | Yes | Carries on with the same chat | |

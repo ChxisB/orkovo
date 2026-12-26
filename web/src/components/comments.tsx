@@ -1,23 +1,43 @@
 import type { Shown } from '@/components/viewer'
 import type { About, Comment, Task } from '@/lib/api'
-import { aiOf, questionsOf, stepName, stepNow } from '@/lib/format'
+import { aiOf, questionsOf, statusOf, stepName, stepNow } from '@/lib/format'
 import { cn } from '@/lib/utils'
+
+// The runs of this step that a message can reach: for a sub-task the one that does it, and else any. The server goes by the same.
+function runsFor(task: Task, part?: string) {
+  const now = task.runs.filter((run) => run.step === task.step && run.round === task.round)
+  const own = now.filter((run) => part && run.part === part && run.status !== 'done' && !run.projectId)
+  return own.length ? own : now
+}
+/** Whether an AI has a chat to answer in, also while the task is stopped. */
+export const canAnswer = (task: Task, part?: string) => runsFor(task, part).some((run) => run.sessionId)
 
 /** When a comment that is written at this moment is read. `part` is the sub-task it is on. */
 export function whenRead(task: Task, part?: string) {
   const who = aiOf(task, task.step)
-  if (part && task.status === 'active' && stepNow(task)?.kind === 'build' && task.checklist?.some((item) => item.title === part && item.state === 'todo')) return `${who} reads it when it starts that sub-task.`
+  const started = task.runs.some((run) => run.part === part && run.sessionId)
+  if (part && !started && task.status === 'active' && stepNow(task)?.kind === 'build' && task.checklist?.some((item) => item.title === part && item.state === 'todo')) return `${who} reads it when it starts that sub-task.`
   if (task.status === 'upcoming') return `${who} reads it when the task starts.`
   if (task.status === 'done') return `${who} answers, or makes the change you ask for.`
+  if ((task.status === 'stopped' || task.status === 'failed') && canAnswer(task, part)) return `${who} answers. The work stays stopped until you say “continue”.`
   if (task.status !== 'active') return `${who} reads it when you let the task carry on.`
   if (task.heldBy) return `${who} reads it when its turn comes.`
-  if (questionsOf(task).some((run) => run.question!.kind === 'ship')) return `${who} answers, or goes back to Build first if you ask for a change.`
-  return who === 'Google' ? 'Google reads it when it is done with what it does now.' : `${who} picks it up after a few moments.`
+  const questions = questionsOf(task)
+  if (questions.some((run) => run.question!.kind === 'ship')) return `${who} answers, or goes back to Build first if you ask for a change.`
+  if (statusOf(task) === 'limit') return `${who} reads it when your plan starts again.`
+  // It waits for the person, and whoever gets this does nothing now, so there is nothing to stop.
+  if (questions.length && !runsFor(task, part).some((run) => run.status === 'running')) {
+    if (questions.some((run) => run.question!.kind === 'pause')) return `${who} answers. Say “continue” to let it go on.`
+    // A yes or no about another project comes before there is anyone to answer.
+    return questions.every((run) => run.question!.kind === 'other') ? `${who} reads it when the work goes on.` : `${who} answers you.`
+  }
+  return `${who} stops what it does and answers you. Say “continue” to let it go on.`
 }
 /** Whether it was read, and else when it will be. */
 export function reading(task: Task, item: Comment) {
   if (item.answered) return ''
-  if (item.seen) return 'Read'
+  if (item.seen) return ['active', 'stopped', 'failed'].includes(task.status) ? 'Read. The answer comes here.' : 'Read'
+  if (item.missed && (task.status === 'stopped' || task.status === 'failed')) return `Not answered. ${aiOf(task, task.step)} reads it when you say “continue”.`
   const later = task.steps.findIndex((step) => step.id === item.step) > task.steps.findIndex((step) => step.id === task.step)
   return later && task.status !== 'upcoming' ? `For ${stepName(task, item.step)}` : whenRead(task, item.part)
 }

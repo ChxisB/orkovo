@@ -7,8 +7,8 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from '@/components/ui/sidebar'
-import { useStore, withSteps, type Limit, type SpaceId } from '@/lib/api'
-import { AI, aiName, isOpen, plural, PROVIDERS, SPACE, waits, when } from '@/lib/format'
+import { useStore, withSteps, type Limit, type Provider, type SpaceId } from '@/lib/api'
+import { AI, aiName, isOpen, planLines, plural, SPACE, waits, when } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const PAGES = [
@@ -159,6 +159,7 @@ export function AppSidebar({ path, onSwap, width, onWidth }: { path: string; onS
           <SidebarMenuButton asChild isActive={path.startsWith('/settings')} className="flex-1"><a href="#/settings"><SettingsIcon />Settings</a></SidebarMenuButton>
           <Button variant="ghost" size="icon-sm" className="rounded-[9px] text-muted-foreground" title={dark ? 'Light mode' : 'Dark mode'} aria-label={dark ? 'Light mode' : 'Dark mode'} onClick={() => setTheme(dark ? 'light' : 'dark')}>{dark ? <SunIcon /> : <MoonIcon />}</Button>
         </div>
+        <p className="text-center text-xs text-muted-foreground tabular-nums">Orkovo {state.version}</p>
       </SidebarFooter>
       <Edge side="right" label="Width of the menu" min={220} max={() => Math.min(440, window.innerWidth - 560)} width={width} onWidth={onWidth} className="hidden md:block" />
     </Sidebar>
@@ -167,30 +168,46 @@ export function AppSidebar({ path, onSwap, width, onWidth }: { path: string; onS
 
 const Meter = ({ label, used, className }: { label: string; used: number; className?: string }) => <span role="meter" aria-label={label} aria-valuenow={used} aria-valuemin={0} aria-valuemax={100} className={cn('block h-1 overflow-hidden rounded-full bg-track', className)}><span className={cn('block h-full rounded-full', used >= 90 ? 'bg-tone-amber' : 'bg-muted-foreground')} style={{ width: `${Math.min(100, used)}%` }} /></span>
 
-/** How much of the plan is used, and when it starts again. Or that someone has to sign in first. */
+const limitName = (provider: Provider, limit: Limit) => `${aiName(provider)}, ${limit.name[0].toLowerCase() + limit.name.slice(1)}`
+
+/** A line for each signed-in AI that tells how much of its plan is used: the limit it is closest to. Press to see every limit. Or that someone has to sign in first. */
 function PlanMeter() {
   const { state, space } = useStore()
   const { ai, provider } = state.spaces[space]
   const account = ai[provider]
-  const most = account.limits?.reduce<Limit | undefined>((top, limit) => (!top || limit.used > top.used ? limit : top), undefined)
-  if (!account.signedIn && !account.checking) return <a href={SPACE[space].settings} className="flex min-h-8 items-center rounded-md px-2 text-[13px] text-tone-amber-fg outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">{account.installed ? `Sign in to ${aiName(provider)}` : `${AI[provider].program} not found`}</a>
-  if (!most) return null
-  const all = PROVIDERS.filter((id) => ai[id].limits?.length)
+  const signIn = !account.signedIn && !account.checking
+  const all = planLines(ai)
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button type="button" className="flex min-h-8 items-center gap-2.5 rounded-md px-2 text-[13px] outline-none hover:bg-sidebar-accent focus-visible:ring-3 focus-visible:ring-ring/50"><span>{aiName(provider)} plan</span><Meter label={`${aiName(provider)} plan used`} used={most.used} className="flex-1" /><span className="text-muted-foreground tabular-nums">{most.used}% used</span></button>
-      </PopoverTrigger>
-      <PopoverContent side="top" align="start" className="w-80 gap-4 p-4 text-[13px]">
-        {all.flatMap((id) => ai[id].limits!.map((limit) => (
-          <div key={id + limit.name} className="flex flex-col gap-1.5">
-            <div className="flex justify-between gap-3"><span className="font-medium">{aiName(id)}, {limit.name[0].toLowerCase() + limit.name.slice(1)}</span><span className="text-muted-foreground tabular-nums">{limit.used}% used</span></div>
-            <Meter label={`${aiName(id)}, ${limit.name}`} used={limit.used} className="h-[5px]" />
-            {limit.resets && <span className="text-muted-foreground">Starts again {when(limit.resets)}</span>}
-          </div>
-        )))}
-        <p className="border-t pt-3 leading-5 text-muted-foreground">When a plan runs out, your tasks wait and carry on by themselves once it starts again.</p>
-      </PopoverContent>
-    </Popover>
+    <>
+      {signIn && <a href={SPACE[space].settings} className="flex min-h-8 items-center rounded-md px-2 text-[13px] text-tone-amber-fg outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">{account.installed ? `Sign in to ${aiName(provider)}` : `${AI[provider].program} not found`}</a>}
+      {all.length > 0 && (
+        <Popover>
+          <PopoverTrigger asChild>
+            <button type="button" className="@container rounded-md px-2 py-1.5 text-left text-xs outline-none hover:bg-sidebar-accent focus-visible:ring-3 focus-visible:ring-ring/50">
+              <span className="grid grid-cols-[minmax(0,auto)_minmax(1.5rem,1fr)_auto] items-center gap-1.5">
+                {all.map(({ id, most }) => (
+                  <span key={id} className="contents">
+                    <span className="truncate">{limitName(id, most).replace('this week', 'week')}</span>
+                    <Meter label={limitName(id, most)} used={most.used} />
+                    {/* A menu that was dragged narrow has no room for the word. */}
+                    <span className="text-right text-muted-foreground tabular-nums">{most.used}%<span className="@max-[13rem]:hidden"> used</span></span>
+                  </span>
+                ))}
+              </span>
+            </button>
+          </PopoverTrigger>
+          <PopoverContent side="top" align="start" className="w-80 gap-4 p-4 text-[13px]">
+            {all.flatMap(({ id, limits }) => limits.map((limit) => (
+              <div key={id + limit.name} className="flex flex-col gap-1.5">
+                <div className="flex justify-between gap-3"><span className="font-medium">{limitName(id, limit)}</span><span className="text-muted-foreground tabular-nums">{limit.used}% used</span></div>
+                <Meter label={limitName(id, limit)} used={limit.used} className="h-[5px]" />
+                {limit.resets && <span className="text-muted-foreground">Starts again {when(limit.resets)}</span>}
+              </div>
+            )))}
+            <p className="border-t pt-3 leading-5 text-muted-foreground">When a plan runs out, your tasks wait and carry on by themselves once it starts again.</p>
+          </PopoverContent>
+        </Popover>
+      )}
+    </>
   )
 }

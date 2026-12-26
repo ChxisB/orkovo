@@ -54,8 +54,9 @@ const sizeOf = ({ size }: File) => (size < 1e6 ? `${Math.max(1, Math.round(size 
 
 /** The box to write in: on Home, in a task and in a chat. Enter sends. `left` and `right` hold the choices for this message. With a `project`, one of its files can be named.
  *  With `modes`, the message goes to Normal, to the Factory or to a test, Tab switches, and `modes` holds the choices that only one of them has.
- *  It starts on the mode chosen last, unless `start` says where this box starts. */
-export function MessageBox({ id, label, placeholder, hint, left, right, modes, start, project, focus = true, onSend }: { id: string; label: string; placeholder: string; hint?: ReactNode; left?: ReactNode; right?: ReactNode; modes?: Partial<Record<Mode, ReactNode>>; start?: Mode; project?: { id: string; name: string }; focus?: boolean; /** Gives false when it was not sent, so the text stays. */ onSend: (message: Message) => Promise<unknown> }) {
+ *  It starts on the mode chosen last, unless `start` says where this box starts.
+ *  `foot` is a line along the bottom, inside the frame. A button in it needs `type="button"`, or it sends the message. */
+export function MessageBox({ id, label, placeholder, hint, left, right, modes, start, project, foot, focus = true, onSend }: { id: string; label: string; placeholder: string; hint?: ReactNode; left?: ReactNode; right?: ReactNode; modes?: Partial<Record<Mode, ReactNode>>; start?: Mode; project?: { id: string; name: string }; foot?: ReactNode; focus?: boolean; /** Gives false when it was not sent, so the text stays. */ onSend: (message: Message) => Promise<unknown> }) {
   const [text, setText] = useState(drafts.get(id) ?? '')
   const [chosen, setChosen] = useState<Mode>(() => start ?? lastMode())
   const [picked, setPicked] = useState<Mode>() // by hand, for this message
@@ -184,6 +185,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
             <Button type="submit" size="icon-sm" aria-label="Send" title="Send (Enter)" className="rounded-full" disabled={empty || busy}>{busy ? <Spinner /> : <ArrowUpIcon />}</Button>
           </div>
         </div>
+        {foot}
       </div>
       {(hint || modes) && <p role={modes && 'status'} className="mt-2 text-center text-xs text-muted-foreground">{modes && auto ? 'Switched to Factory because you asked for work. Press Tab to change it.' : hint ?? MODES[mode][1]}</p>}
       <Viewer shown={shown} onChange={setShown} />

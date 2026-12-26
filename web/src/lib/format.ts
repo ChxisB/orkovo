@@ -1,5 +1,5 @@
 import { BookOpenIcon, BriefcaseIcon, CircleQuestionMarkIcon, CodeXmlIcon, FileTextIcon, FlagIcon, FlaskConicalIcon, HammerIcon, HouseIcon, ListIcon, NotebookPenIcon, PenLineIcon, RocketIcon, ScanEyeIcon, SearchIcon, ShieldCheckIcon, SparklesIcon, WandSparklesIcon, type LucideIcon } from 'lucide-react'
-import type { Activity, Part, Provider, Run, SpaceId, Stats, Step, Task, Work } from './api'
+import type { Activity, AiAccount, Part, Provider, Run, SpaceId, Stats, Step, Task, Work } from './api'
 
 export const SPACE: Record<SpaceId, { name: string; icon: LucideIcon; settings: string }> = {
   work: { name: 'Work', icon: BriefcaseIcon, settings: '#/settings/work' },
@@ -15,6 +15,14 @@ export const AI: Record<Provider, { name: string; program: string; get: string; 
 }
 export const PROVIDERS = Object.keys(AI) as Provider[]
 export const aiName = (provider: Provider = 'claude') => AI[provider].name
+
+/** For the menu: each signed-in AI that tells how much of its plan is used, with every limit and the one it is closest to. */
+export const planLines = (ai: Record<Provider, AiAccount>) =>
+  // One that was signed out still has its old figures, so those are left out.
+  PROVIDERS.filter((id) => (ai[id].signedIn || ai[id].checking) && ai[id].limits?.length).map((id) => {
+    const limits = ai[id].limits!
+    return { id, limits, most: limits.reduce((top, limit) => (limit.used > top.used ? limit : top)) }
+  })
 
 export const WORK: Record<Work, { name: string; about: string; icon: LucideIcon }> = {
   code: { name: 'Code', about: 'App, website or API', icon: CodeXmlIcon },
@@ -107,10 +115,17 @@ export const PART: Record<Part['state'], { label: string; tone: Tone }> = {
   failed: { label: 'Needs a look', tone: 'red' },
   done: { label: 'Done', tone: 'green' },
 }
-/** The sub-tasks of open tasks, for the board. One is where its task is, and moves to Done when it is done. */
+/**
+ * The sub-tasks of tasks that have started, for the board. Each is a ticket of its own. It waits in Up next until it starts,
+ * then goes through the steps with its task, and reaches Done with it.
+ */
 export const boardParts = (tasks: Task[]) =>
-  tasks.filter((task) => ['active', 'stopped', 'failed'].includes(task.status))
-    .flatMap((task) => (task.checklist ?? []).map((part) => ({ task, part, column: part.state === 'done' ? 'Done' : (stepNow(task)?.name ?? 'Other steps') })))
+  tasks.filter((task) => !['upcoming', 'dismissed'].includes(task.status)).flatMap((task) => (task.checklist ?? []).map((part) => {
+    // One that was held has started already, so it does not go back to Up next.
+    const held = part.state === 'todo' && task.runs.some((run) => run.part === part.title && run.round === task.round && run.startedAt)
+    const column = task.status === 'done' ? 'Done' : part.state === 'todo' && !held ? 'Up next' : (stepNow(task)?.name ?? 'Other steps')
+    return { task, part, held, column }
+  }))
 export const stepName = (task: Task, id: string) => task.steps.find((step) => step.id === id)?.name ?? id
 
 export type StepState = 'done' | 'now' | 'answer' | 'failed' | 'later'

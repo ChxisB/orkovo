@@ -73,6 +73,7 @@ assert.equal(HOME, process.env.ORKOVO_HOME, 'the tests must never use the real f
 const store = await import('./store.mjs')
 const { taskStats } = await import('./stats.mjs')
 const { createFactory, CHOICE, checklistOf, fences, rulePath } = await import('./factory.mjs')
+const { TALK } = await import('./prompts.mjs')
 const { toAsk } = await import('./next.mjs')
 const { fakeJira } = await import('./fake-jira.mjs')
 const { fromCron, nextRun } = await import('./schedules.mjs')
@@ -138,6 +139,7 @@ function setup(factory = {}, { repo = false, more = [], plans } = {}) {
   store.saveConfig(config)
   const calls = []
   const told = []
+  const chats = { late: false } // with `late`, a chat starts when the test says so
   const engine = createFactory({
     changed() {},
     notify: (title) => told.push(title),
@@ -151,12 +153,13 @@ function setup(factory = {}, { repo = false, more = [], plans } = {}) {
         call.fail = async (message, limit) => (reject(Object.assign(new Error(message), { limit })), await settled())
       })
       calls.push(call)
-      options.onSession('s')
+      call.started = () => options.onSession('s')
+      if (!chats.late) call.started()
       return { done, stop: () => ((call.stopped = true), call.fail('killed')), say: (text) => Boolean(call.said.push(text)) }
     },
   })
   const task = (title) => store.listTasks().find((item) => !title || item.title === title)
-  return { engine, calls, task, told, waiting: (title) => task(title).runs.find((run) => run.status === 'waiting') }
+  return { engine, calls, task, told, chats, waiting: (title) => task(title).runs.find((run) => run.status === 'waiting') }
 }
 
 test('a project follows the factory of its side until it sets a step, and can go back', () => {
@@ -655,40 +658,463 @@ test('a program from npm on Windows is started without a shell', async () => {
   assert.deepEqual(behind('/usr/bin/agy'), ['/usr/bin/agy'])
 })
 
-test('a comment reaches Claude while it works, and the answer is on the task before the step ends', async () => {
-  const { engine, calls, task } = setup({ steps: [step('build'), step('review', { back: 'build', max: 3 })] })
+test('a question stops the step, is answered and waits, until "continue" resumes the same chat', async () => {
+  const { engine, calls, task, told, waiting } = setup({ steps: [step('build'), step('review', { back: 'build', max: 3 })] })
   engine.add({ projectId: 'p', title: 'Talk', start: true })
   await settled()
   assert.throws(() => engine.comment(task().id, { text: '  ' }), /Write a comment/)
-  engine.comment(task().id, { text: 'Make it blue' })
+  engine.comment(task().id, { text: 'Why blue?' })
   engine.comment(task().id, { text: 'Look at the names too', step: 'review' })
+  await until(() => calls.length === 2)
+  const [work, talk] = calls
+  assert.deepEqual([work.stopped, work.said.length], [true, 0])
+  assert.deepEqual([talk.resume, talk.effort, talk.permissionMode, talk.tools, talk.quick, talk.onAsk], ['s', 'low', 'dontAsk', 'Read,Grep,Glob', true, undefined])
+  assert.deepEqual(talk.schema, TALK)
+  assert.ok(['Edit', 'Write', 'NotebookEdit', 'Agent', 'AskUserQuestion', `Read(/${rulePath(HOME)}/server.json)`].every((rule) => talk.deny.includes(rule)), 'it only reads')
+  assert.match(talk.prompt, /Answer them now[^]*When in doubt[^]*# Comments on this task\nThe person: Why blue\?$/, 'the one for Review waits')
+  assert.deepEqual([task().runs[0].status, engine.activity(task().runs[0].id), task().comments[0].seen], ['running', 'Answering you', true])
+
+  await talk.reply({ summary: 'It is the brand colour.', next: 'wait' })
+  assert.deepEqual(waiting().question, { kind: 'pause', text: 'Paused. Carry on with the current plan?', options: [CHOICE.continue], all: true })
+  assert.deepEqual(task().comments.map((item) => [item.from, item.text, Boolean(item.answered)]), [[undefined, 'Why blue?', true], [undefined, 'Look at the names too', false], ['claude', 'It is the brand colour.', false]])
+  assert.deepEqual([task().status, told.at(-1), calls.length], ['active', 'Your answer is needed', 2], 'nothing goes on by itself')
+  engine.recover()
+  assert.equal(waiting().question.kind, 'pause', 'also after a restart')
+
+  // Another question goes to the same chat, and it waits again.
+  engine.comment(task().id, { text: 'And green?' })
+  await until(() => calls.length === 3)
+  assert.deepEqual([calls[2].resume, calls[2].schema, waiting()], ['s', TALK, undefined])
+  assert.match(calls[2].prompt, /The person: And green\?$/)
+  await calls[2].reply({ summary: 'It is not.', next: 'wait' })
+  assert.equal(waiting().question.kind, 'pause')
+
+  engine.comment(task().id, { text: 'OK, please continue with the current plan.' })
   await settled()
-  assert.equal(calls[0].said.length, 1)
-  assert.match(calls[0].said[0], /starts with "Reply:"[^]*The person: Make it blue$/, 'the one for Review waits')
-  calls[0].onActivity('Reply: Sure, blue it is.', 'Reply: Sure, blue it is.\n\nI use the token.')
-  calls[0].onActivity('Reply: Once more', 'Reply: Once more')
-  assert.equal(engine.activity(task().runs[0].id), 'Once more')
-  assert.deepEqual(task().comments.map((item) => [item.from, item.step, item.text]), [[undefined, '', 'Make it blue'], [undefined, 'review', 'Look at the names too'], ['claude', 'build', 'Sure, blue it is.\n\nI use the token.']])
-  await calls[0].reply({ status: 'done' })
-  assert.match(calls[1].prompt, /return "problem" with what they want[^]*The person: Make it blue\n\nThe person: Look at the names too\n\nClaude: Sure/)
+  assert.deepEqual([calls.length, calls[3].resume, calls[3].schema.properties.next, waiting()], [4, 's', undefined, undefined])
+  assert.match(calls[3].prompt, /^The person says to carry on\./)
+  assert.doesNotMatch(calls[3].prompt, /# Comments/)
+  assert.equal(task().runs[0].answers.length, 0, 'it is a comment, in its place in the story')
+  await calls[3].reply({ status: 'done' })
+  assert.match(calls[4].prompt, /return "problem" with what they want[^]*Look at the names too/)
   // A comment is no reason to go round for ever: once Claude has read it, the task can end.
-  await calls[1].reply({ status: 'done' })
+  await calls[4].reply({ status: 'done' })
   assert.equal(task().status, 'done')
 })
 
-test('a comment while a question waits goes to the same session, and the question comes back', async () => {
+test('an instruction is answered and the work goes on by itself, also from the button of a pause', async () => {
+  const { engine, calls, task, waiting } = setup({ steps: [step('build')] })
+  engine.add({ projectId: 'p', title: 'Steer', start: true })
+  await settled()
+  engine.comment(task().id, { text: 'Make it blue' })
+  await until(() => calls.length === 2)
+  await calls[1].reply({ summary: 'Blue it is.', next: 'carry on' })
+  assert.deepEqual([calls.length, calls[2].resume, waiting(), task().comments.at(-1).text], [3, 's', undefined, 'Blue it is.'])
+  assert.match(calls[2].prompt, /^That was your answer to the person\./)
+  assert.match(calls[2].schema.properties.reply.description, /still waits/)
+
+  engine.comment(task().id, { text: 'Is it done?' })
+  await until(() => calls.length === 4)
+  await calls[3].reply({ summary: 'Half.', next: 'wait' })
+  // Words of their own are a comment like any other.
+  engine.answer(task().id, waiting().id, 'Then make it red')
+  await until(() => calls.length === 5)
+  assert.match(calls[4].prompt, /Then make it red$/)
+  await calls[4].reply({ summary: 'Red.', next: 'wait' })
+  engine.answer(task().id, waiting().id, CHOICE.continue)
+  await settled()
+  assert.match(calls[5].prompt, /^The person says to carry on\./)
+  assert.deepEqual([task().comments.at(-1).text, task().runs[0].answers.length], [CHOICE.continue, 0])
+  await calls[5].reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+})
+
+test('a question holds all sub-tasks of a step, an instruction is only passed on to them', async () => {
+  const { engine, calls, task, waiting } = setup({ approvePlan: false, steps: [step('plan'), step('build')] })
+  engine.add({ projectId: 'p', title: 'Search', start: true })
+  await settled()
+  await calls[0].reply({ status: 'done', subtasks: [{ title: 'API', details: '' }, { title: 'Page', details: '' }] })
+  engine.comment(task().id, { text: 'Why two parts?' })
+  await until(() => calls.length === 4)
+  assert.deepEqual([calls[1].stopped, calls[2].stopped], [true, false], 'one answers, the other works on until it is clear')
+  await calls[3].reply({ summary: 'So they run at once.', next: 'wait' })
+  assert.deepEqual([calls[2].stopped, calls.length, ...task().runs.slice(1).map((run) => run.status)], [true, 4, 'waiting', 'queued'])
+  engine.comment(task().id, { text: 'continue' })
+  await settled()
+  assert.equal(calls.length, 6)
+  assert.match(calls[4].prompt, /^The person says to carry on\./)
+  assert.match(calls[5].prompt, /^You were interrupted[^]*Write no reply[^]*The person: Why two parts\?\n\nClaude: So they run at once\./)
+  assert.equal(calls[5].resume, 's')
+
+  engine.comment(task().id, { text: 'Use blue' })
+  await until(() => calls.length === 7)
+  await calls[6].reply({ summary: 'Blue.', next: 'carry on' })
+  assert.deepEqual([calls[5].stopped, calls[5].said.length, calls.length], [false, 1, 8])
+  assert.match(calls[5].said[0], /Write no reply[^]*The person: Use blue\n\nClaude: Blue\.$/)
+  await calls[5].reply({ status: 'done' })
+  await calls[7].reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+})
+
+test('a question while the plan waits puts it back, a change writes a new plan, and "continue" builds', async () => {
   const { engine, calls, task, waiting } = setup({ approvePlan: true, steps: [step('plan'), step('build')] })
   engine.add({ projectId: 'p', title: 'Ask', start: true })
   await settled()
   await calls[0].reply({ status: 'done', plan: 'Use files' })
-  assert.equal(waiting().question.kind, 'plan')
+  const asked = waiting().question
+  assert.equal(asked.kind, 'plan')
+  engine.comment(task().id, { text: 'Why files?' })
+  await until(() => calls.length === 2)
+  assert.deepEqual([waiting(), calls[1].resume, calls[1].schema], [undefined, 's', TALK])
+  assert.match(calls[1].prompt, /The person: Why files\?$/)
+  await calls[1].reply({ summary: 'They are simple.', next: 'wait' })
+  assert.deepEqual([waiting().question, task().plan], [{ ...asked, all: true }, 'Use files'])
+
   engine.comment(task().id, { text: 'Use a database' })
-  await settled()
-  assert.equal(waiting(), undefined)
-  assert.equal(calls[1].resume, 's')
-  assert.match(calls[1].prompt, /wrote a comment[^]*The person: Use a database$/)
-  await calls[1].reply({ status: 'done', plan: 'Use a database' })
+  await until(() => calls.length === 3)
+  await calls[2].reply({ summary: 'I will plan that.', next: 'carry on' })
+  assert.match(calls[3].prompt, /^The person did not answer your question yet/)
+  await calls[3].reply({ status: 'done', plan: 'Use a database' })
   assert.deepEqual([waiting().question.kind, task().plan], ['plan', 'Use a database'])
+  engine.comment(task().id, { text: 'Go ahead' })
+  await settled()
+  assert.deepEqual([task().step, task().runs[0].answers.at(-1).answer, calls.length], ['build', CHOICE.build, 5])
+  await calls[4].reply({ status: 'done' })
+
+  // Said while it is still answering, it counts when the answer is there.
+  engine.add({ projectId: 'p', title: 'Second', start: true })
+  await until(() => calls.length === 6)
+  await calls[5].reply({ status: 'done', plan: 'Use files' })
+  engine.comment(task('Second').id, { text: 'Why?' })
+  engine.comment(task('Second').id, { text: 'continue' })
+  await until(() => calls.length === 7)
+  await calls[6].reply({ summary: 'Simple.', next: 'wait' })
+  await until(() => calls.length === 8)
+  assert.deepEqual([task('Second').step, task('Second').runs[0].answers.at(-1).answer], ['build', CHOICE.build])
+  await calls[7].reply({ status: 'done' })
+})
+
+test('a message during a permission question is answered, and the question is dropped', async () => {
+  const { engine, calls, task, waiting } = setup({ steps: [step('build')], permissions: 'manual' })
+  engine.add({ projectId: 'p', title: 'Careful', start: true })
+  await settled()
+  const allowed = calls[0].onAsk({ tool_name: 'Bash', input: { command: 'rm -rf old' } })
+  await settled()
+  assert.equal(waiting().question.kind, 'permission')
+  engine.comment(task().id, { text: 'Why delete it?' })
+  await until(() => calls.length === 2)
+  assert.deepEqual([calls[0].stopped, waiting(), await allowed, task().runs[0].status], [true, undefined, false, 'running'])
+  await calls[1].reply({ summary: 'It is old.', next: 'wait' })
+  assert.equal(waiting().question.kind, 'pause')
+  engine.stop(task().id)
+})
+
+test('when answering fails, the work goes on with the comment', async () => {
+  const { engine, calls, task, waiting } = setup({ steps: [step('build')] })
+  engine.add({ projectId: 'p', title: 'Offline', start: true })
+  await settled()
+  engine.comment(task().id, { text: 'Make it blue' })
+  await until(() => calls.length === 2)
+  await calls[1].fail('no network')
+  assert.equal(calls.length, 3)
+  assert.match(calls[2].prompt, /^You were interrupted[^]*starts with "Reply:"[^]*The person: Make it blue$/)
+  calls[2].onActivity('Reply: Sure.', 'Reply: Sure.')
+  assert.deepEqual([task().comments.at(-1).text, task().comments[0].answered], ['Sure.', true])
+
+  // Kept waiting by the person, it stays that way, and says why there is no answer.
+  engine.comment(task().id, { text: 'Why?' })
+  await until(() => calls.length === 4)
+  await calls[3].reply({ summary: 'Because.', next: 'wait' })
+  engine.comment(task().id, { text: 'But why?' })
+  await until(() => calls.length === 5)
+  await calls[4].fail('no network')
+  assert.match(waiting().question.text, /^That could not be answered: no network\. Paused\./)
+  // Also when the plan has run out: it does not go on by itself after the reset.
+  engine.comment(task().id, { text: 'Still there?' })
+  await until(() => calls.length === 6)
+  await calls[5].fail('You have hit your limit', new Date(Date.now() + 3_600_000).toISOString())
+  assert.deepEqual([task().runs[0].status, task().runs[0].limit], ['waiting', undefined])
+  assert.match(waiting().question.text, /^That could not be answered: You have hit your limit\. Paused\./)
+  engine.comment(task().id, { text: 'resume' })
+  await settled()
+  assert.match(calls[6].prompt, /^The person says to carry on\.[^]*But why\?[^]*Still there\?$/)
+
+  // Without any use left on the plan, it all carries on after the reset.
+  engine.comment(task().id, { text: 'Hello?' })
+  await until(() => calls.length === 8)
+  await calls[7].fail('You have hit your limit', new Date(Date.now() + 3_600_000).toISOString())
+  assert.deepEqual([task().status, task().runs[0].status, Boolean(task().runs[0].limit), calls.length], ['active', 'queued', true, 8])
+  engine.start(task().id)
+  await settled()
+  assert.match(calls[8].prompt, /^You were interrupted[^]*Hello\?$/)
+  await calls[8].reply({ status: 'done', reply: 'Here.' })
+  assert.deepEqual([task().status, task().comments.at(-1).text], ['done', 'Here.'])
+  store.save('resting', {})
+})
+
+test('"continue" while the work just runs does not stop it', async () => {
+  const { engine, calls, task } = setup({ steps: [step('build')] })
+  engine.add({ projectId: 'p', title: 'Busy', start: true })
+  await settled()
+  const words = ['continue', 'Carry on', 'go on!', 'Resume the build', 'ok, proceed with the current plan', 'Yes, please go ahead.']
+  for (const text of words) engine.comment(task().id, { text })
+  await settled()
+  assert.deepEqual([calls.length, calls[0].stopped, calls[0].said.length], [1, false, 0])
+  assert.deepEqual(task().comments.map((item) => [item.text, item.seen, item.answered]), words.map((text) => [text, true, true]))
+  // With anything more in it, it is a message.
+  engine.comment(task().id, { text: 'Continue, but in blue' })
+  await until(() => calls.length === 2)
+  assert.ok(calls[0].stopped)
+  await calls[1].reply({ summary: 'Blue.', next: 'carry on' })
+  await calls[2].reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+})
+
+test('a stopped task is answered, and stays stopped until "continue"', async () => {
+  const { engine, calls, task, waiting } = setup({ steps: [step('build')] })
+  engine.add({ projectId: 'p', title: 'Halt', start: true })
+  await settled()
+  engine.stop(task().id)
+  await settled()
+  engine.comment(task().id, { text: 'What did you change?' })
+  await until(() => calls.length === 2)
+  assert.deepEqual([calls[1].resume, calls[1].schema, task().status, task().runs[0].status], ['s', TALK, 'stopped', 'stopped'])
+  await calls[1].reply({ summary: 'Nothing yet.', next: 'carry on' })
+  assert.deepEqual([calls.length, task().status, task().runs[0].status, waiting(), task().comments.at(-1).text], [2, 'stopped', 'stopped', undefined, 'Nothing yet.'])
+  engine.comment(task().id, { text: 'continue' })
+  await settled()
+  assert.equal(task().status, 'active')
+  assert.match(calls[2].prompt, /^That was your answer to the person\./)
+
+  // Stopped while it answers: that is a stop like any other.
+  engine.comment(task().id, { text: 'How far?' })
+  await until(() => calls.length === 4)
+  engine.stop(task().id)
+  await settled()
+  assert.deepEqual([calls[3].stopped, task().status, task().runs[0].status], [true, 'stopped', 'stopped'])
+
+  // An answer that fails is asked for again when the task carries on.
+  engine.comment(task().id, { text: 'Are you there?' })
+  await until(() => calls.length === 5)
+  await calls[4].fail('no network')
+  assert.deepEqual([task().comments.at(-2).seen, task().comments.at(-2).missed, task().status], [undefined, true, 'stopped'])
+  assert.match(task().comments.at(-1).text, /^That could not be answered: no network\. Your message is kept/)
+  assert.equal(task().comments.at(-1).from, 'claude')
+
+  // Carried on while it still answers: only the answer is added.
+  engine.comment(task().id, { text: 'Hello?' })
+  await until(() => calls.length === 6)
+  engine.start(task().id)
+  await settled()
+  assert.equal(calls.length, 6, 'it starts when the answer is there')
+  await calls[5].reply({ summary: 'Yes.', next: 'wait' })
+  assert.deepEqual([calls.length, calls[6].resume, waiting(), task().comments.at(-1).text], [7, 's', undefined, 'Yes.'])
+
+  // A pause that was stopped goes on with "continue" too.
+  engine.comment(task().id, { text: 'Why?' })
+  await until(() => calls.length === 8)
+  await calls[7].reply({ summary: 'Because.', next: 'wait' })
+  engine.stop(task().id)
+  engine.comment(task().id, { text: 'continue' })
+  await settled()
+  assert.deepEqual([task().status, waiting(), calls.length], ['active', undefined, 9])
+  await calls[8].reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+})
+
+test('a comment is answered by Google too, which takes no message while it works', async () => {
+  const { engine, calls, task } = setup({ steps: [step('build', { provider: 'google' })] })
+  engine.add({ projectId: 'p', title: 'Other', start: true })
+  await until(() => calls.length)
+  calls[0].said.push = () => 0
+  // Its program does not fail when it is stopped. What it gave back by then is not a result.
+  calls[0].fail = () => calls[0].reply({ status: 'done' })
+  engine.comment(task().id, { text: 'What now?' })
+  await until(() => calls.length === 2)
+  const [, talk] = calls
+  assert.deepEqual([task().runs[0].status, talk.provider, talk.resume, talk.tools, Array.isArray(talk.closed), typeof talk.record], ['running', 'google', 's', undefined, true, 'function'])
+  await talk.reply({ summary: 'The tests.', next: 'carry on' })
+  assert.deepEqual([task().comments.at(-1).from, calls.length], ['google', 3])
+  await calls[2].reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+})
+
+test('what is said about all of the work reaches every sub-task, also one that can not hear it now', async () => {
+  const { engine, calls, task, waiting } = setup({ approvePlan: false, maxSubagents: 4, steps: [step('plan'), step('build')] })
+  engine.add({ projectId: 'p', title: 'Theme', start: true })
+  await settled()
+  await calls[0].reply({ status: 'done', subtasks: ['API', 'Page', 'Menu', 'Help'].map((title) => ({ title, details: '' })) })
+  const [, , page, menu, help] = calls
+  page.said.push = () => 0 // as Google, which takes no message while it works
+  await menu.reply({ status: 'question', question: 'Which menu?', options: ['Top'] })
+  await help.fail('You have hit your limit', new Date(Date.now() + 3_600_000).toISOString())
+
+  engine.comment(task().id, { text: 'Use blue' })
+  await until(() => calls.length === 6)
+  await calls[5].reply({ summary: 'Blue it is.', next: 'carry on' })
+  assert.equal(page.stopped, true)
+  engine.answer(task().id, waiting().id, 'Top')
+  engine.start(task().id) // the plan has room again
+  await until(() => calls.length === 10)
+  const told = calls.slice(6).map((call) => call.prompt)
+  assert.equal(told.filter((prompt) => /The person: Use blue\n\nClaude: Blue it is\./.test(prompt)).length, 3, 'all that did not answer it')
+  assert.ok(told.some((prompt) => /^My answer to "Which menu\?": Top[^]*Use blue/.test(prompt)))
+  assert.ok(told.some((prompt) => /^That was your answer to the person\./.test(prompt)))
+  for (const call of calls.slice(6)) await call.reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+  store.save('resting', {})
+})
+
+test('carried on while it answers, the sub-tasks that went on without the message still hear it', async () => {
+  const { engine, calls, task, waiting } = setup({ approvePlan: false, maxSubagents: 4, steps: [step('plan'), step('build')] })
+  engine.add({ projectId: 'p', title: 'Early', start: true })
+  await settled()
+  await calls[0].reply({ status: 'done', subtasks: ['API', 'Page', 'Menu', 'Help'].map((title) => ({ title, details: '' })) })
+  await calls[3].reply({ status: 'question', question: 'Which menu?', options: ['Top'] })
+  engine.stop(task().id)
+  await settled()
+  engine.comment(task().id, { text: 'Use blue' })
+  await until(() => calls.length === 6)
+  engine.comment(task().id, { text: 'continue' })
+  await until(() => calls.length === 8)
+  const [talk, api, page] = calls.slice(5)
+  assert.doesNotMatch(api.prompt + page.prompt, /Use blue/, 'the answer is not there yet')
+  page.said.push = () => 0 // as Google, which takes no message while it works
+
+  await talk.reply({ summary: 'Blue it is.', next: 'carry on' })
+  await until(() => calls.length === 10)
+  assert.deepEqual([api.stopped, api.said.length, page.stopped], [false, 1, true])
+  assert.match(api.said[0], /Write no reply[^]*The person: Use blue[^]*Claude: Blue it is\./)
+  assert.equal(calls.slice(8).filter((call) => /^You were interrupted[^]*The person: Use blue[^]*Claude: Blue it is\./.test(call.prompt)).length, 1, 'Page goes on with it')
+  engine.answer(task().id, waiting().id, 'Top')
+  await until(() => calls.length === 11)
+  assert.match(calls[10].prompt, /^My answer to "Which menu\?": Top[^]*The person: Use blue[^]*Claude: Blue it is\./)
+  for (const call of [api, ...calls.slice(8)]) await call.reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+})
+
+test('a sub-task that answers its own message hears what was said about all of the work too', async () => {
+  const { engine, calls, task } = setup({ approvePlan: false, steps: [step('plan'), step('build')] })
+  engine.add({ projectId: 'p', title: 'Both', start: true })
+  await settled()
+  await calls[0].reply({ status: 'done', subtasks: [{ title: 'API', details: '' }, { title: 'Page', details: '' }] })
+  engine.comment(task().id, { text: 'Use blue' })
+  engine.comment(task().id, { text: 'Cache it', part: 'Page' })
+  await until(() => calls.length === 5)
+  const [all, own] = calls.slice(3)
+  assert.match(all.prompt, /The person: Use blue$/)
+  assert.match(own.prompt, /\(On the sub-task "Page"\) Cache it$/)
+
+  await all.reply({ summary: 'Blue it is.', next: 'carry on' })
+  await own.reply({ summary: 'It will be cached.', next: 'carry on' })
+  assert.equal(calls.length, 7)
+  assert.match(calls[6].prompt, /^That was your answer to the person\.[^]*Write no reply[^]*The person: Use blue[^]*Claude: Blue it is\./)
+  await calls[5].reply({ status: 'done' })
+  await calls[6].reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+})
+
+test('an instruction that a sub-task took, but did not read yet, is told again after it is stopped', async () => {
+  const { engine, calls, task, chats } = setup({ approvePlan: false, steps: [step('plan'), step('build')] })
+  engine.add({ projectId: 'p', title: 'Unread', start: true })
+  await settled()
+  await calls[0].reply({ status: 'done', subtasks: [{ title: 'API', details: '' }, { title: 'Page', details: '' }] })
+  engine.comment(task().id, { text: 'Use blue' })
+  await until(() => calls.length === 4)
+  await calls[3].reply({ summary: 'Blue.', next: 'carry on' })
+  assert.deepEqual([calls[2].stopped, calls[2].said.length, calls.length], [false, 1, 5], 'Page takes it while it works')
+
+  // A question stops it.
+  engine.comment(task().id, { text: 'Why?' })
+  await until(() => calls.length === 6)
+  await calls[5].reply({ summary: 'Because.', next: 'wait' })
+  assert.equal(calls[2].stopped, true)
+  chats.late = true
+  engine.comment(task().id, { text: 'continue' })
+  await settled()
+  assert.match(calls[7].prompt, /^You were interrupted[^]*The person: Use blue\n\nClaude: Blue\./)
+
+  // So does Stop, also for what it took before its chat had started.
+  engine.comment(task().id, { text: 'Make it bold' })
+  await until(() => calls.length === 9)
+  await calls[8].reply({ summary: 'Bold.', next: 'carry on' })
+  assert.deepEqual([calls[7].stopped, calls[7].said.length], [false, 1])
+  calls[7].started()
+  chats.late = false
+  engine.stop(task().id)
+  await settled()
+  engine.comment(task().id, { text: 'continue' })
+  await settled()
+  assert.match(calls[11].prompt, /^You were interrupted[^]*The person: Make it bold\n\nClaude: Bold\./)
+  await calls[10].reply({ status: 'done' })
+  await calls[11].reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+})
+
+test('an answer that the chat did not get yet is not lost when a message stops it', async () => {
+  const { engine, calls, task, chats, waiting } = setup({ steps: [step('build')] })
+  engine.add({ projectId: 'p', title: 'Quick', start: true })
+  await settled()
+  await calls[0].reply({ status: 'question', question: 'Which colour?', options: ['Blue'] })
+  chats.late = true
+  engine.answer(task().id, waiting().id, 'Blue')
+  await until(() => calls.length === 2)
+  engine.comment(task().id, { text: 'And bold' })
+  await until(() => calls.length === 3)
+  await calls[2].reply({ summary: 'Bold too.', next: 'carry on' })
+  assert.match(calls[3].prompt, /^My answer to "Which colour\?": Blue\n\nThat was your answer to the person\./)
+  assert.ok(task().runs[0].next, 'kept until the chat has started')
+  calls[3].started()
+  assert.equal(task().runs[0].next, undefined)
+  await calls[3].reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+})
+
+test('a stopped task that could not be answered says so, and "continue" goes on without another pause', async () => {
+  const { engine, calls, task, waiting } = setup({ steps: [step('build')] })
+  engine.add({ projectId: 'p', title: 'Empty', start: true })
+  await settled()
+  engine.stop(task().id)
+  await settled()
+  engine.comment(task().id, { text: 'Why?' })
+  await until(() => calls.length === 2)
+  await calls[1].fail('You have hit your limit', true)
+  assert.match(task().comments.at(-1).text, /^That could not be answered: Your Claude plan has run out for now\./)
+  assert.deepEqual([task().comments[0].missed, task().comments[0].seen, task().status, calls.length], [true, undefined, 'stopped', 2])
+
+  engine.comment(task().id, { text: 'continue' })
+  await settled()
+  assert.deepEqual([calls.length, calls[2].schema.properties.next, waiting()], [3, undefined, undefined], 'it works, and does not answer first')
+  assert.match(calls[2].prompt, /The person: Why\?/)
+  await calls[2].reply({ status: 'done', reply: 'Because.' })
+  assert.deepEqual([task().status, task().comments[0].answered], ['done', true])
+
+  // Orkovo closed while it answered: nothing answers it now.
+  engine.add({ projectId: 'p', title: 'Closed', start: true })
+  await until(() => calls.length === 4)
+  engine.stop(task('Closed').id)
+  await settled()
+  engine.comment(task('Closed').id, { text: 'Where are you?' })
+  await until(() => calls.length === 5)
+  engine.recover()
+  assert.deepEqual([task('Closed').comments[0].missed, task('Closed').comments[0].seen], [true, undefined])
+  await calls[4].fail('closed') // ends it here, as closing would have
+})
+
+test('a task that is removed while its AI answers gives its place back', async () => {
+  const { engine, calls, task } = setup({ steps: [step('build')], maxSubagents: 1 })
+  engine.add({ projectId: 'p', title: 'Gone', start: true })
+  await settled()
+  engine.add({ projectId: 'p', title: 'Next', start: true })
+  engine.comment(task('Gone').id, { text: 'Why?' })
+  await until(() => calls.length === 2)
+  assert.equal(engine.busyIn('p'), 1, 'the answer holds the only place')
+
+  engine.remove(task('Gone').id)
+  await until(() => calls.length === 3)
+  assert.deepEqual([task('Gone'), calls[1].stopped, calls[2].resume, engine.busyIn('p')], [undefined, true, undefined, 1])
+  await calls[2].reply({ status: 'done' })
+  assert.deepEqual([task('Next').status, engine.busyIn('p'), calls.length], ['done', 0, 3])
 })
 
 test('a comment is never lost: before the start, at the very end and after it', async () => {
@@ -700,11 +1126,8 @@ test('a comment is never lost: before the start, at the very end and after it', 
   engine.start(id)
   await until(() => calls.length === 1)
   assert.match(calls[0].prompt, /# Comments on this task\nThe person: First of all/)
-  // Claude is closing already, so it takes no more messages.
-  calls[0].said.push = () => 0
+  // The step ends before this is picked up.
   engine.comment(id, { text: 'One more thing' })
-  await settled()
-  assert.equal(task().comments[1].seen, undefined)
   await calls[0].reply({ status: 'done' })
   await until(() => calls.length === 2)
   assert.deepEqual([task().step, task().round], ['build', 1], 'instead of the question what to do with the changes, or after it')
@@ -737,20 +1160,23 @@ test('the plan shows as a checklist, and a comment on a sub-task goes to who doe
 
   engine.comment(task().id, { text: 'Page it', part: 'Page' })
   engine.comment(task().id, { text: 'Cache it', part: 'API', step: 'review' })
-  await settled()
-  assert.deepEqual([calls[1].said.length, calls[2].said.length], [1, 0], 'only to who does that one')
-  assert.match(calls[1].said[0], /you do not agree[^]*The person: \(On the sub-task "API"\) Cache it$/)
-  assert.doesNotMatch(calls[1].said[0], /Page it/, 'one for a sub-task that still has to start waits')
-  calls[1].onActivity('Reply: I do not agree, a cache goes stale.', 'Reply: I do not agree, a cache goes stale.')
+  await until(() => calls.length === 4)
+  assert.deepEqual([calls[1].stopped, calls[2].stopped], [true, false], 'only who does that one')
+  assert.match(calls[3].prompt, /you do not agree[^]*The person: \(On the sub-task "API"\) Cache it$/)
+  assert.doesNotMatch(calls[3].prompt, /Page it/, 'one for a sub-task that still has to start waits')
+  await calls[3].reply({ summary: 'I do not agree, a cache goes stale.', next: 'wait' })
+  assert.deepEqual([waiting().part, waiting().question.all, calls[2].stopped, calls[2].said.length], ['API', undefined, false, 0])
   assert.deepEqual(task().comments.map((item) => [item.from, item.part, item.step, Boolean(item.seen), Boolean(item.answered)]), [[undefined, 'Page', '', false, false], [undefined, 'API', '', true, true], ['claude', 'API', 'build', false, false]])
+  engine.answer(task().id, waiting().id, CHOICE.continue)
+  await settled()
 
-  await calls[1].reply({ status: 'done' })
-  assert.match(calls[3].prompt, /\(On the sub-task "Page"\) Page it[^]*# Your piece\nPage/)
-  calls[3].onActivity('Reply: Sure.', 'Reply: Sure.')
+  await calls[4].reply({ status: 'done' })
+  assert.match(calls[5].prompt, /\(On the sub-task "Page"\) Page it[^]*# Your piece\nPage/)
+  calls[5].onActivity('Reply: Sure.', 'Reply: Sure.')
   assert.deepEqual([task().comments.at(-1).part, task().comments[0].answered], ['Page', true])
   await calls[2].reply({ status: 'done' })
-  await calls[3].reply({ status: 'done' })
-  assert.deepEqual(list(), [['API', 'done', 2], ['API (2)', 'done', 0], ['Page', 'done', 2]])
+  await calls[5].reply({ status: 'done' })
+  assert.deepEqual(list(), [['API', 'done', 3], ['API (2)', 'done', 0], ['Page', 'done', 2]])
 })
 
 test('a checklist reads older tasks by name, and starts over with a new plan', () => {
@@ -2467,28 +2893,31 @@ test('Google does a step, and tells what it had to skip', async () => {
   await waits.done
 })
 
-test('a step can be done by OpenAI, and answers a comment in its result', async () => {
+test('a step can be done by OpenAI, and answers a comment', async () => {
   const { calls, engine } = setup({ steps: [step('plan'), step('build', { provider: 'openai', model: 'gpt-6-luna' }), step('review', { provider: 'google' })], approvePlan: false })
   const { id } = engine.add({ projectId: 'p', title: 'Mixed', start: true })
   await until(() => calls.length === 1)
-  assert.deepEqual([calls[0].provider, /reply/.test(JSON.stringify(calls[0].schema)), calls[0].record], ['claude', false, undefined])
+  assert.deepEqual([calls[0].provider, /did not answer it with \\?"Reply:/.test(JSON.stringify(calls[0].schema)), calls[0].record], ['claude', true, undefined])
   await calls[0].reply({ status: 'done', plan: 'x' })
   assert.deepEqual([calls[1].provider, calls[1].model, calls[1].account, typeof calls[1].onAsk], ['openai', 'gpt-6-luna', '', 'function'])
   assert.match(calls[1].prompt, /CLAUDE\.md/)
   engine.comment(id, { text: 'Use blue' })
-  await until(() => calls[1].said.length)
-  assert.match(calls[1].said[0], /Put your answer in "reply"/)
-  const asked = calls[1].onAsk({ tool_name: 'Bash', input: { command: 'git commit' } })
+  engine.comment(id, { text: 'Is it blue?', step: 'review' })
+  await until(() => calls.length === 3)
+  assert.deepEqual([calls[1].stopped, calls[2].provider, calls[2].model, calls[2].account, calls[2].permissionMode, calls[2].tools, calls[2].onAsk], [true, 'openai', 'gpt-6-luna', '', 'dontAsk', undefined, undefined])
+  await calls[2].reply({ summary: 'Blue it is.', next: 'carry on' })
+  const asked = calls[3].onAsk({ tool_name: 'Bash', input: { command: 'git commit' } })
   await settled()
   const [run] = store.getTask(id).runs.slice(-1)
   assert.match(run.question.text, /^OpenAI wants to do this/)
   engine.answer(id, run.id, CHOICE.allow)
   assert.equal(await asked, true)
-  await calls[1].reply({ status: 'done', reply: 'Blue it is.' })
-  const { comments } = store.getTask(id)
-  assert.deepEqual([comments[1].from, comments[1].text], ['openai', 'Blue it is.'])
-  assert.deepEqual([calls[2].provider, calls[2].permissionMode, calls[2].onAsk], ['google', 'dontAsk', undefined])
-  assert.ok(calls[2].record().includes(path.join('chats', 'p', store.getTask(id).runs.at(-1).chat)))
+  await calls[3].reply({ status: 'done' })
+  assert.deepEqual([calls[4].provider, calls[4].permissionMode, calls[4].onAsk], ['google', 'dontAsk', undefined])
+  assert.match(calls[4].prompt, /Put your answer in "reply"/)
+  assert.ok(calls[4].record().includes(path.join('chats', 'p', store.getTask(id).runs.at(-1).chat)))
+  await calls[4].reply({ status: 'done', reply: 'It is.' })
+  assert.deepEqual(store.getTask(id).comments.filter((item) => item.from).map((item) => [item.from, item.text]), [['openai', 'Blue it is.'], ['google', 'It is.']])
 })
 
 test('a chat with OpenAI is written down, and goes on where it was', async () => {
@@ -2647,11 +3076,15 @@ test('a test step gets the live view, and what it tries is kept with the task', 
   assert.equal(store.getConfig().projects[0].testServers, undefined)
 
   await engine.comment(id, { text: 'This is wrong', about: { try: tries[0].id, step: 'add', x: 0.25, y: 3 } })
-  await until(() => call.said.length)
-  assert.match(call.said[0], /This is wrong\n\(They point at this in the live view: Team API, http:.*; the step "Add someone"; 25% from the left and 100% from the top\)/)
-  await call.reply({ status: 'done' })
+  await until(() => calls.length === 3)
+  assert.match(calls[2].prompt, /This is wrong\n\(They point at this in the live view: Team API, http:.*; the step "Add someone"; 25% from the left and 100% from the top\)/)
   assert.ok(store.getTask(id).tries[0].endedAt)
-  assert.equal((await fetch(call.service.url, { method: 'POST', body: '{}' })).status, 404, 'the address ends with the step')
+  assert.equal((await fetch(call.service.url, { method: 'POST', body: '{}' })).status, 404, 'the address ends when the step is stopped')
+  await calls[2].reply({ summary: 'I will look.', next: 'carry on' })
+  await until(() => calls.length === 4)
+  assert.match(calls[3].prompt, /call plan_checks and open things again/)
+  assert.notEqual(calls[3].service.url, call.service.url)
+  await calls[3].reply({ status: 'done' })
   assert.equal(views.state(id), undefined)
   engine.remove(id)
   assert.equal(fs.existsSync(path.join(HOME, 'live', id)), false)
@@ -2861,7 +3294,8 @@ test('a website is opened, used and kept as pictures, while the person can take 
   assert.equal(fs.readFileSync(shotFile(id, ...about.shot.split('/')))[0], 0xff)
   await views.act(id, { do: 'take', on: false })
   assert.doesNotMatch(await next, /Hello Cleo/, 'the person loaded it again')
-  await call.reply({ status: 'done' })
+  await until(() => calls.length === 3)
+  await calls[2].reply({ summary: 'I see it.', next: 'wait' })
   assert.deepEqual([views.state(id).ai, views.state(id).open.length], [false, 1], 'it stays open for who is looking')
   assert.equal(await views.picture(id, 'website', 1e9, 50), null, 'nothing new to see')
   const later = Date.now() + 61_000
@@ -2995,9 +3429,16 @@ test('the menu, the Dashboard and a project count tasks and add up projects the 
   const { boardParts, countsOf, goingOf, totalOf } = await import('../web/src/lib/format.ts')
   const task = (status, more) => ({ status, runs: [], steps: [], step: '', ...more })
 
-  // A sub-task is on the board where its task is, until it is done. A finished task takes its sub-tasks off.
-  const listed = { steps: [{ id: 'build', name: 'Build' }], step: 'build', checklist: [{ title: 'a', state: 'done' }, { title: 'b', state: 'now' }] }
-  assert.deepEqual(boardParts([task('active', listed), task('done', listed), task('dismissed', listed)]).map(({ part, column }) => [part.title, column]), [['a', 'Done'], ['b', 'Build']])
+  // A sub-task is a ticket of its own. It waits in Up next until it starts, goes through the steps with its task, and is
+  // in Done when that is.
+  const parts = (...states) => states.map((state, at) => ({ title: 'abcd'[at], state }))
+  const listed = { steps: [{ id: 'build', name: 'Build' }, { id: 'review', name: 'Review' }], step: 'build', round: 0, checklist: parts('done', 'now', 'todo', 'todo') }
+  const at = (...which) => boardParts(which).map(({ part, column }) => `${part.title} ${column}`)
+  // One that was held has started already.
+  assert.deepEqual(at(task('active', { ...listed, runs: [{ part: 'd', round: 0, startedAt: 'earlier' }] })), ['a Build', 'b Build', 'c Up next', 'd Build'])
+  assert.deepEqual(at(task('active', { ...listed, step: 'review', checklist: parts('done', 'done') })), ['a Review', 'b Review'])
+  assert.deepEqual(at(task('done', { ...listed, checklist: parts('done', 'done') })), ['a Done', 'b Done'])
+  assert.deepEqual(at(task('upcoming', listed), task('dismissed', listed)), [])
   const asks = (kind, more) => task('active', { runs: [{ status: 'waiting', question: { kind }, ...more }] })
   const cases = [
     [task('active', { runs: [{ status: 'running' }] }), 'working'],
@@ -3025,6 +3466,18 @@ test('the menu, the Dashboard and a project count tasks and add up projects the 
   assert.deepEqual(totalOf(stats, ['a', 'b', 'just added']), { perDay: days.map((_, at) => at + 1), week: 77, done: 42, worked: 12, last: '2026-03-04' })
   assert.deepEqual(totalOf(stats, []), { perDay: days.map(() => 0), week: 0, done: 0, worked: 0, last: '' })
   assert.equal(totalOf(undefined, ['a']), undefined, 'not read yet')
+})
+
+test('the menu has a line for each signed-in AI that tells its usage, with the limit it is closest to', async () => {
+  const { planLines } = await import('../web/src/lib/format.ts')
+  const limit = (name, used) => ({ name, used, resets: null })
+  const lines = (claude, openai, google) => planLines({ claude, openai, google }).map(({ id, limits, most }) => `${id} ${most.name} ${most.used}% of ${limits.length}`)
+  const claude = { signedIn: true, limits: [limit('5 hours', 20), limit('This week', 71), limit('This week, Opus', 40)] }
+  const openai = { signedIn: true, limits: [limit('5 hours', 40)] }
+  // Google tells nothing, so it has no line.
+  assert.deepEqual(lines(claude, openai, { signedIn: true, limits: [] }), ['claude This week 71% of 3', 'openai 5 hours 40% of 1'])
+  // One that was signed out still has its old figures, and one that is being checked keeps its line.
+  assert.deepEqual(lines({ ...claude, signedIn: false }, { ...openai, signedIn: false, checking: true }, { signedIn: false }), ['openai 5 hours 40% of 1'])
 })
 
 test('the code and AI use of projects add up, and a folder without Git or one that was not read is said so', async () => {
