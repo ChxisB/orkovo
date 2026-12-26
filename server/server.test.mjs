@@ -3046,6 +3046,7 @@ test('the code and AI use of projects add up, and a folder without Git or one th
   assert.deepEqual([plain.lines, plain.added, plain.removed, plain.dirty], [40, undefined, undefined, undefined])
   assert.equal(activityOf(activity, ['unread']).lines, undefined)
   assert.equal(activityOf(undefined, ['git']), undefined, 'not read yet')
+  assert.equal(activityOf(activity, ['just added']), undefined, 'not counted yet')
 
   assert.deepEqual([0, 0.004, 0.01, 12.5, 99.99, 1234.5].map(dollars), ['$0.00', '<$0.01', '$0.01', '$12.50', '$99.99', '$1,235'])
   assert.deepEqual([whole(1234567), short(21_400), short(1_300_000)], ['1,234,567', '21.4K', '1.3M'])
@@ -3133,4 +3134,36 @@ test('the Dashboard counts the code, what changed, the prompts and the cost of e
   assert.equal((await measure(now)).projects.p.prompts.at(-1), 3)
   fs.appendFileSync(main, line.slice(20))
   assert.equal((await measure(now)).projects.p.prompts.at(-1), 4)
+})
+
+test('the Dashboard counts again only after a minute, and once for pages that ask at the same time', async () => {
+  const { activity } = await import('./activity.mjs')
+  for (const old of [process.env.CLAUDE_CONFIG_DIR, path.join(HOME, 'chats')]) fs.rmSync(old, { recursive: true, force: true })
+  setup({}, { repo: true })
+  const dir = store.getConfig().projects[0].path
+  const today = new Date()
+  today.setHours(12, 0, 0, 0) // so the minute that passes here never crosses midnight
+  mock.timers.enable({ apis: ['Date'], now: today })
+  try {
+    const asked = (uuid) => ({ type: 'user', uuid, timestamp: new Date().toISOString(), message: { content: 'Do it' } })
+    const file = saveChat(dir, IDS[0], [asked('u1')])
+    const prompts = (found) => found.projects.p.prompts.at(-1)
+
+    const [one, two] = await Promise.all([activity(), activity()])
+    assert.equal(one, two, 'one count for both')
+    assert.equal(prompts(one), 1)
+    fs.appendFileSync(file, JSON.stringify({ cwd: dir, ...asked('u2') }) + '\n')
+    mock.timers.tick(59_000)
+    assert.equal(await activity(), one, 'not counted again within the minute')
+    mock.timers.tick(1000)
+    assert.equal(prompts(await activity()), 2)
+
+    // A project that was just added is there without waiting for the next minute.
+    const config = store.getConfig()
+    config.projects.push({ ...config.projects[0], id: 'added', path: folder() })
+    store.saveConfig(config)
+    assert.ok((await activity()).projects.added)
+  } finally {
+    mock.timers.reset()
+  }
 })

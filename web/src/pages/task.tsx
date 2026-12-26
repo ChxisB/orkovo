@@ -113,7 +113,8 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
       {task.kind === 'task' && (task.steps.length > 1 || Boolean(task.checklist?.length)) && (
         <Top>
           <Progress task={task} />
-          <Checklist task={task} comments={full?.comments ?? []} open={part} onOpen={pick} />
+          {/* Not before there is a list: whether it starts open goes by the list it starts with. */}
+          {Boolean(task.checklist?.length) && <Checklist task={task} comments={full?.comments ?? []} open={part} onOpen={pick} />}
         </Top>
       )}
       <Log end={end} gap={finished ? 'gap-[34px] py-7' : undefined}>

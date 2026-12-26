@@ -1,14 +1,15 @@
 // The code of a project and what the AI used for it, on the Dashboard and on the Overview of a project.
 import { Nothing, Section, useClock } from '@/components/bits'
 import { Dates, dayName, DayBars, Figures, minute } from '@/components/stats'
-import { useRead, type Activity, type Project } from '@/lib/api'
+import { useRead, useStore, type Activity, type Project } from '@/lib/api'
 import { activityOf, dollars, lastWeek, plural, short, whole } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-/** Read again each minute. It takes longer than the other numbers, so it comes by itself. */
+/** Read again each minute, and when a project is added or removed. It takes longer than the other numbers, so it comes by itself. */
 export function useActivity() {
+  const { state } = useStore()
   useClock()
-  return useRead<Activity>('/activity', minute())
+  return useRead<Activity>('/activity', `${minute()} ${state.projects.map((project) => project.id).join()}`)
 }
 
 const plus = (lines?: number) => (lines ? `+${whole(lines)}` : lines)

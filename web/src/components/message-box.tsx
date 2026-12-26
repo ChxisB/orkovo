@@ -76,6 +76,13 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
   const [shown, setShown] = useState<Shown | null>(null)
   const [naming, setNaming] = useState(false)
   const pictures = useRef<HTMLInputElement>(null), documents = useRef<HTMLInputElement>(null), before = useRef('')
+  const box = useRef<HTMLTextAreaElement>(null)
+  // A draft that comes back carries on where it ended, not at its start. Only in a box that has the cursor already,
+  // because Safari moves it to any box whose cursor is set.
+  useEffect(() => {
+    const field = box.current!
+    if (document.activeElement === field) field.setSelectionRange(field.value.length, field.value.length)
+  }, [])
   const waiting = useRef(files)
   useEffect(() => { waiting.current = files }, [files])
   useEffect(() => () => waiting.current.forEach(forget), [])
@@ -131,7 +138,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
           </ul>
         )}
         <textarea
-          aria-label={label} autoFocus={focus} rows={2} value={text} placeholder={voice.listening ? 'Speak now' : modes && mode === 'test' ? 'Say what to try, for example: sign up and book a time' : placeholder} readOnly={voice.listening}
+          ref={box} aria-label={label} autoFocus={focus} rows={2} value={text} placeholder={voice.listening ? 'Speak now' : modes && mode === 'test' ? 'Say what to try, for example: sign up and book a time' : placeholder} readOnly={voice.listening}
           onChange={(event) => type(event.target.value)}
           onPaste={(event) => { if (event.clipboardData.files.length) { event.preventDefault(); add([...event.clipboardData.files]) } }}
           onKeyDown={(event) => {
