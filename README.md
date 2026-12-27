@@ -383,7 +383,8 @@ Jira**. You sign in on Atlassian's own page. Choose a Jira project, and its open
 issues come in as tasks: only the ones assigned to you, or all of them. Issues of the same epic
 become a plan.
 
-- Orkovo looks for changes every five minutes while it runs.
+- Orkovo looks for changes every five minutes while you can see its window, and
+  every 15 minutes while it is closed or hidden.
 - Orkovo only reads, so nothing changes in Jira.
 - An issue that is finished in Jira moves to **No longer needed**, unless work on it
   had already started.

@@ -63,11 +63,17 @@ export const save = (name, value) => void sql.save.run(name, JSON.stringify(valu
 
 const parse = (row) => JSON.parse(row.data)
 export const getTask = (id) => (sql.task.get(id) ? parse(sql.task.get(id)) : undefined)
-export const saveTask = (task) => void sql.saveTask.run(task.id, task.projectId, task.status, task.createdAt, task.updatedAt, JSON.stringify(task))
+// The page and the chats list ask for all tasks again and again, and reading them all takes power. So they are kept until one
+// changes. Only this process writes tasks. Callers must not change what they get, unless they save it right after.
+let listed = null
+export function saveTask(task) {
+  listed = null
+  sql.saveTask.run(task.id, task.projectId, task.status, task.createdAt, task.updatedAt, JSON.stringify(task))
+}
 export const activeTasks = () => sql.active.all().map(parse)
 /** Neither finished nor dismissed, the oldest first. */
 export const openTasks = () => sql.open.all().map(parse)
-export const listTasks = () => [...sql.open.all(), ...sql.newest.all('done'), ...sql.newest.all('dismissed')].map(parse)
+export const listTasks = () => (listed ??= [...sql.open.all(), ...sql.newest.all('done'), ...sql.newest.all('dismissed')].map(parse))
 export const tasksOf = (projectId) => sql.ofProject.all(projectId).map(parse)
 /** Every finished piece of work there ever was: its project, and when it was done. */
 export const finishedTasks = () => sql.finished.all()
@@ -76,6 +82,7 @@ export const workedSince = (since) => sql.worked.all(since)
 /** When a task of each project was last changed, also one the page no longer gets. */
 export const lastTouched = () => sql.touched.all()
 export function removeTask(id) {
+  listed = null
   for (const statement of sql.remove) statement.run(id)
 }
 export const addLog = (taskId, runId, text) => void sql.log.run(taskId, runId, new Date().toISOString(), text)

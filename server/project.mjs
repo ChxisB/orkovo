@@ -156,7 +156,8 @@ async function gitInfo(dir) {
   if (!isRepo(dir)) return null
   const [branch, status, last, trees] = await Promise.all([
     git(dir, 'branch', '--show-current').catch(() => ''),
-    git(dir, 'status', '--porcelain').catch(() => ''),
+    // Without its optional locks, so Git does not write its index. The watcher would see that, and the page would read the folder again.
+    git(dir, '--no-optional-locks', 'status', '--porcelain').catch(() => ''),
     git(dir, 'log', '-1', '--format=%s%x1f%cI').catch(() => ''),
     git(dir, 'worktree', 'list', '--porcelain').catch(() => ''),
   ])

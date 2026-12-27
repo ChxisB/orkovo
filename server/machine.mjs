@@ -2,7 +2,6 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { file } from './home.mjs'
 import { powershell, run } from './run.mjs'
 
 // Each answer is kept for a while, because the page asks far more often than these change.
@@ -15,12 +14,7 @@ const keep = (seconds, read) => {
   }
 }
 
-const worktreeSize = keep(300, async () => {
-  const { stdout } = await run('du', ['-sk', file('worktrees')]).catch(() => ({ stdout: '0' }))
-  return parseInt(stdout) * 1024
-})
-
-export const machine = keep(5, async () => {
+export const machine = keep(60, async () => {
   const disk = fs.statfsSync(os.homedir())
   let free = os.freemem() / os.totalmem()
   if (process.platform === 'darwin') {
@@ -34,7 +28,6 @@ export const machine = keep(5, async () => {
     disk: { total: disk.blocks * disk.bsize, free: disk.bavail * disk.bsize },
     // One Claude takes about 1 GB. Two are left for everything else on the computer.
     room: Math.max(0, Math.floor((os.totalmem() * free) / 1e9) - 2),
-    worktrees: await worktreeSize(),
   }
 })
 

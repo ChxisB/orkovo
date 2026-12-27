@@ -147,7 +147,8 @@ export function createLive({ update, changed }) {
     window.seen = Date.now()
     return window.picture?.n > after ? window.picture : null
   }
-  const guard = setInterval(() => {
+  let guard
+  function lookAfter() {
     for (const session of sessions.values()) {
       for (const [key, window] of Object.entries(session.windows)) {
         const unseen = Date.now() - window.seen
@@ -158,13 +159,18 @@ export function createLive({ update, changed }) {
       }
       if (session.held && Date.now() - session.held > HOLD) hold(session, { paused: false, taken: false })
     }
-  }, 2000)
-  guard.unref()
+  }
 
   // ---- what is open --------------------------------------------------------------
   function sessionFor(taskId) {
     if (!sessions.has(taskId)) sessions.set(taskId, { taskId, windows: {}, on: '', gates: [], ai: false, paused: false, taken: false, held: 0 })
+    guard ??= setInterval(lookAfter, 2000).unref()
     return sessions.get(taskId)
+  }
+  // The timer runs only while there is something to look after, so that it does not wake an idle computer.
+  function drop(taskId) {
+    sessions.delete(taskId)
+    if (!sessions.size) guard = void clearInterval(guard)
   }
   /** Closes one window, or all of them. */
   function close(session, only) {
@@ -175,7 +181,7 @@ export function createLive({ update, changed }) {
       window.view.close()
     }
     session.on = session.windows[session.on] ? session.on : (Object.keys(session.windows)[0] ?? '')
-    if (!session.ai && !session.on) sessions.delete(session.taskId)
+    if (!session.ai && !session.on) drop(session.taskId)
     changed()
   }
   function hold(session, values) {
@@ -198,7 +204,9 @@ export function createLive({ update, changed }) {
       session.opening = key
       changed()
       try {
-        window.view = await (phone ? openPhone({ platform: phone, ...options }) : openBrowserView({ size, fence: (url) => fence(session, url), ...options }))
+        // Fewer pictures are enough while only the AI is at work. Someone who has taken over gets every one.
+        const calm = () => session.ai && !session.taken
+        window.view = await (phone ? openPhone({ platform: phone, calm, ...options }) : openBrowserView({ size, fence: (url) => fence(session, url), calm, ...options }))
       } finally {
         delete session.opening
         changed()
@@ -446,7 +454,7 @@ export function createLive({ update, changed }) {
           })
           session.ai = false
           hold(session, { paused: false, taken: false })
-          if (!session.on) sessions.delete(taskId)
+          if (!session.on) drop(taskId)
           // It stays for someone who is looking, and closes when nobody is.
           for (const window of Object.values(session.windows)) window.seen = Math.max(window.seen, Date.now() - AWAY / 2)
         },
@@ -487,7 +495,7 @@ export function createLive({ update, changed }) {
           // The step may be long over, so the folder is the one the task works in.
           await show(mine, to, task.worktree?.path ?? getConfig().projects.find((item) => item.id === task.projectId)?.path)
         } finally {
-          if (!mine.ai && !mine.on) sessions.delete(taskId)
+          if (!mine.ai && !mine.on) drop(taskId)
         }
         return
       }

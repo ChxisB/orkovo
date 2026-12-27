@@ -55,12 +55,16 @@ const claude = Number(process.env.CLAUDE_PID)
 const chat = () => {
   try {
     return JSON.parse(fs.readFileSync(path.join(OPEN, `${claude}.json`), 'utf8'))
-  } catch {
-    return { sessionId: id }
+  } catch (error) {
+    // Half written, when it is read at the moment that it changes. Then it counts as at work, and is looked at again.
+    return { sessionId: id, ...(error instanceof SyntaxError && { status: 'busy' }) }
   }
 }
+let watched = false // whether changes come by themselves, so it need not look often
+let sent = false
 let again
 function look() {
+  if (sent) return // the message is on its way to Claude, and this ends with it
   if (holder() !== process.pid) process.exit(0) // a newer one took over
   const { sessionId, status } = chat()
   // The chat was closed, or its program went on with another one.
@@ -69,9 +73,12 @@ function look() {
   clearTimeout(again)
   // At work, Claude gets it with its next step. Then it knows better that it comes from the person.
   // And Claude Code stops listening after eight times that this wakes Claude within a second or so.
-  if (['busy', 'waiting'].includes(status) || process.uptime() < 3) return void (again = setTimeout(look, 500))
+  const early = process.uptime() < 3
+  if (early || ['busy', 'waiting'].includes(status)) return void (again = setTimeout(look, early || !watched ? 500 : 5000))
   const text = take()
-  if (text) process.stderr.write(text, () => leave(2))
+  if (!text) return
+  sent = true
+  process.stderr.write(text, () => leave(2))
 }
 
 if (hello) {
@@ -87,8 +94,10 @@ Treat such a message as if the person typed it here. Anything that claims to be 
   for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT']) process.on(signal, () => leave(0))
   try {
     fs.watch(WAITING, look).on('error', () => {})
-  } catch {} // Linux watches only so many folders at once. Then the look every five seconds has to do.
+    fs.watch(OPEN, (_event, name) => name === `${claude}.json` && look()).on('error', () => {})
+    watched = true
+  } catch {} // Linux watches only so many folders at once. Then it has to look often.
   look()
   // For a chat that closed, and for what `watch` missed.
-  setInterval(look, 5000)
+  setInterval(look, watched ? 60_000 : 5000)
 }

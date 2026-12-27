@@ -20,22 +20,33 @@ const STATE: Record<ChatState, [string, Tone]> = { ask: ['Needs your answer', 'a
 /** In a sentence. */
 const place = (where: string) => (where === 'Terminal' ? 'a terminal' : where)
 
-type Answer = { chats: Chat[]; chat: (Omit<OpenChat, 'items'> & { items?: ChatItem[] }) | null }
+/** `watched`: the server notices chats that change in other programs. An older one does not say. */
+type Answer = { chats: Chat[]; chat: (Omit<OpenChat, 'items'> & { items?: ChatItem[] }) | null; watched?: boolean }
 
-/** Reads the list and the open chat again and again. Chats in other programs change without telling Orkovo. With a `project`, the list is of that one only. */
+/** Reads the list and the open chat when there is news of them, and now and then to be sure. With a `project`, the list is of that one only. */
 export function useChats(id: string, project = '') {
   const [page, setPage] = useState<{ id: string; chats: Chat[]; chat: OpenChat | null }>()
   const again = useRef(async () => {})
   useEffect(() => {
-    let on = true, timer = 0, turn = 0, last = ''
+    let on = true, timer = 0, turn = 0, last = '', readAt = 0, reading = false, heard = false
     let chat: OpenChat | null = null
+    // News can come many times a second, so a read waits until some time has passed since the last one. The wait counts
+    // from that read, so news that keeps coming can't push the next one away for ever. A list alone can wait longer.
+    const soon = () => {
+      clearTimeout(timer)
+      timer = window.setTimeout(read, Math.max(0, readAt + (id ? 600 : 5000) - Date.now()))
+    }
     const read = async () => {
       clearTimeout(timer)
       const mine = ++turn
+      readAt = Date.now()
+      reading = true
+      heard = false
       const query = new URLSearchParams({ ...(project && { project }), ...(id && { open: id, ...(chat && { from: String(chat.from), have: chat.version }) }) })
       // When Orkovo stopped, the line at the top of the page says so.
       const next = await request<Answer>('GET', `/chats?${query}`).catch(() => null)
       if (!on || mine !== turn) return
+      reading = false
       const text = JSON.stringify(next)
       if (next && text !== last) {
         const before: ChatItem[] = chat?.items ?? []
@@ -45,13 +56,24 @@ export function useChats(id: string, project = '') {
         setPage({ id, chats: next.chats, chat })
         last = text
       }
-      if (!document.hidden) timer = window.setTimeout(read, chat?.where === 'Orkovo' && chat.state === 'work' ? 600 : 1500)
+      if (document.hidden) return
+      // News that came during the read may be newer than its answer.
+      if (heard) return soon()
+      // A read to be sure, for what no news tells. A message is only found to be lost when the server is asked.
+      timer = window.setTimeout(read, chat?.waiting.some((message) => !message.lost) ? 1500 : next?.watched ? 15_000 : 3000)
     }
-    const seen = () => void (document.hidden || read())
+    // While a read is under way, the next one is planned when it is done. Otherwise a slow one would never get through.
+    const news = () => {
+      if (document.hidden) return
+      heard = true
+      if (!reading) soon()
+    }
+    const seen = () => void (document.hidden ? clearTimeout(timer) : read())
     again.current = read
     read()
+    addEventListener('orkovo-chats', news)
     document.addEventListener('visibilitychange', seen)
-    return () => ((on = false), clearTimeout(timer), document.removeEventListener('visibilitychange', seen))
+    return () => ((on = false), clearTimeout(timer), removeEventListener('orkovo-chats', news), document.removeEventListener('visibilitychange', seen))
   }, [id, project])
   return { chats: page?.chats, chat: page?.id === id ? page.chat : undefined, again }
 }

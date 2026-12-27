@@ -13,7 +13,7 @@ import { artifactPage, listArtifacts, scanArtifacts } from './artifacts.mjs'
 import { syncArtifacts, syncProgress } from './previews.mjs'
 import { listNotes, machine, noteFolders, notesFolder, notify, obsidianVaults } from './machine.mjs'
 import { checklistOf, createFactory } from './factory.mjs'
-import { createChats } from './chats.mjs'
+import { createChats, watchChats } from './chats.mjs'
 import { linkCopy, openLink } from './links.mjs'
 import { showAdded, showFile } from './reading.mjs'
 import { canOpen, openFile } from './run.mjs'
@@ -38,27 +38,51 @@ let port = Number(process.env.ORKOVO_PORT) || saved?.port || 4747
 
 // ---- live updates -------------------------------------------------------
 const pages = new Set()
-let pending = null
-function changed() {
-  // Claude can report many things a second. Tell the page at most three times a second.
-  pending ??= setTimeout(() => {
-    pending = null
-    for (const page of pages) page.write('data: changed\n\n')
-  }, 300)
+let watching = null // for chats that change outside Orkovo, only while a page is open
+// Claude can report many things a second. The first one starts a short wait, and then the pages are told once.
+function telling(message, wait) {
+  let pending = null
+  return () => {
+    if (!pages.size) return
+    pending ??= setTimeout(() => {
+      pending = null
+      for (const page of pages) page.write(message)
+    }, wait)
+  }
 }
+const changed = telling('data: changed\n\n', 1000)
+// News of the chats only. It has a name, so that an older page does not read the whole state for it.
+const chatsChanged = telling('event: chats\ndata: changed\n\n', 600)
 
 const factory = createFactory({
   runAI, changed, notify, usage, check: () => keepApart(),
   drawArtifacts: () => syncArtifacts(changed).catch((error) => console.error(new Date().toISOString(), error.message)).finally(changed),
 })
-const chats = createChats({ runAI, factory, notify })
+const chats = createChats({ runAI, factory, notify, changed: chatsChanged })
 
 const watchers = new Map()
 const filesAt = new Map() // when a file that the Context page shows last changed, per folder
+// Git and editors change many files in one go. So the page hears of a folder once, at the end of three seconds, and
+// the last change is never missed.
+const settling = new Map() // folder -> the timer that will tell of its changes
+function filesChanged(dir) {
+  if (settling.has(dir)) return
+  settling.set(dir, setTimeout(() => {
+    settling.delete(dir)
+    filesAt.set(dir, Date.now())
+    changed()
+  }, 3000))
+}
 function watchAll() {
   const wanted = new Set(getConfig().projects.map((project) => project.path))
-  for (const [dir, watcher] of watchers) if (!wanted.has(dir)) (watcher?.close(), watchers.delete(dir))
-  for (const dir of wanted) if (!watchers.has(dir)) watchers.set(dir, watchProject(dir, () => (filesAt.set(dir, Date.now()), changed())))
+  for (const [dir, watcher] of watchers) {
+    if (wanted.has(dir)) continue
+    watcher?.close()
+    watchers.delete(dir)
+    clearTimeout(settling.get(dir))
+    settling.delete(dir)
+  }
+  for (const dir of wanted) if (!watchers.has(dir)) watchers.set(dir, watchProject(dir, () => filesChanged(dir)))
 }
 
 // ---- what the page can ask for -------------------------------------------
@@ -147,10 +171,6 @@ async function checkAccounts(fresh) {
   await keepApart()
 }
 const syncProject = (id) => syncJira(id, { factory, changed })
-async function syncAllJira() {
-  for (const { id, jira, space } of getConfig().projects)
-    if (jira && jiraAccount(space) && !jiraAccount(space).ended) await syncProject(id).catch((error) => console.error(new Date().toISOString(), error.message))
-}
 const folderAt = (input) => {
   const dir = path.resolve(String(input ?? '').trim().replace(/^~(?=[\\/]|$)/, os.homedir()))
   if (!input || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error('That folder could not be found.')
@@ -428,8 +448,9 @@ const routes = {
   'POST /api/tasks/:id/remove-worktree': ({ id }) => factory.removeWorktree(id),
   'GET /api/runs/:id/log': ({ id }) => readLog(id),
 
-  // The page asks for this every second or so while it is open: chats in other programs change without telling Orkovo.
-  'GET /api/chats': ({ query }) => chats.page({ open: query.get('open'), from: query.has('from') ? Number(query.get('from')) : null, have: query.get('have'), project: query.get('project') }),
+  // The page asks for this when it hears that a chat changed, and now and then to be sure. `watched` says whether changes
+  // in other programs are noticed too. Without that, the page asks more often.
+  'GET /api/chats': ({ query }) => ({ ...chats.page({ open: query.get('open'), from: query.has('from') ? Number(query.get('from')) : null, have: query.get('have'), project: query.get('project') }), watched: Boolean(watching?.all()) }),
   'POST /api/chats': async ({ body }) => (await keepApart(), chats.start(body)),
   'GET /api/chats/:id/earlier': ({ id, query }) => chats.earlier(id, Number(query.get('before'))),
   'POST /api/chats/:id/send': async ({ id, body }) => (await keepApart(), chats.send(id, body)),
@@ -456,6 +477,31 @@ const table = Object.entries(routes).map(([route, handler]) => {
   const [method, pattern] = route.split(' ')
   return { method, handler, pattern: new RegExp(`^${pattern.replace(/:(\w+)/g, '(?<$1>[\\w-]+)')}$`) }
 })
+
+// ---- what is looked for elsewhere ----------------------------------------
+// New artifacts in the chats, and new issues in Jira. On each beat and when a page connects, it is checked whether it is
+// time. The first looks are right after the start, so the times count from there.
+let scannedAt = Date.now()
+let syncedAt = Date.now()
+let syncing // one sync of all projects at a time
+const overdue = (at, minutes) => Date.now() - at > minutes * 60_000 - 1000 // a second less, as a beat can be a moment early
+async function scan() {
+  scannedAt = Date.now()
+  if (SPACES.some((space) => getConfig().spaces[space].claudeAi) && (await scanArtifacts())) changed()
+}
+function syncAllJira() {
+  syncedAt = Date.now()
+  return (syncing ??= (async () => {
+    for (const { id, jira, space } of getConfig().projects)
+      if (jira && jiraAccount(space) && !jiraAccount(space).ended) await syncProject(id).catch((error) => console.error(new Date().toISOString(), error.message))
+  })().finally(() => (syncing = undefined)))
+}
+function lookElsewhere() {
+  if (process.env.ORKOVO_NO_SCAN) return
+  // The artifacts only show on the page. Jira's issues also become tasks and schedules without one, only less soon.
+  if (pages.size && overdue(scannedAt, 5)) scan().catch((error) => console.error(new Date().toISOString(), error.message))
+  if (overdue(syncedAt, pages.size ? 5 : 15)) syncAllJira().catch((error) => console.error(new Date().toISOString(), error.message))
+}
 
 // ---- http ----------------------------------------------------------------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json' }
@@ -516,8 +562,15 @@ const server = http.createServer(async (request, response) => {
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
       response.write('data: hello\n\n')
       pages.add(response)
+      watching ??= watchChats(chatsChanged)
       readPlans().catch((error) => console.error(new Date().toISOString(), error.message))
-      return request.on('close', () => pages.delete(response))
+      lookElsewhere()
+      return request.on('close', () => {
+        pages.delete(response)
+        if (pages.size) return
+        watching?.close()
+        watching = null
+      })
     }
     if (url.pathname.startsWith('/api/')) {
       for (const { method, pattern, handler } of table) {
@@ -634,9 +687,6 @@ server.on('listening', () => {
       console.error(new Date().toISOString(), error.message)
     }
   }
-  due()
-  setInterval(due, 20_000)
-
   // "Can I start this task?" shows up in the page by itself, and once as a message on the computer.
   const told = new Set()
   const asks = () => {
@@ -649,15 +699,23 @@ server.on('listening', () => {
       console.error(new Date().toISOString(), error.message)
     }
   }
-  setInterval(asks, 20_000)
-  setInterval(() => readPlans().catch((error) => console.error(new Date().toISOString(), error.message)), 60_000)
 
-  const scan = () => SPACES.some((space) => getConfig().spaces[space].claudeAi) && scanArtifacts().then((count) => count && changed()).catch((error) => console.error(new Date().toISOString(), error.message))
+  // All that is looked at now and then, at the start of each minute, so the computer wakes once for all of it. A schedule
+  // is set to a minute, so it starts on time. After sleep a beat comes late, and then they go on at full minutes.
+  const nextBeat = () => setTimeout(beat, 60_000 - (Date.now() % 60_000))
+  function beat() {
+    due()
+    asks()
+    readPlans().catch((error) => console.error(new Date().toISOString(), error.message))
+    lookElsewhere()
+    nextBeat()
+  }
+  due()
+  nextBeat()
+
   if (!process.env.ORKOVO_NO_SCAN) {
-    setTimeout(scan, 3000)
-    setInterval(scan, 5 * 60_000)
+    setTimeout(() => scan().catch((error) => console.error(new Date().toISOString(), error.message)), 3000)
     setTimeout(syncAllJira, 5000)
-    setInterval(syncAllJira, 5 * 60_000)
   }
   console.log(new Date().toISOString(), `Orkovo ${version} on http://127.0.0.1:${port}`)
 })

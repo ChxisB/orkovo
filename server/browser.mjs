@@ -127,8 +127,9 @@ addEventListener('click', (event) => { const link = event.composedPath().find((e
 const KEYS = { Enter: [13, '\r'], Tab: [9], Escape: [27], Backspace: [8], Delete: [46], ArrowUp: [38], ArrowDown: [40], ArrowLeft: [37], ArrowRight: [39], Home: [36], End: [35], PageUp: [33], PageDown: [34], Space: [32, ' '] }
 
 // ---- the browser -----------------------------------------------------------
-/** `fence(url)` says why an address may not be opened, or nothing. `onPicture` gets a JPEG each time the view changes, while it is watched. */
-export async function openBrowserView({ size = 'computer', fence, onPicture, onChange, onEnd }) {
+/** `fence(url)` says why an address may not be opened, or nothing. `onPicture` gets a JPEG each time the view changes, while it is watched.
+ *  While `calm()` is true there are only about ten a second. */
+export async function openBrowserView({ size = 'computer', fence, calm, onPicture, onChange, onEnd }) {
   const program = browserProgram()
   if (!program) throw new Error('A website can only be shown with Chrome, Edge, Brave or Chromium, and none of them is on this computer.')
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'orkovo-view-'))
@@ -186,9 +187,20 @@ export async function openBrowserView({ size = 'computer', fence, onPicture, onC
     const { targetInfos } = await send('Target.getTargets', {}, true)
     const page = targetInfos.find((target) => target.type === 'page')?.targetId ?? (await send('Target.createTarget', { url: 'about:blank' }, true)).targetId
     session = (await send('Target.attachToTarget', { targetId: page, flatten: true }, true)).sessionId
+    // Chrome sends more pictures only as they are answered, so for a calm view the answers go out 100 ms apart. It sends a few
+    // ahead and leaves out what changes while those wait, so when such a run stops, how the page is now may be missing.
+    let [due, missed] = [0, undefined]
     on.set('Page.screencastFrame', ({ data, sessionId }) => {
-      quietly('Page.screencastFrameAck', { sessionId })
+      clearTimeout(missed)
       onPicture?.(Buffer.from(data, 'base64'))
+      const answer = () => quietly('Page.screencastFrameAck', { sessionId })
+      if (!calm?.()) return answer()
+      const at = performance.now() // not Date.now, which a test holds still
+      const behind = due > at
+      due = Math.max(due, at) + 100
+      setTimeout(answer, due - at)
+      // Starting again sends the page as it is now.
+      if (behind) missed = setTimeout(() => watched && (quietly('Page.stopScreencast'), screencast()), due - at + 100)
     })
     on.set('Page.frameStartedLoading', ({ frameId }) => frameId === frame && (loading = true))
     on.set('Page.frameStoppedLoading', ({ frameId }) => frameId === frame && (loading = false))
@@ -238,6 +250,7 @@ export async function openBrowserView({ size = 'computer', fence, onPicture, onC
     return result.value
   }
   const shown = () => SIZES[current]
+  const screencast = () => quietly('Page.startScreencast', { format: 'jpeg', quality: 70, maxWidth: 1600, maxHeight: 1600, everyNthFrame: 1 })
   // Waits until the page has had time to react, and until a new page is there.
   async function settle(most = 10_000) {
     await sleep(300)
@@ -349,7 +362,7 @@ export async function openBrowserView({ size = 'computer', fence, onPicture, onC
     watch(want) {
       if (want === watched || ended) return
       watched = want
-      quietly(want ? 'Page.startScreencast' : 'Page.stopScreencast', want ? { format: 'jpeg', quality: 70, maxWidth: 1600, maxHeight: 1600, everyNthFrame: 1 } : {})
+      want ? screencast() : quietly('Page.stopScreencast')
     },
     close: () => endAll(child),
   }

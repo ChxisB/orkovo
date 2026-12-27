@@ -156,7 +156,7 @@ export type State = {
   standards: Standard[]; standardKinds: string[]; designs: Design[]; designsSynced: string | null
   cloud: { syncedAt: string | null; items: CloudSchedule[] }
   artifacts: { scannedAt: string | null; items: Artifact[]; syncing: { done: number; total: number } | null }
-  machine: { memory: { total: number; free: number }; disk: { total: number; free: number }; room: number; worktrees: number }
+  machine: { memory: { total: number; free: number }; disk: { total: number; free: number }; room: number }
   storage: Storage; trashName: string // empty where cleaning up does not work
 }
 /** Something that can go: `sure` when it comes back by itself, `task` when it is that task's worktree. */
