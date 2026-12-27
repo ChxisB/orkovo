@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { toast } from 'sonner'
+import type { CodeLine } from '@/components/code'
 
 export type Provider = 'claude' | 'openai' | 'google'
 /** One of them on one side. `own`: its own sign-in, not the one of the computer. `holder`: the side that has the one of the computer. `problem`: why a sign-in was refused. `withKey`: signed in with an API key, which Orkovo does not use. */
@@ -42,7 +43,7 @@ export type Project = {
 
 export type Question = { kind: 'claude' | 'plan' | 'ship' | 'problem' | 'permission' | 'pause' | 'other'; text: string; options: string[]; detail?: string; /** A pause that all of the task waits for. */ all?: boolean }
 export type Run = {
-  id: string; step: string; kind: string; round: number; title: string; /** It only answered. */ answered?: boolean; /** The sub-task it does. */ part?: string
+  id: string; step: string; kind: string; round: number; title: string; /** It only answered. */ answered?: boolean; /** The sub-task of the plan that it does. */ part?: string
   status: 'queued' | 'running' | 'waiting' | 'done' | 'stopped' | 'failed'
   answers: { question: string; answer: string; at: string }[]
   worked: number; waited: number; since: string | null; askedAt: string | null; startedAt: string | null; endedAt: string | null
@@ -83,7 +84,7 @@ export type Source = { fact: string; from: string; place: string; quote: string;
 /** A file of a task. `at`: when it was last changed. */
 export type TaskFile = { name: string; as: 'markdown' | 'text' | 'word' | 'pdf' | 'page' | 'picture' | 'other'; at: number; text?: string }
 /** From the person, or the answer to it. `step` is the later step it is for, or empty for now. `seen`: whoever does the step has it. `missed`: it could not be answered. `part` is the sub-task it is on. */
-export type Comment = { id: string; from?: Provider; step: string; text: string; at: string; seen?: boolean; answered?: boolean; missed?: boolean; about?: About; part?: string }
+export type Comment = { id: string; from?: Provider; step: string; text: string; at: string; seen?: boolean; answered?: boolean; missed?: boolean; about?: About; part?: string; /** The tasks that the AI added when it was asked to. */ tasks?: { id: string; title: string }[] }
 /** What a comment points at. `shot` is the picture of it, `place` the spot in there. */
 export type About = { name: string; at: string; words?: string; step?: string; place?: { x: number; y: number }; shot?: string; shape?: [number, number] }
 
@@ -122,13 +123,27 @@ export type Chat = { id: string; title: string; projectId: string; project: stri
 export type ChatPicture = { src: string; name: string }
 export type ChatFile = ChatPicture
 export type ChatLink = { url: string; title?: string }
+/** One thing the AI did. `command` is what it ran, and `output` what that or a failed step answered. `more` lines of the output are not here. */
+export type ChatStep = {
+  kind: 'step'; id: string; at: string; did: 'read' | 'change' | 'run' | 'find' | 'web' | 'help' | 'look' | 'other'; text: string; failed?: boolean
+  /** It has no answer: it was stopped, or it is not there yet. */ unfinished?: boolean
+  command?: string; output?: string; more?: number; change?: Change; pictures?: ChatPicture[]; links?: ChatLink[]
+}
+/** `added` and `removed` count the whole change, also when only the start of its lines is here (`cut`). */
+export type Change = { file: string; lines: CodeLine[]; added: number; removed: number; cut?: boolean }
 export type ChatItem =
   | { kind: 'me'; at: string; text: string; files?: string[]; documents?: ChatFile[]; pictures?: ChatPicture[]; read?: boolean }
   | { kind: 'claude'; at: string; text: string }
   | { kind: 'note'; text: string; bad?: boolean }
   /** Where a Normal chat met work. With a task, the Factory has it. */
-  | { kind: 'factory'; at: string; text: string; taskId?: string; starts?: boolean; plans?: boolean }
-  | { kind: 'steps'; at: string; text: string; list: { text: string; failed?: boolean }[]; pictures?: ChatPicture[]; links?: ChatLink[]; changes: { file: string; lines: { text: string; line?: number; kind?: 'same' | 'added' | 'removed' | 'gap' }[] }[] }
+  | { kind: 'factory'; at: string; text: string; taskId?: string; starts?: boolean; plans?: boolean; /** Only to be added, not started. */ later?: boolean }
+  | ChatStep
+
+/** What stayed the same keeps its object, so only what is new is drawn again. */
+export function keepSame<T>(before: T[], next: T[]) {
+  const known = new Map(before.map((item) => [JSON.stringify(item), item]))
+  return next.map((item) => known.get(JSON.stringify(item)) ?? item)
+}
 export type ChatQuestion = { id: string; kind: string; text: string; about?: string; detail?: string; change?: { file: string; before: string; after: string }; options: { label: string; about?: string }[]; many?: boolean }
 /** `text` is what Claude is writing now. `waiting` are messages it has not read, and never will when they are `lost`. */
 export type OpenChat = Chat & {

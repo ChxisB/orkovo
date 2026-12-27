@@ -166,6 +166,15 @@ export function patchOf(diff) {
 const sideOf = (diff, sign) => patchOf(diff).flatMap(({ lines }) => lines.filter((line) => line[0] === ' ' || line[0] === sign).map((line) => line.slice(1))).join('\n')
 
 const PICTURE = ({ data, mimeType }) => ({ type: 'image', source: { type: 'base64', media_type: mimeType, data } })
+const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }
+// A picture it looked at goes into the chat itself, so it is still there when its file is gone.
+function viewed(target) {
+  const mimeType = IMAGES[path.extname(target).toLowerCase()]
+  try {
+    if (mimeType && fs.statSync(target).size <= 10 * 1024 * 1024) return [PICTURE({ data: fs.readFileSync(target).toString('base64'), mimeType })]
+  } catch {} // gone already
+  return 'Done'
+}
 // One thing Codex did, as the tools that Claude would have used for it.
 function toolsOf(item, cwd) {
   const { id, type } = item
@@ -178,14 +187,17 @@ function toolsOf(item, cwd) {
     return item.changes.map(({ path: name, kind, diff }, at) => {
       const target = path.resolve(cwd, name)
       const added = kind.type === 'add'
-      return { id: `${id}-${at}`, name: added ? 'Write' : 'Edit', input: { file_path: target }, answer: 'Done', failed: ['failed', 'declined'].includes(item.status), result: { filePath: target, structuredPatch: added ? [] : patchOf(diff), ...(added && { content: diff }) } }
+      const failed = ['failed', 'declined'].includes(item.status)
+      // Codex gives no reason for a change that failed, so nothing is said under its line.
+      const answer = item.status === 'declined' ? 'The person said no.' : failed ? '' : 'Done'
+      return { id: `${id}-${at}`, name: added ? 'Write' : 'Edit', input: { file_path: target }, answer, failed, result: { filePath: target, structuredPatch: added ? [] : patchOf(diff), ...(added && { content: diff }) } }
     })
   if (type === 'mcpToolCall') {
     const content = (item.result?.content ?? []).map((part) => (part.type === 'image' ? PICTURE(part) : { type: 'text', text: part.text ?? '' }))
     return [{ id, name: `mcp__${item.server}__${item.tool}`, input: item.arguments ?? {}, answer: item.error ? item.error.message : content, failed: Boolean(item.error) }]
   }
   if (type === 'webSearch') return [{ id, name: 'WebSearch', input: { query: item.query }, answer: 'Done' }]
-  if (type === 'imageView') return [{ id, name: 'Read', input: { file_path: item.path }, answer: 'Done' }]
+  if (type === 'imageView') return [{ id, name: 'Read', input: { file_path: item.path }, answer: viewed(path.resolve(cwd, String(item.path))) }]
   return []
 }
 

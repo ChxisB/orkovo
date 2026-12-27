@@ -1,6 +1,6 @@
-import type { Shown } from '@/components/viewer'
 import type { About, Comment, Task } from '@/lib/api'
-import { aiOf, questionsOf, statusOf, stepName, stepNow } from '@/lib/format'
+import { aiOf, plural, questionsOf, statusOf, stepName, stepNow } from '@/lib/format'
+import { peek } from '@/lib/peek'
 import { cn } from '@/lib/utils'
 
 // The runs of this step that a message can reach: for a sub-task the one that does it, and else any. The server goes by the same.
@@ -42,13 +42,22 @@ export function reading(task: Task, item: Comment) {
   return later && task.status !== 'upcoming' ? `For ${stepName(task, item.step)}` : whenRead(task, item.part)
 }
 
+/** The tasks that an AI added because the person asked, each one a link to it. */
+export const Added = ({ tasks }: { tasks: NonNullable<Comment['tasks']> }) => (
+  <div className="mt-2 rounded-xl border px-3.5 py-2.5 text-[13px] leading-5">
+    <p className="text-muted-foreground">Added {plural(tasks.length, 'task')}</p>
+    <ul>{tasks.map((item) => <li key={item.id} className="mt-1 wrap-anywhere"><a href={`#/tasks/${item.id}`} onClick={peek(item.id)} className="font-medium underline underline-offset-4">{item.title}</a></li>)}</ul>
+  </div>
+)
+
 /** What the person pointed at in the live view. */
-export function Place({ task, about, onOpen }: { task: Task; about: About; onOpen: (shown: Shown) => void }) {
+export function Place({ task, about }: { task: Task; about: About }) {
   const address = about.shot && `/live/${task.id}/${about.shot}`
   return (
     <div className="flex w-fit max-w-[340px] flex-col gap-2 self-end overflow-hidden rounded-xl border p-2 text-[13px] leading-5">
       {address && (
-        <button type="button" aria-label={`Open the picture: ${about.name}`} className="relative overflow-hidden rounded-lg" onClick={(event) => onOpen({ things: [{ kind: 'picture', address, name: about.name }], at: 0, from: event.currentTarget })}>
+        // The story around it opens it, by these.
+        <button type="button" data-picture={address} data-name={about.name} aria-label={`Open the picture: ${about.name}`} className="relative overflow-hidden rounded-lg">
           <img src={address} alt="" className={cn('block', about.shape && about.shape[1] > about.shape[0] ? 'max-h-72 w-auto' : 'w-full')} />
           {about.place && <span aria-hidden className="absolute size-5 -translate-1/2 rounded-full border-2 border-white bg-tone-red shadow-lg" style={{ left: `${about.place.x * 100}%`, top: `${about.place.y * 100}%` }} />}
         </button>

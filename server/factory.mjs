@@ -13,12 +13,13 @@ import { changedFiles, snapshot } from './changes.mjs'
 import { TOOL, artifactPath, artifactsFrom, linkArtifact, listArtifacts, remember } from './artifacts.mjs'
 import { notesFolder, savePlanNote } from './machine.mjs'
 import { describe } from './claude.mjs'
-import { ASKED, ASKS, TALK, askedFor, cleanProblems, cleanResult, schemaFor, commentsText, promptFor, spotText, sums, talkText, toldText } from './prompts.mjs'
+import { ASKED, ASKS, TALK, askedFor, askedTasks, cleanProblems, cleanResult, schemaFor, commentsText, promptFor, spotText, sums, talkText, toldText } from './prompts.mjs'
 import { dueInPlans } from './next.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
 import { createLive, liveDir } from './live.mjs'
 import { phonesHere, startFiles } from './phones.mjs'
+import { FILES } from './transcript.mjs'
 
 export const CHOICE = {
   build: 'Build it', leave: 'Leave the changes as they are', carryOn: 'Carry on anyway', fix: 'Fix these',
@@ -51,7 +52,7 @@ const NO_CHANGES = ['Agent', 'Task', 'Workflow', 'AskUserQuestion', 'Edit', 'Wri
 const TOO_LONG = 10 * 60_000
 const UNANSWERED = 'Stopped before it answered.'
 const sentence = (text) => line(text, 300).replace(/[^.!?]$/, '$&.')
-const REPLY = /(?:^|\n)\**Reply:\**\s*/i
+export const REPLY = /(?:^|\n)\**Reply:\**\s*/i
 const now = () => new Date().toISOString()
 const since = (time) => (time ? Date.now() - new Date(time) : 0)
 export const stepOf = (task, id = task.step) => task.steps.find((step) => step.id === id)
@@ -128,7 +129,7 @@ function inside(folder, name) {
 // `pause` is how long a comment waits, so that a few in a row are answered together.
 // `check` runs before a step, so that no step uses an account that the other side signed in to meanwhile.
 export function createFactory({ runAI, changed, notify, drawArtifacts, usage = async () => [], pause = 1500, check = async () => {} }) {
-  // run id -> { taskId, projectId, activity, stop, say, answer, asked }. One that is stopped for a comment also has:
+  // run id -> { taskId, projectId, activity, stop, say, answer, asked, heard, adds }. One that is stopped for a comment also has:
   // `paused` (to answer the person), `takes` (the comments it answers), `goOn` (the person said "continue" meanwhile),
   // `hold` (another one answers, and this one waits with it) or `aside` (its task is not running).
   const live = new Map()
@@ -190,7 +191,16 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     rest(run, 'waiting')
     run.question = { kind, text, options }
     run.askedAt = now()
-    notify('Your answer is needed', task.title)
+    popUp(task, run)
+  }
+  // One pop-up for each question, which names the task. One that comes back unchanged, as after a comment, has had its own.
+  function popUp(task, run) {
+    const key = `${run.answers.length} ${run.question.text}`
+    if (run.popped === key) return
+    run.popped = key
+    const project = getConfig().projects.find((item) => item.id === task.projectId)
+    const at = [project?.name, [stepOf(task, run.step)?.name, run.part].filter(Boolean).join(': ')].filter(Boolean).join(', ')
+    notify(task.title, `Your answer is needed. ${at}: ${run.question.text}`)
   }
   function unask(run) {
     run.waited += since(run.askedAt)
@@ -299,6 +309,9 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   // still to be told comes first.
   function goAhead(task, run, words) {
     if (run.question) unask(run)
+    // A pause that is over. The next one asks in the same words, and pops up again. A question of the step itself that is
+    // still open has had its pop-up.
+    if (words !== UNSETTLED) delete run.popped
     const view = triesOut(task, stepOf(task, run.step)) ? ` ${VIEW_CLOSED}` : ''
     run.next = [run.next !== CARRY_ON && run.next, words + view].filter(Boolean).join('\n\n')
     rest(run, 'queued')
@@ -361,12 +374,63 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     const part = open[0]?.part
     return { count: open.length, ...(part && open.every((item) => item.part === part) && { part }) }
   }
+  // Says whether this answer was kept, and adds the tasks that it names if so.
   function reply(taskId, runId, text, from = 'claude') {
+    let step
     update(taskId, (task) => {
       const run = task.runs.find((item) => item.id === runId)
       // Of several runs that got the same comment, the first one answers it.
       const { count, ...on } = answerTo(task, run)
-      if (count) task.comments.push({ id: newId(), from, step: run.step, ...on, text: text.trim().slice(0, 5000), at: now() })
+      if (!count) return
+      step = run.step
+      task.comments.push({ id: newId(), from, step, ...on, text: answerText(task, text).slice(0, 5000), at: now() })
+    })
+    if (step === undefined) return false
+    addAsked(taskId, askedTasks(text).tasks, from, step)
+    return true
+  }
+
+  // ---- tasks that the person asked an AI to add ------------------------------
+  const titleKey = (title) => title.toLowerCase().replace(/[\s.!]+$/, '')
+  // What this task has added already, at any time.
+  const addedBy = (task) => new Set((task.comments ?? []).flatMap((item) => item.tasks ?? []).map((one) => titleKey(one.title)))
+  // What an answer says around the lines that name tasks. Without that, and with nothing new to add, it would be empty.
+  function answerText(task, said) {
+    const { tasks, rest } = askedTasks(said)
+    const known = addedBy(task)
+    return rest || (tasks.length && tasks.every(({ title }) => known.has(titleKey(title))) ? 'Already added.' : '')
+  }
+  // What each one gets, so the person does not explain it again: this task and what was said on it.
+  function aboutAsked(task) {
+    const paths = []
+    const words = (text = '') => {
+      const [said, list] = text.split(`\n\n${FILES}\n`)
+      paths.push(...(list?.split('\n').map((item) => item.replace(/^- /, '')) ?? []))
+      return said
+    }
+    const asked = words(task.details).slice(0, 15_000) || task.title
+    const said = (task.comments ?? []).flatMap((item) => {
+      const text = words(item.text)
+      return text ? `${item.from ? NAMES[item.from] : 'The person'}: ${text}` : []
+    }).join('\n\n')
+    const text = [`Added from the task “${task.title}”. Do only what the title of this task names.`, `That task asked for:\n${asked}`, said && `What was said on it:\n\n${said.slice(-30_000)}`].filter(Boolean).join('\n\n')
+    return paths.length ? `${text}\n\n${FILES}\n${[...new Set(paths)].map((item) => `- ${item}`).join('\n')}` : text
+  }
+  // Not from inside an update of the task, as making one can move others along. They join its plan, and wait to be started.
+  function addAsked(taskId, wanted, from, step) {
+    if (!wanted.length) return
+    const task = mustFind(taskId)
+    // The same one can be named again, in the result or after a later message.
+    const known = addedBy(task)
+    const fresh = wanted.filter(({ title }) => !known.has(titleKey(title)) && known.add(titleKey(title)))
+    if (!fresh.length) return
+    const details = aboutAsked(task)
+    const made = fresh.map(({ title }) => ({ title, id: add({ projectId: task.projectId, title, work: task.work, group: task.group, details }, { approve: true }).id }))
+    const since = task.comments?.findLast((item) => !item.from)?.at ?? ''
+    update(taskId, (item) => {
+      const said = item.comments?.findLast((one) => one.from === from && one.at >= since)
+      if (said && !said.tasks) said.tasks = made
+      else (item.comments ??= []).push({ id: newId(), from, step, text: '', at: now(), tasks: made })
     })
   }
   // "continue" is part of the story, where it was said. It asks for no answer.
@@ -484,7 +548,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         late = setTimeout(() => ((entry.late = true), stop()), TOO_LONG)
         const { output, sessionId } = await done
         if (sessionId) keep(sessionId)
-        out.text = String(output?.summary ?? '').trim().slice(0, 5000)
+        out.text = String(output?.summary ?? '').trim()
         out.next = output?.next
         if (!out.text) throw new Error('It came back without an answer.')
       }
@@ -515,15 +579,17 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     }
     if (failure && !entry.stopped) console.error(now(), 'A comment could not be answered:', failure.message)
     let answer
-    if (out.text && !failure)
+    if (out.text && !failure) {
       update(taskId, (item) => {
         const { count: _, ...on } = answerTo(item, run, entry.takes)
-        answer = { id: newId(), from: providerOf(item, run.step), step: run.step, ...on, text: out.text, at: now(), talk: true }
+        answer = { id: newId(), from: providerOf(item, run.step), step: run.step, ...on, text: answerText(item, out.text).slice(0, 5000), at: now(), talk: true }
         item.comments.push(answer)
       })
+      addAsked(taskId, askedTasks(out.text).tasks, answer.from, run.step)
+    }
 
-    // What it answered, with the answer, for passing on to the others on this step.
-    const said = () => [...comments(getTask(taskId)).filter((item) => entry.takes.has(item.id)), ...(answer ? [answer] : [])]
+    // What it answered, with the answer, for passing on to the others on this step. Read anew, with the tasks it added.
+    const said = () => comments(getTask(taskId)).filter((item) => entry.takes.has(item.id) || item.id === answer?.id)
 
     if (entry.aside) {
       live.delete(runId)
@@ -591,6 +657,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const entry = live.get(run.id)
       if (run.id === runId || !entry || entry.paused || entry.hold || entry.stopped) continue
       if (words && entry.say?.(words)) {
+        // It heard the person, so its result does not show lines that name tasks. Only the one that answers adds them.
+        entry.heard = true
         // Taken is not read. Stopped before it gets to it, it hears it again when it goes on.
         entry.told ??= from
         update(taskId, (item) => (item.runs.find((one) => one.id === run.id).toldFrom ??= from))
@@ -909,18 +977,28 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         sums: sums(task, step), answers: mayAnswer(task, step), live: tries && { command: provider === 'google' && service.command, phones: phonesHere(), starts: isCode(task) ? startFiles(cwd, liveDir(taskId)) : [] },
         second: second && { who: second.who, command: provider === 'google' && service.command },
       })
+      // Lines that name tasks only count when the person said something to this run. A comment can go to several runs, and
+      // only the one whose answer is kept adds its tasks, so a run with one waits for that.
+      entry.heard ||= open.length > 0 || run.answers.length > 0 || comments(task).some((item) => item.talk && item.tasks && item.step === step.id)
+      entry.adds = !open.length && run.answers.some(({ answer }) => !Object.values(CHOICE).includes(answer))
       if (open.length) {
         entry.asked = true
         update(taskId, (item) => unread(item).forEach((one) => open.some((other) => other.id === one.id) && (one.seen = true)))
       }
 
       const note = (activity, whole = '') => {
-        entry.activity = activity.replace(REPLY, '')
+        entry.activity = askedTasks(activity).tasks.length ? 'Adding tasks' : activity.replace(REPLY, '')
         addLog(taskId, runId, entry.activity)
+        const { tasks } = askedTasks(whole)
         const at = entry.asked && REPLY.exec(whole)
-        if (!at) return changed()
-        entry.asked = false
-        reply(taskId, runId, whole.slice(at.index + at[0].length))
+        // An answer to a comment that names tasks counts as one, also when it does not start with "Reply:".
+        const said = at ? whole.slice(at.index + at[0].length) : entry.asked && tasks.length ? whole : undefined
+        if (said !== undefined) {
+          entry.asked = false
+          if (reply(taskId, runId, said)) entry.adds = true
+        }
+        if (entry.adds) addAsked(taskId, tasks, provider, step.id)
+        if (!at) changed()
       }
       // One question at a time, even when Claude asks for several things at once.
       let asking = Promise.resolve()
@@ -986,8 +1064,11 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const last = mustFind(taskId).runs.every((item) => item.id === runId || item.step !== step.id || item.round !== run.round || item.status === 'done')
       if (step.must && last && result.output?.status === 'done' && !entry.stopped && !halted()) {
         note(`Running ${step.must}`)
+        const at = now()
         const failed = await mustPass(step.must, cwd, entry)
         if (failed) result.failed = `The command "${step.must}" has to work before this step is done, but it did not:\n${failed}`
+        // For the line the task shows, once it is over. One that the person stopped, also by writing, neither passed nor failed.
+        if (!entry.stopped && !halted()) update(taskId, (item) => (item.runs.find((one) => one.id === runId).musts ??= []).push({ at, command: step.must, ...(failed && { failed }) }))
       }
       if (!halted()) settle(taskId, runId, entry.stopped ? new Error('Stopped') : null, result)
     } catch (error) {
@@ -1031,16 +1112,22 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   }
 
   function settle(taskId, runId, error, result) {
-    const stopped = live.get(runId)?.stopped
+    let { stopped, heard, adds, asked: waits } = live.get(runId) ?? {}
     live.delete(runId)
     const config = getConfig()
     let answered
+    let named // the tasks that the result names, by whom and in which step
     update(taskId, (task) => {
       const run = task.runs.find((one) => one.id === runId)
       const step = stepOf(task, run.step)
       run.endedAt = now()
       delete run.question
       delete run.error
+      // It stopped before its question was answered, so the same one pops up again when it is asked again.
+      if (error) {
+        delete run.popped
+        delete run.snooze
+      }
       if (error?.until && !stopped) {
         rest(run, 'queued')
         run.limit = error.until
@@ -1057,14 +1144,22 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         return
       }
       const { status, summary, question, options, plan, subtasks, map, files, sources } = result.output
-      if (result.output.reply) answered = [runId, result.output.reply, providerOf(task, step.id)]
-      Object.assign(run, { sessionId: result.sessionId, summary, denied: result.denied })
+      const by = providerOf(task, step.id)
+      if (result.output.reply) answered = [runId, result.output.reply, by]
+      const answers = status === 'answered' && mayAnswer(task, step)
+      named = [askedTasks(`${result.output.reply ?? ''}\n${summary ?? ''}`).tasks, by, step.id]
+      // Asked by a comment and no answer of its own yet: naming tasks in the result is that answer.
+      if (!answers && !result.output.reply && waits && named[0].length && answerTo(task, run).count) adds = true
+      Object.assign(run, { sessionId: result.sessionId, summary: heard ? askedTasks(summary).rest : summary, denied: result.denied })
       if (status === 'question') return ask(task, run, 'claude', question || summary, options)
-      if (status === 'answered' && mayAnswer(task, step)) {
+      if (answers) {
         // The answer is a message of the task like any other, so later steps read it too. Claude may have sent it already.
         const said = (task.comments ?? []).some((item) => item.from && !item.talk && item.at >= run.startedAt)
         const { count: _, ...on } = answerTo(task, run)
-        if (!said) (task.comments ??= []).push({ id: newId(), from: providerOf(task, step.id), step: step.id, ...on, text: String(result.output.reply || summary).trim().slice(0, 20_000), at: now() })
+        if (!said) {
+          (task.comments ??= []).push({ id: newId(), from: by, step: step.id, ...on, text: answerText(task, result.output.reply || summary).slice(0, 20_000), at: now() })
+          adds = true
+        }
         delete run.summary
         run.answered = task.answered = true
         return rest(run, 'done')
@@ -1096,7 +1191,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       if (result.failed || status === 'problem') return problem(task, run, result.failed ?? summary)
       rest(run, 'done')
     })
-    if (answered) reply(taskId, ...answered)
+    const kept = answered && reply(taskId, ...answered)
+    if (named && (adds || kept)) addAsked(taskId, ...named)
     tick()
   }
 
@@ -1254,7 +1350,9 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
 
     // A message for a step while Claude works on it.
     say(runId, text) {
-      if (!live.get(runId)?.say?.(text)) throw new Error('This step takes no message right now. Write a comment on the task, or try again in a moment.')
+      const entry = live.get(runId)
+      if (!entry?.say?.(text)) throw new Error('This step takes no message right now. Write a comment on the task, or try again in a moment.')
+      Object.assign(entry, { heard: true, adds: true })
     },
 
     // A comment on a task, or on one of its later steps. On a finished task it is answered, or goes back to Build.
@@ -1313,10 +1411,17 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const over = Object.keys(resting).filter((plan) => past(resting[plan]))
       for (const plan of over) delete resting[plan]
       if (over.length) save('resting', resting)
-      for (const { id, title, runs } of activeTasks()) {
+      for (const { id, runs } of activeTasks()) {
         if (!runs.some((run) => run.snooze && past(run.snooze))) continue
-        update(id, (task) => task.runs.forEach((run) => run.snooze && past(run.snooze) && delete run.snooze))
-        notify('Your answer is needed', title)
+        update(id, (task) => {
+          for (const run of task.runs) {
+            if (!run.snooze || !past(run.snooze)) continue
+            delete run.snooze
+            // It was put off, so it pops up once more.
+            delete run.popped
+            if (run.question) popUp(task, run)
+          }
+        })
       }
       if (over.length) tick()
     },
@@ -1397,6 +1502,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         const cut = task.runs.filter((run) => !run.childId && (run.status === 'running' || run.question?.kind === 'permission'))
         for (const run of cut) {
           delete run.question
+          delete run.popped
+          delete run.snooze
           // How long it worked before Orkovo closed is not known.
           delete run.since
           run.status = 'stopped'

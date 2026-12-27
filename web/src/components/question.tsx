@@ -9,8 +9,9 @@ import { useStore, type Run, type Task } from '@/lib/api'
 import { peek } from '@/lib/peek'
 import { cn } from '@/lib/utils'
 
-/** One question. A click on an answer sends it, and the work goes on. `about` says which task it is, where that is not clear. */
-export function QuestionCard({ task, run, about, className }: { task: Task; run: Run; about?: string; className?: string }) {
+/** One question. A click on an answer sends it, and the work goes on. `about` says which task it is, where that is not clear.
+    `compact` is for a list of several: the answers stand side by side, with `more` after them. */
+export function QuestionCard({ task, run, about, className, compact, more }: { task: Task; run: Run; about?: string; className?: string; compact?: boolean; more?: React.ReactNode }) {
   const { send } = useStore()
   const id = useId()
   const question = run.question!
@@ -33,16 +34,17 @@ export function QuestionCard({ task, run, about, className }: { task: Task; run:
   return (
     <section aria-label={question.text} className={cn('rounded-2xl border bg-card px-2.5 pt-5 pb-2.5', className)}>
       <div className="px-2.5">
-        <h3 className="text-[17px] leading-6 font-medium text-pretty wrap-anywhere">{question.text}</h3>
+        <h3 className={cn('font-medium text-pretty wrap-anywhere', compact ? 'text-[15px] leading-6' : 'text-[17px] leading-6')}>{question.text}</h3>
         {about && <a href={`#/tasks/${task.id}`} onClick={peek(task.id)} className="mt-1 block truncate text-[13px] text-muted-foreground hover:text-foreground">{about}</a>}
         {question.detail && <pre className="mt-3 max-h-60 overflow-y-auto rounded-lg border bg-muted/55 p-3 font-mono text-[13px] leading-6 wrap-anywhere whitespace-pre-wrap">{question.detail}</pre>}
         {question.kind === 'problem' && run.found && <div className="mt-3 max-h-72 overflow-y-auto rounded-lg border bg-muted/55 p-3 text-sm"><Markdown text={run.found} /></div>}
       </div>
-      {question.options.length > 0 && (
-        <div role="group" aria-label="Answers" className="mt-3 flex flex-col">
+      {(question.options.length > 0 || more) && (
+        <div role="group" aria-label="Answers" className={cn('mt-3 flex', compact ? 'flex-wrap items-center gap-2 px-2.5' : 'flex-col')}>
           {question.options.map((option) => (
-            <button key={option} type="button" disabled={Boolean(busy)} onClick={() => answer(option)} className="flex min-h-11 items-center gap-3 rounded-[10px] px-2.5 py-2 text-left text-sm font-medium outline-none wrap-anywhere hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60">{option}{busy === option && <span className="ml-auto text-[13px] font-normal text-muted-foreground">Sending</span>}</button>
+            <button key={option} type="button" disabled={Boolean(busy)} onClick={() => answer(option)} className={cn('flex items-center gap-3 text-left text-sm font-medium outline-none wrap-anywhere hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60', compact ? 'min-h-9 rounded-lg border border-control px-3 py-1.5' : 'min-h-11 rounded-[10px] px-2.5 py-2')}>{option}{busy === option && <span className="ml-auto text-[13px] font-normal text-muted-foreground">Sending</span>}</button>
           ))}
+          {more}
         </div>
       )}
       {paused && <p className="mt-1 px-2.5 text-[13px] leading-5 text-muted-foreground">Or write on the task what should be different.</p>}

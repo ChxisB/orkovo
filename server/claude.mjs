@@ -221,7 +221,8 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
         calls.set(block.id, block)
         onActivity?.(describe(block.name, block.input))
       }
-      if (event.type === 'assistant' && block.type === 'text' && block.text.trim()) onActivity?.(block.text.trim().split('\n')[0].slice(0, 300), block.text)
+      // What a helper writes is not Claude's own message, so it does not come as a whole.
+      if (event.type === 'assistant' && block.type === 'text' && block.text.trim()) onActivity?.(block.text.trim().split('\n')[0].slice(0, 300), event.parent_tool_use_id ? '' : block.text)
       if (event.type === 'user' && block.type === 'tool_result') {
         const { name = '', input = {} } = calls.get(block.tool_use_id) ?? {}
         onToolResult?.(toolText(block), input, name)

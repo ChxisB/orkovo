@@ -78,6 +78,11 @@ export function addedFile(name) {
   if (!target.startsWith(ADDED) || !fs.statSync(target, { throwIfNoEntry: false })?.isFile()) throw new Error('That file is gone.')
   return target
 }
+// Every file that is listed under a message: only the lines straight under each heading, as more text can follow the list.
+const LISTED = new RegExp(`(?:^|\n\n)${FILES}\n`)
+const listedFiles = (text) => String(text ?? '').split(LISTED).slice(1).flatMap((part) => part.match(/^(?:- .*\n?)*/)[0].split('\n').filter(Boolean).map((line) => line.slice(2)))
+/** The pictures that were added under a text, without the ones that were deleted since. */
+export const addedPictures = (text) => (addedFrom(listedFiles(text)).pictures ?? []).filter((picture) => there(picture))
 export function addedPicture(name) {
   const target = path.join(ADDED, name)
   return target.startsWith(ADDED) && typeOf(target) && fs.existsSync(target) ? { type: typeOf(target), data: fs.readFileSync(target) } : null
@@ -93,40 +98,22 @@ function stepOf(name, input = {}, cwd) {
   if (name === 'Read') return ['read', file, `Read ${file}`]
   if (name === 'Write') return ['change', file, `Wrote ${file}`]
   if (['Edit', 'MultiEdit', 'NotebookEdit'].includes(name)) return ['change', file, `Changed ${file}`]
-  if (name === 'Bash' || name === 'PowerShell') return ['run', firstLine(input.command), `Ran ${firstLine(input.command)}`]
+  if (name === 'Bash' || name === 'PowerShell') return ['run', firstLine(input.command), firstLine(input.description) || `Ran ${firstLine(input.command)}`]
   if (name === 'Grep' || name === 'Glob') return ['find', input.pattern, `Searched for ${firstLine(input.pattern)}`]
   if (name === 'WebSearch') return ['web', input.query, `Searched the web for ${firstLine(input.query)}`]
   if (name === 'WebFetch') return ['web', input.url, `Read ${firstLine(input.url)}`]
   if (name === 'Agent' || name === 'Task') return ['help', input.description, `Asked a helper: ${firstLine(input.description)}`]
   if (name === 'Skill') return ['other', input.skill, `Used the ${input.skill} skill`]
+  if (name.startsWith('mcp__live__')) return ['other', name, describe(name, input)]
   return ['other', name, `Used ${name.replace(/^mcp__/, '').replaceAll('__', ': ')}`]
 }
 
 const count = (number, thing) => `${number} ${thing}${number === 1 ? '' : 's'}`
-const TESTS = /\b(tests?|vitest|jest|pytest|rspec|phpunit)\b/i
 // A command that failed did run, unless it was not allowed to. A change that failed was not made.
 const REFUSED = /^(The person said no|The user doesn't want to|Permission .*has been denied|Tool permission request failed)/
 const went = (step) => !step.failed || (step.did === 'run' && !step.refused)
-const wording = (step) => (went(step) ? step.text : `${step.doing} ${step.refused ? 'was not allowed' : 'did not work'}`)
-function sumUp(steps) {
-  const done = steps.filter(went)
-  if (steps.length === 1 || !done.length) return wording(steps[0])
-  const of = (did) => done.filter((step) => step.did === did)
-  const things = (did) => new Set(of(did).map((step) => step.what)).size
-  const [read, change, web, help, other] = ['read', 'change', 'web', 'help', 'other'].map(things)
-  const commands = of('run').filter((step) => !TESTS.test(step.what)).length
-  const text = [
-    read && `read ${count(read, 'file')}`,
-    change && (read ? `changed ${change}` : `changed ${count(change, 'file')}`),
-    of('find').length && 'searched the code',
-    commands && `ran ${count(commands, 'command')}`,
-    commands < of('run').length && 'ran the tests',
-    web && 'looked on the web',
-    help && `asked ${count(help, 'helper')}`,
-    other && `used ${count(other, read || change || of('run').length ? 'other tool' : 'tool')}`,
-  ].filter(Boolean).join(', ')
-  return text[0].toUpperCase() + text.slice(1)
-}
+// Without an answer it did not come to an end, or not yet, so it is not said in the past tense.
+const wording = (step) => (!step.done ? step.doing : went(step) ? step.text : `${step.doing} ${step.refused ? 'was not allowed' : 'did not work'}`)
 
 // ---- code ---------------------------------------------------------------------
 const MOST_LINES = 400
@@ -146,12 +133,39 @@ function changeOf(result, cwd) {
   if (!lines.length && typeof result.content === 'string')
     result.content.replace(/\n$/, '').split('\n').forEach((text, at) => lines.push({ text, kind: 'added', line: at + 1 }))
   if (!lines.length) return null
-  const more = lines.length - MOST_LINES
-  return { file: inside(result.filePath, cwd), lines: more > 0 ? [...lines.slice(0, MOST_LINES), { text: `${more} more lines`, kind: 'gap' }] : lines }
+  // Counted before it is cut, so a big change does not look smaller than it is.
+  const of = (kind) => lines.filter((line) => line.kind === kind).length
+  const more = lines.slice(MOST_LINES).filter((line) => line.kind !== 'gap').length
+  return {
+    file: inside(result.filePath, cwd), added: of('added'), removed: of('removed'),
+    ...(more ? { cut: true, lines: [...lines.slice(0, MOST_LINES), { text: count(more, 'more line'), kind: 'gap' }] } : { lines }),
+  }
 }
 
 // ---- lines to rows --------------------------------------------------------------
 const textOf = (content) => (typeof content === 'string' ? content : (content ?? []).filter((part) => part.type === 'text').map((part) => part.text).join('\n'))
+
+const COLOURS = /\x1b\[[0-?]*[ -/]*[@-~]/g
+const MOST_OUTPUT = { lines: 40, letters: 4000 }
+// Claude Code puts these tags around its own reason why a step failed. A command can print them too, so only around all of it.
+const WRAPPED = /^\s*<tool_use_error>([\s\S]*)<\/tool_use_error>\s*$/
+const answerOf = (content) => textOf(content).replace(NOTES, '').replace(WRAPPED, '$1')
+// What a step answered, cut to what fits on the page: the start of it, or the end when it failed.
+export function outputOf(content, failed) {
+  const text = answerOf(content).replace(COLOURS, '').replaceAll('\r\n', '\n').replace(/^\s*\n/, '').trimEnd()
+  if (!text) return {}
+  const lines = text.split('\n')
+  const kept = []
+  let letters = 0
+  for (const line of failed ? lines.toReversed() : lines) {
+    if (kept.length === MOST_OUTPUT.lines || (kept.length && letters + line.length > MOST_OUTPUT.letters)) break
+    kept.push(line)
+    letters += line.length + 1
+  }
+  const output = (failed ? kept.reverse() : kept).join('\n') // one line alone can be too long
+  const more = lines.length - kept.length
+  return { output: failed ? output.slice(-MOST_OUTPUT.letters) : output.slice(0, MOST_OUTPUT.letters), ...(more && { more }) }
+}
 
 // `place` is the address of the pictures in this line, up to their number.
 function take(event, rows, steps, place) {
@@ -160,8 +174,9 @@ function take(event, rows, steps, place) {
   const all = picturesIn(contentOf(event))
   const picturesOf = (content, name) => picturesIn(content).map((part) => ({ src: `${place}-${all.indexOf(part)}`, name }))
   const say = (content, more) => {
-    const [text, files = ''] = typed(textOf(content)).split(`\n\n${FILES}\n`)
-    const added = addedFrom(files.split('\n').filter(Boolean).map((line) => line.slice(2)))
+    const whole = typed(textOf(content))
+    const [text] = whole.split(LISTED)
+    const added = addedFrom(listedFiles(whole))
     // Not what is inside a tool_result: that belongs to its step.
     const own = (type) => (Array.isArray(content) ? content.filter((part) => part.type === type) : [])
     const inside = own('document').length
@@ -205,13 +220,16 @@ function take(event, rows, steps, place) {
         if (answers.length) say(answers.join('\n'))
         else if (block.is_error) note('Not answered.')
       }
-      if (block.is_error) Object.assign(step, { failed: true, refused: REFUSED.test(textOf(block.content)) })
+      if (block.is_error) Object.assign(step, { failed: true, refused: REFUSED.test(answerOf(block.content)) })
       else {
         step.change = changeOf(event.toolUseResult, event.cwd)
         // What the person added is in their message already.
-        if (!step.added) step.pictures = picturesOf(block.content, step.did === 'read' ? path.basename(step.what) : 'Screenshot')
+        if (!step.added) step.pictures = picturesOf(block.content, step.shows)
         if (step.did === 'web') step.links.push(...linksOf(event.toolUseResult))
       }
+      // Chats saved before have "Done" as the answer of a change by OpenAI that was not made.
+      const silent = step.refused || (step.did === 'change' && block.content === 'Done')
+      if ((step.did === 'run' || step.failed) && !silent) Object.assign(step, outputOf(block.content, step.failed))
     }
     const words = textOf(content)
     if (event.isCompactSummary || !(words || Array.isArray(content))) return
@@ -223,8 +241,8 @@ function take(event, rows, steps, place) {
   } else if (event.type === 'assistant') {
     for (const block of Array.isArray(event.message?.content) ? event.message.content : []) {
       // `asks` stays on a question or a plan until the person has answered it.
-      const write = (text, id, plan) => {
-        const row = { kind: 'claude', at, text: text?.trim(), ...(id && { asks: true }) }
+      const write = (text, id, plan, result) => {
+        const row = { kind: 'claude', at, text: text?.trim(), ...(id && { asks: true }), ...(result && { result }) }
         if (row.text) rows.push(row)
         if (id) steps.set(id, { asked: !plan, row })
       }
@@ -237,11 +255,15 @@ function take(event, rows, steps, place) {
       if (name === 'AskUserQuestion') {
         write((input.questions ?? []).map((item) => item.question).join('\n\n'), block.id)
       } else if (name === 'ExitPlanMode') write(input.plan, block.id, true)
-      // How a step of a task gives its result.
-      else if (name === 'StructuredOutput') write([input.summary, input.question].filter(Boolean).join('\n\n'))
+      // How a step of a task gives its result. The task shows that by itself, so it is marked.
+      else if (name === 'StructuredOutput') write([input.summary, input.question].filter(Boolean).join('\n\n'), undefined, false, true)
       else {
         const [did, what, text] = stepOf(name, input, event.cwd)
-        const step = { kind: 'step', at, did, what, text, doing: describe(name, input), added: String(input.file_path).startsWith(ADDED), links: isWeb(input.url) ? [{ url: input.url }] : [] }
+        const step = { kind: 'step', at, did, text, doing: describe(name, input), added: String(input.file_path).startsWith(ADDED), links: isWeb(input.url) ? [{ url: input.url }] : [] }
+        // The name of its pictures, and the file they come from, to know when that is deleted.
+        step.shows = did === 'read' ? path.basename(what) : name.startsWith('mcp__live__') ? text : 'Screenshot'
+        if (did === 'read' && input.file_path) step.source = path.resolve(event.cwd ?? '', input.file_path)
+        if (did === 'run') step.command = String(input.command ?? '').slice(0, MOST_OUTPUT.letters)
         steps.set(block.id, step)
         rows.push(step)
       }
@@ -257,7 +279,8 @@ export function promptsIn(event) {
 }
 
 const WANTED = /"type":"(user|assistant|attachment|system)"/
-function walk(target, bytes, rows, steps, offset) {
+// `seen` gets every line that is read, with where it starts.
+function walk(target, bytes, rows, steps, offset, seen) {
   const place = `/picture/${path.basename(target, '.jsonl')}`
   for (let start = 0; start < bytes.length; ) {
     let end = bytes.indexOf(10, start)
@@ -266,8 +289,10 @@ function walk(target, bytes, rows, steps, offset) {
     if (WANTED.test(line))
       try {
         const before = rows.length
-        take(JSON.parse(line), rows, steps, `${place}/${offset + start}`)
-        for (const row of rows.slice(before)) row.offset = offset + start
+        const event = JSON.parse(line)
+        seen?.(event, offset + start)
+        take(event, rows, steps, `${place}/${offset + start}`)
+        rows.slice(before).forEach((row, number) => Object.assign(row, { offset: offset + start, number }))
       } catch {}
     start = end + 1
   }
@@ -275,7 +300,10 @@ function walk(target, bytes, rows, steps, offset) {
 }
 
 // ---- pages of a chat --------------------------------------------------------------
-/** Where to start reading, to show about a screen or two that ends at `end`. At something the person wrote, if there is one. */
+/**
+ * Where to start reading, to show about a screen or two that ends at `end`. At something the person wrote, if there is one.
+ * Not between a step and its answer: the step would be without what it changed, said or saw.
+ */
 export function pageStart(target, end) {
   for (let size = 512 * 1024; ; size *= 4) {
     const from = Math.max(0, end - size)
@@ -283,10 +311,23 @@ export function pageStart(target, end) {
     const bytes = readBytes(target, from, end)
     const first = bytes.indexOf(10) + 1 // the line that was cut in two is for the page before
     if (!first) continue
-    const rows = walk(target, bytes.subarray(first), [], new Map(), from + first)
+    const asked = new Map() // id of a step -> where the line that started it is
+    const steps = [] // from there to where the line with its answer is
+    const rows = walk(target, bytes.subarray(first), [], new Map(), from + first, (event, at) => {
+      if (event.isSidechain || !Array.isArray(event.message?.content)) return
+      for (const block of event.message.content) {
+        if (block.type === 'tool_use') asked.set(block.id, at)
+        if (block.type === 'tool_result') steps.push([asked.get(block.tool_use_id) ?? -1, at]) // -1: started before this part
+      }
+    })
     if (!rows.length || (rows.length < 40 && size < 8e6)) continue
-    const mine = rows.find((row) => row.kind === 'me')
-    return mine && rows.length - rows.indexOf(mine) >= 20 ? mine.offset : from + first
+    const whole = (row) => !steps.some(([start, answer]) => start < row.offset && row.offset <= answer)
+    const mine = rows.find((row) => row.kind === 'me' && whole(row))
+    if (mine && rows.length - rows.indexOf(mine) >= 20) return mine.offset
+    const at = rows.findIndex(whole)
+    if (at >= 0 && (rows.length - at >= 20 || size >= 8e6)) return rows[at].offset
+    // A step that takes more of the file than this is cut after all.
+    if (size >= 32e6) return from + first
   }
 }
 
@@ -299,7 +340,7 @@ export function rowsSince(target, from) {
   if (page?.from !== from || page.end > size) page = { from, end: from, rows: [], steps: new Map() }
   kept.delete(target)
   kept.set(target, page)
-  if (kept.size > 4) kept.delete(kept.keys().next().value)
+  if (kept.size > 24) kept.delete(kept.keys().next().value) // up to 20 runs of tasks can work at once
   if (size > page.end) {
     const bytes = readBytes(target, page.end, size)
     const whole = bytes.lastIndexOf(10) + 1 // Claude may be in the middle of writing a line
@@ -309,26 +350,69 @@ export function rowsSince(target, from) {
   return page
 }
 
-/** Rows as the page shows them: steps that follow each other become one line. */
-export function itemsOf(rows) {
-  const items = []
-  for (const { offset, ...row } of rows) {
-    if (row.kind !== 'step') items.push(row)
-    else if (items.at(-1)?.kind === 'steps') items.at(-1).steps.push(row)
-    else items.push({ kind: 'steps', at: row.at, steps: [row] })
+// A step as the page gets it. What else is known of it stays here.
+function stepItem(step) {
+  const { offset, number, at, did, done, failed, command, output, more, change, pictures, links } = step
+  return {
+    kind: 'step', id: `${offset}-${number}`, at, did, text: wording(step), ...(!done && { unfinished: true }), ...(failed && { failed }),
+    ...(command && { command }), ...(output && { output }), ...(more && { more }), ...(change && { change }),
+    ...(pictures?.length && { pictures }), ...(went(step) && links.length && { links: oncePer('url', links) }),
   }
-  return items.map((item) => {
-    if (item.kind !== 'steps') return item
-    const pictures = item.steps.flatMap((step) => step.pictures ?? [])
-    // The pages Claude read come before the ones it only found.
-    const links = oncePer('url', item.steps.filter(went).sort((a, b) => a.links.length - b.links.length).flatMap((step) => step.links))
-    return {
-      kind: 'steps', at: item.at, text: sumUp(item.steps),
-      list: item.steps.map((step) => ({ text: wording(step), ...(step.failed && { failed: true }) })),
-      changes: item.steps.flatMap((step) => step.change ?? []),
-      ...(pictures.length && { pictures }), ...(links.length && { links }),
-    }
+}
+const looked = (row) => row?.kind === 'step' && !row.failed && row.pictures?.length > 0
+
+/** Rows as the page shows them. Steps with pictures that follow each other become one, so their pictures stay together. */
+export function itemsOf(rows) {
+  const groups = []
+  for (const row of rows) {
+    if (looked(row) && looked(groups.at(-1)?.[0])) groups.at(-1).push(row)
+    else groups.push([row])
+  }
+  return groups.map((group) => {
+    const [{ offset, number, result, ...row }] = group
+    if (row.kind !== 'step') return row
+    const [first, ...others] = group.map(stepItem)
+    if (!others.length) return first
+    const pictures = [first, ...others].flatMap((item) => item.pictures)
+    const links = oncePer('url', [first, ...others].flatMap((item) => item.links ?? []))
+    return { kind: 'step', id: first.id, at: first.at, did: 'look', text: `Looked at ${count(pictures.length, 'picture')}`, pictures, ...(links.length && { links }) }
   })
+}
+
+// ---- all pictures of a chat ----------------------------------------------------
+// A picture whose file is not on this computer any more was deleted. Pasted ones and screenshots never had a file.
+function there({ src }, source) {
+  const file = src.startsWith('/picture/added/') ? path.join(ADDED, ...src.split('/').slice(3).map(decodeURIComponent)) : source
+  return !file || fs.existsSync(file)
+}
+
+// shortcut: kept for every chat that was asked about until Orkovo closes, drop the oldest when that takes too much memory
+const galleries = new Map() // file -> how far it was read, and the rows with pictures until there
+const CHUNK = 8 * 1024 * 1024
+
+/** Every picture of a chat, in order. With `stepsOnly`, not those that came with a message. */
+export async function allPictures(target, stepsOnly = false) {
+  const { size } = fs.statSync(target)
+  let found = galleries.get(target)
+  if (!found || found.end > size) galleries.set(target, (found = { end: 0, rows: [], steps: new Map() }))
+  while (found.end < size) {
+    let bytes
+    let whole // whole lines only
+    for (let length = CHUNK; ; length *= 4) {
+      bytes = readBytes(target, found.end, Math.min(size, found.end + length))
+      whole = bytes.lastIndexOf(10) + 1
+      if (whole || found.end + length >= size) break
+    }
+    if (!whole) break // Claude is in the middle of writing a line
+    walk(target, bytes.subarray(0, whole), found.rows, found.steps, found.end)
+    found.end += whole
+    // A step and its result can be in two parts. What is done and has no picture is not needed any more.
+    found.rows = found.rows.filter((row) => row.pictures?.length || (row.kind === 'step' && !row.done))
+    for (const [id, step] of found.steps) if (step.done) found.steps.delete(id)
+    await new Promise(setImmediate) // a chat can be hundreds of megabytes: others get their turn
+  }
+  // Looked at each time, as a file can be deleted at any moment.
+  return found.rows.filter((row) => !stepsOnly || row.kind === 'step').flatMap((row) => (row.pictures ?? []).filter((picture) => there(picture, row.source)))
 }
 
 // ---- what a chat is about ------------------------------------------------------------

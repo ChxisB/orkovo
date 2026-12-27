@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
 import { ChevronRightIcon, FileIcon, Maximize2Icon, Minimize2Icon, PanelRightIcon, TriangleAlertIcon } from 'lucide-react'
+import { AiTile } from '@/components/ai'
 import { Tab } from '@/components/bits'
 import { Added } from '@/components/code'
 import { Edge, useWidth } from '@/components/resize'
 import { Button } from '@/components/ui/button'
 import { Documents, Pictures, WithLinks } from '@/components/viewer'
-import type { ChatFile, ChatPicture } from '@/lib/api'
-import { plural } from '@/lib/format'
+import type { ChatFile, ChatPicture, Provider } from '@/lib/api'
+import { aiName, plural } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 export type Panel = { id: string; name: string; /** Needs more room, like code next to code. */ roomy?: boolean; /** Does its own scrolling. */ whole?: boolean; view: ReactNode }
@@ -70,6 +72,13 @@ export function useEnd(on = true) {
 }
 export type End = ReturnType<typeof useEnd>
 
+/** Draws what comes above the part in view, and keeps that part where it is. Safari does not do this by itself. */
+export function keepPlace(box: Element, draw: () => void) {
+  const below = box.scrollHeight - box.scrollTop
+  flushSync(draw)
+  box.scrollTo({ top: box.scrollHeight - below, behavior: 'instant' })
+}
+
 const COLUMN = 'mx-auto w-full max-w-[720px]'
 /** Keeps the story and the message box in line, with or without a scroll bar. */
 const EDGES = 'px-6 [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]'
@@ -80,7 +89,8 @@ export function Log({ end, gap = 'gap-3.5 pt-3 pb-6', onClick, children }: { end
       // Opening something in here must not make the page jump to the end.
       onClickCapture={() => { end.atEnd.current = false; setTimeout(end.measure, 100) }}
       onClick={onClick}
-      className={cn(EDGES, 'min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset')}
+      // `relative` keeps the words for screen readers inside, so that they never push the whole page up.
+      className={cn(EDGES, 'relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset')}
     >
       <div ref={end.inner as RefObject<HTMLDivElement>} className={cn(COLUMN, 'flex flex-col', gap)}>{children}</div>
     </div>
@@ -91,18 +101,22 @@ export const Top = ({ children }: { children: ReactNode }) => <div className={cn
 /** Under the story, where the person writes. */
 export const Foot = ({ children }: { children: ReactNode }) => <div className={cn(EDGES, 'shrink-0 overflow-hidden pt-1 pb-4')}><div className={COLUMN}>{children}</div></div>
 
+/** The name above what an AI says, where it starts to speak. */
+export const Who = ({ provider }: { provider?: Provider }) => <p data-who className="mt-1 flex items-center gap-2 text-[13px] leading-5 font-semibold"><AiTile provider={provider} />{aiName(provider)}</p>
+
 const LONG = 1500
-/** What the person said. */
+/** What the person said: on the right, with their own colour, and named. */
 export function Mine({ text, files, pictures, documents, under, children }: { text: string; files?: string[]; pictures?: ChatPicture[]; documents?: ChatFile[]; under?: ReactNode; /** Above the words. */ children?: ReactNode }) {
   const [all, setAll] = useState(text.length <= LONG)
   return (
     // The pictures and links from here to the next one of these belong together.
-    <div data-mine className="flex flex-col items-end gap-1">
+    <div data-mine className="mt-1 flex flex-col items-end gap-1">
+      <p className="text-[13px] leading-5 font-semibold text-tone-blue-fg">You</p>
       {children}
       {pictures && <Pictures large items={pictures} className={pictures.length > 1 ? 'max-w-[min(82%,400px)]' : 'max-w-[82%] justify-end'} />}
       {documents && <Documents items={documents} className={documents.length > 1 ? 'max-w-[min(82%,400px)]' : 'max-w-[min(82%,240px)]'} />}
-      <div hidden={!text && !files} className="max-w-[82%] rounded-2xl rounded-br-[5px] bg-muted px-[15px] py-2.5 text-sm leading-6">
-        <p className="wrap-anywhere whitespace-pre-wrap"><span className="sr-only">You: </span><WithLinks text={all ? text : `${text.slice(0, LONG).trimEnd()}…`} /></p>
+      <div hidden={!text && !files} className="max-w-[82%] rounded-2xl rounded-br-[5px] border border-tone-blue-line bg-tone-blue-bg px-[15px] py-2.5 text-sm leading-6">
+        <p className="wrap-anywhere whitespace-pre-wrap"><WithLinks text={all ? text : `${text.slice(0, LONG).trimEnd()}…`} /></p>
         {!all && <button type="button" className="mt-1 text-[13px] font-medium underline underline-offset-4" onClick={() => setAll(true)}>Show all of it</button>}
         {files?.map((name, at) => <p key={at} className="mt-1 flex items-center gap-1.5 text-[13px]"><FileIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" /><span className="wrap-anywhere">{name}</span></p>)}
       </div>

@@ -11,7 +11,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Sort, Viewer, type Shown } from '@/components/viewer'
 import { go, request, useRead, type Provider, type Task, type Work } from '@/lib/api'
 import { useDictation } from '@/lib/dictation'
-import { asksForWork, guessWork, titleOf } from '@/lib/format'
+import { asksForTasks, asksForWork, guessWork, titleOf } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /** What was typed and not sent, while the page is open. */
@@ -62,8 +62,11 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
   const [picked, setPicked] = useState<Mode>() // by hand, for this message
   const leaving = useRef(false)
   // Only Normal moves to Factory by the wording: what to try in a test often reads like work, such as "make a booking".
-  const mode = picked ?? (chosen === 'normal' && asksForWork(text) ? 'factory' : chosen)
+  // A wish to add tasks goes to Normal, which can add several.
+  const several = chosen !== 'test' && asksForTasks(text)
+  const mode = picked ?? (several ? 'normal' : chosen === 'normal' && asksForWork(text) ? 'factory' : chosen)
   const auto = mode === 'factory' && !picked && chosen === 'normal'
+  const moved = auto ? 'Switched to Factory because you asked for work. Press Tab to change it.' : !picked && several && chosen !== 'normal' ? 'Switched to Normal, which can add several tasks from this. Press Tab to change it.' : ''
   const swap = () => {
     const next = ORDER[(ORDER.indexOf(mode) + 1) % ORDER.length]
     // On an empty box this chooses where to start, and the wording still counts. With words there, it overrules them.
@@ -187,7 +190,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
         </div>
         {foot}
       </div>
-      {(hint || modes) && <p role={modes && 'status'} className="mt-2 text-center text-xs text-muted-foreground">{modes && auto ? 'Switched to Factory because you asked for work. Press Tab to change it.' : hint ?? MODES[mode][1]}</p>}
+      {(hint || modes) && <p role={modes && 'status'} className="mt-2 text-center text-xs text-muted-foreground">{(modes && moved) || (hint ?? MODES[mode][1])}</p>}
       <Viewer shown={shown} onChange={setShown} />
       {project && <NameFile project={project} open={naming} onClose={() => setNaming(false)} onName={(name) => { setNaming(false); type(`${[text.trimEnd(), name].filter(Boolean).join(' ')} `) }} />}
     </form>

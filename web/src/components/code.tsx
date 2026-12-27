@@ -111,21 +111,37 @@ function inOrder(pairs: Pair[]): Shown[] {
   return [...lines, ...added]
 }
 
-/** Code with its file name and a button that shows it large. `nav` (Back / Next) shows in both places. */
-export function CodeBox({ file, title, lines, nav, className }: { file: string; title?: string; lines: CodeLine[]; nav?: ReactNode; className?: string }) {
+/** How many lines of an `inline` box show before more is asked for. */
+const SHORT = 12
+/**
+ * Code with its file name and a button that shows it large. `nav` (Back / Next) shows in both places.
+ * `inline` is for code among other things: one column and the first lines only, and the large one as always.
+ * `cut`: these are only the first lines of it.
+ */
+export function CodeBox({ file, title, lines, nav, className, inline, cut }: { file: string; title?: string; lines: CodeLine[]; nav?: ReactNode; className?: string; inline?: boolean; cut?: boolean }) {
   const [big, setBig] = useState(false)
+  const [all, setAll] = useState(false)
   const wanted = useSplit()
   const two = hasTwo(lines)
   const split = wanted && two
+  const long = Boolean(inline) && lines.length > SHORT
+  // The other lines are left out until they are asked for, so a long chat stays quick.
+  const shown = useMemo(() => (long && !all ? lines.slice(0, SHORT) : lines), [lines, long, all])
+  const scrolls = !inline || all
   const toggle = two && <Button variant={split ? 'outline' : 'ghost'} size="sm" aria-pressed={split} title="Show before and after next to each other" onClick={() => setSplit(!split)}><Columns2Icon />Split</Button>
   const name = <span className="flex min-w-0 flex-1 items-center gap-2"><FileCodeIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" /><span className="truncate font-mono text-[13px]" title={file}>{file}</span></span>
   return (
-    <div data-split={split || undefined} className={cn('overflow-hidden rounded-xl border bg-card', className)}>
-      <div className="flex min-h-11 items-center gap-3 border-b bg-muted/55 pr-1.5 pl-3.5">
+    <div data-split={(split && !inline) || undefined} className={cn('overflow-hidden rounded-xl border bg-card', className)}>
+      <div className={cn('flex items-center gap-3 border-b bg-muted/55 pr-1.5 pl-3.5', inline ? 'min-h-9' : 'min-h-11')}>
         {name}
-        <span className="flex gap-1">{toggle}<Button variant="ghost" size="sm" onClick={() => setBig(true)}><Maximize2Icon />Enlarge</Button></span>
+        <span className="flex gap-1">{!inline && toggle}<Button variant="ghost" size="sm" aria-haspopup="dialog" aria-expanded={big} onClick={() => setBig(true)}><Maximize2Icon />Enlarge</Button></span>
       </div>
-      <div className="max-h-[560px] overflow-y-auto" tabIndex={0} role="region" aria-label={`Code in ${file}`}><Lines lines={lines} split={split} /></div>
+      <div className={cn(scrolls && 'max-h-[560px] overflow-y-auto')} {...(scrolls && { tabIndex: 0, role: 'region', 'aria-label': `Code in ${file}` })}><Lines lines={shown} split={split && !inline} /></div>
+      {long && (
+        <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="flex min-h-8 w-full items-center justify-center border-t text-xs font-medium text-muted-foreground outline-none hover:bg-muted/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset">
+          {all ? 'Show less' : `Show ${cut ? 'the first' : 'all'} ${lines.filter((line) => line.kind !== 'gap').length} lines`}
+        </button>
+      )}
       <Dialog open={big} onOpenChange={setBig}>
         <DialogContent showCloseButton={false} className={cn('flex h-[92svh] w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0', split ? 'max-w-[1680px] sm:max-w-[1680px]' : 'max-w-[1240px] sm:max-w-[1240px]')}>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-5 py-3">

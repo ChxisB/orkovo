@@ -167,11 +167,12 @@ export const TASK_STEP = 'You are one step of a task run from the Orkovo dashboa
 const RULES = `${TASK_STEP} Nobody is watching this session: the person only sees your structured result.
 - Write it in short, plain sentences.
 - If something only the person can decide stops you, return status "question". Settle everything else yourself.
+- When the person asks you to add tasks, do not do that work yourself: write one line for each, as "TASK: the work in a few words". Orkovo adds them, and they wait until the person starts them.
 - If a command or edit is refused, do not work around it. Say so in the summary.
 - Do not commit, push or open a pull request unless this step tells you to.`
 
 const ANSWER = `# First: is there work to do?
-If what the person wrote is only a greeting, thanks, small talk or a question you can answer without making or changing anything, return status "answered" with your answer to them in "summary", and do nothing else of this step. Read only what you need for the answer. If they want something made, changed, fixed or researched at length, that is work: carry on with the step.`
+If what the person wrote is only a greeting, thanks, small talk, a wish to add tasks or a question you can answer without making or changing anything, return status "answered" with your answer to them in "summary", and do nothing else of this step. Read only what you need for the answer. If they want something made, changed, fixed or researched at length, that is work: carry on with the step.`
 
 const JOBS = {
   plan: ({ agents }) => `Plan this task. Read the code first. Change nothing.
@@ -292,12 +293,14 @@ const refuseText = (kind) =>
     : kind === 'try'
       ? 'say so in your reply, and that the Factory can make it.'
       : 'say so in your reply, and that they can ask for it again when the task is done.'
-const conversation = (comments, taskId) => `${COMMENTS}\n${comments.map((item) => `${item.from ? NAMES[item.from] : 'The person'}: ${item.part ? `(On the sub-task "${item.part}") ` : ''}${item.text}${item.about ? spotText(taskId, item.about) : ''}`).join('\n\n')}`
+const added = ({ tasks }) => (tasks ? ` (Orkovo added these tasks: ${tasks.map((one) => one.title).join('; ')})` : '')
+const conversation = (comments, taskId) => `${COMMENTS}\n${comments.map((item) => `${item.from ? NAMES[item.from] : 'The person'}: ${item.part ? `(On the sub-task "${item.part}") ` : ''}${item.text}${added(item)}${item.about ? spotText(taskId, item.about) : ''}`).join('\n\n')}`
 // The comments on a task, as one conversation. Claude's answer is a message of its own, so the person need not wait for the step to end.
 export function commentsText(comments, kind, provider = 'claude', taskId = '') {
   const parts = []
   if (comments.some((item) => !item.from && !item.answered)) {
     parts.push(`The person wrote a comment on this task and waits for an answer to it. ${provider === 'claude' ? 'Before anything else, answer in a message of its own that starts with "Reply:", in one to three plain sentences. They read that message on the task.' : 'Put your answer in "reply" in your result, in one to three plain sentences.'} Then take the comment into account, carry on with this step and return its result as before.
+If they ask for tasks to be added, such as "add these two as tasks", end that answer with one line for each, as "TASK: the work in a few words". Orkovo adds them to the plan of this task, and they wait until the person starts them.
 If you do not agree with what they ask, do not just go along with it: say in your answer that you do not agree, and why. If doing it could break something or can not be undone, return status "question" and let them decide. Otherwise do it, as it is their call.
 If you only do one piece of the work and the comment is about another piece, leave it and write no reply. If they ask for a change that this step must not make, ${refuseText(kind)}`)
   }
@@ -318,6 +321,7 @@ export const TALK = {
 export const talkText = (comments, kind, taskId) => [
   `The person stopped you to say something. Your work so far is kept. Answer them now and do nothing else: change nothing, and read a file only if the answer needs it.
 In "summary", first answer what they asked, honestly, in short and plain sentences. If you do not agree with what they ask, say so and why. If they ask for a change that this step must not make, ${sendsBack(kind) ? 'then when you carry on, ' : ''}${refuseText(kind)}
+If they ask for tasks to be added, such as "add these two as tasks", that is not work for you: end "summary" with one line for each, as "TASK: the work in a few words". Orkovo adds them to the plan of this task, and they wait until the person starts them. When that is all they asked, nothing is left to decide.
 In "next", choose "carry on" only when they told you what to do and nothing is left to decide. Choose "wait" when they asked something, are not happy with the direction, or have to decide something. When in doubt, choose "wait".`,
   conversation(comments, taskId),
 ].join('\n\n')
@@ -369,16 +373,35 @@ export function promptFor(job, { task, step, run, project, agents, diff, notes, 
   return parts.join('\n\n')
 }
 
+// The lines with which an AI asks for tasks: FACTORY starts one, TASK only adds it. `rest` is what else it said.
+const ASKS_TASK = /^\s*(FACTORY|TASK):[ \t]*(\S.*)$/
+export function askedTasks(said) {
+  const tasks = []
+  const rest = []
+  let code = false
+  for (const row of String(said ?? '').split('\n')) {
+    if (/^\s*```/.test(row)) code = !code
+    const [, word, words] = (!code && row.match(ASKS_TASK)) || []
+    const title = line(words, 200)
+    if (!title) rest.push(row)
+    // Ten at most from one answer.
+    else if (tasks.length < 10 && !tasks.some((one) => one.title === title)) tasks.push({ title, start: word === 'FACTORY' })
+  }
+  return { tasks, rest: rest.join('\n').trim() }
+}
+
 // What a chat from the Chats page knows from the start, next to the project's own CLAUDE.md.
-// A chat in Normal mode answers at once and changes nothing. Work goes to the Factory, which this line asks for.
-export const HANDOFF = /^\s*FACTORY:[ \t]*(\S.*)$/m
+// A chat in Normal mode answers at once and changes nothing. Work goes to the Factory, which these lines ask for.
 const NORMAL = `The person started this chat from the Orkovo dashboard, in Normal mode. Answer straight away, in plain words. You can read the project here. You can not change it or run anything.
 Orkovo's Factory does the work: it plans, asks the person, builds and checks. When the person wants something made, changed or fixed in the project, or planned so that it can be built, do not do it yourself. Reply with only this one line:
 FACTORY: <the work, in a few words>
+For several separate pieces of work, write one such line for each.
+When they ask you to add tasks, such as "add these two as tasks", reply with one line for each task instead. Those are only added, and wait until the person starts them:
+TASK: <the work, in a few words>
 Questions, explanations and talk you answer yourself.`
 
 export function chatNotes({ standards, design, related, notes, normal }) {
-  const parts = [normal ? NORMAL : 'The person started this chat from the Orkovo dashboard. They see your messages, the names of the files you read and the changes you make.']
+  const parts = [normal ? NORMAL : 'The person started this chat from the Orkovo dashboard. They see your messages, the names of the files you read and the changes you make.\nWhen they ask you to add tasks, such as "add these two as tasks", do not do that work now: write one line for each, as "TASK: the work in a few words". Orkovo adds them to the Factory, where they wait until the person starts them.']
   if (standards) parts.push(`# Standards\n${FOLLOW.build.replace(', where they fit this piece', '')}\n${standards}`)
   if (design) parts.push(`# Design system\nThis is for anything people see on a screen. ${FOLLOW.own}\n${design}`)
   if (related.length) parts.push(`# Related projects\n${related.map((item) => `- ${item.name}, in ${item.path}. You may ${ACCESS.look}.`).join('\n')}`)

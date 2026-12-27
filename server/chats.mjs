@@ -5,16 +5,16 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { HOME, WAITING, accountEnv, claudeAccounts, claudeDir, file, holds } from './home.mjs'
 import { joinsChats } from './hooks.mjs'
-import { CHOICE, fences, forOthers, providerOf, relatedTo } from './factory.mjs'
+import { CHOICE, REPLY, fences, forOthers, providerOf, relatedTo } from './factory.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
 import { CHATS, chatFile } from './accounts.mjs'
 import { describe } from './claude.mjs'
 import { notesFolder } from './machine.mjs'
 import { bringChat, sessionsFolder } from './project.mjs'
-import { COMMENTS, HANDOFF, TASK_STEP, chatNotes } from './prompts.mjs'
+import { COMMENTS, TASK_STEP, askedTasks, chatNotes } from './prompts.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
-import { NAMES, PROVIDERS, accountOf, factoryFor, getConfig, getTask, listTasks, load, newId, save } from './store.mjs'
-import { FILES, STOPPED, aboutChat, addedFrom, addedPicture, firstLine, firstWords, inside, itemsOf, pageRows, pageStart, pictureAt, readBytes, rowsSince } from './transcript.mjs'
+import { NAMES, PROVIDERS, accountOf, factoryFor, getConfig, getTask, listTasks, load, newId, readLog, save } from './store.mjs'
+import { FILES, STOPPED, aboutChat, addedFrom, addedPicture, addedPictures, allPictures, firstLine, firstWords, inside, itemsOf, outputOf, pageRows, pageStart, pictureAt, readBytes, rowsSince } from './transcript.mjs'
 
 const TREES = path.join(HOME, 'worktrees')
 const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}$/
@@ -158,6 +158,24 @@ export function watchChats(tell) {
   return { all, close: () => watchers.forEach((watcher) => watcher.close()) }
 }
 
+// An answer that named tasks, as the page shows it: what else it said, and then what came of each line.
+function withTasks(item, normal, handed) {
+  const { tasks, rest } = askedTasks(item.text)
+  // The same work can be named twice. A line has a task only when one was made after it.
+  const made = tasks.map(({ title }) => handed?.find((one) => one.title === title && one.at >= Date.parse(item.at)))
+  // In a chat that does the work itself, such a line only counts when Orkovo made a task of it.
+  if (!tasks.length || (!normal && !made.some(Boolean))) return item
+  return [
+    ...(rest ? [{ ...item, text: rest }] : []),
+    ...tasks.flatMap(({ title, start }, at) => {
+      if (!normal && !made[at]) return []
+      const task = made[at] && getTask(made[at].task)
+      const waits = task?.status === 'upcoming' ? { starts: true } : task?.steps.some((step) => step.kind === 'plan') && { plans: true }
+      return { kind: 'factory', at: item.at, text: title, ...(!start && { later: true }), ...(task && { taskId: task.id, ...waits }) }
+    }),
+  ]
+}
+
 export function createChats({ runAI, factory, notify, changed = () => {} }) {
   const here = new Map() // chat id -> a chat that Orkovo ran since it started: { running, project, cwd, title, text, question, … }
   const sent = new Map() // chat id -> messages that are not in the saved chat yet
@@ -278,24 +296,20 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
   const settle = (chat, items) => {
     const { brief, copyOf, copiedAt, mode, handed } = chat.inner
     // The instructions for a step of a task are long, and not what the person wrote. Around a comment there are some too.
-    const shown = items.map((item) => {
-      // The line that asks for the Factory is shown as what came of it.
-      const asked = mode === 'normal' && item.kind === 'claude' && item.text.match(HANDOFF)?.[1].trim()
-      if (asked) {
-        // The same work can be named twice. A line has a task only when one was made after it.
-        const made = handed?.find((one) => one.title === asked && one.at >= Date.parse(item.at))
-        const task = made && getTask(made.task)
-        const waits = task?.status === 'upcoming' ? { starts: true } : task?.steps.some((step) => step.kind === 'plan') && { plans: true }
-        return { kind: 'factory', at: item.at, text: asked, ...(task && { taskId: task.id, ...waits }) }
-      }
+    const shown = items.flatMap((item) => {
+      // The lines that ask for tasks are shown as what came of them.
+      if (item.kind === 'claude') return withTasks(item, mode === 'normal', handed)
       if (item.kind !== 'me') return item
       if (item.text.startsWith(TASK_STEP)) return { ...item, text: [chat.task?.title, brief].filter((part, at, both) => part && both.indexOf(part) === at).join('\n') }
       const [, comments] = item.text.split(`${COMMENTS}\n`)
       return chat.task && comments ? { ...item, text: comments.replace(/^The person: /gm, '') } : item
     })
-    const at = copyOf ? shown.findIndex((item) => Date.parse(item.at) >= copiedAt) : -1
-    if (at > 0) shown.splice(at, 0, { kind: 'note', text: `You carried on here, in a copy. The chat in ${copyOf} stays as it is.` })
-    return shown
+    // An answer can name the same task twice. It is shown where it was named first.
+    const tasks = new Set()
+    const once = shown.filter((item) => !item.taskId || item.kind !== 'factory' || (!tasks.has(item.taskId) && tasks.add(item.taskId)))
+    const at = copyOf ? once.findIndex((item) => Date.parse(item.at) >= copiedAt) : -1
+    if (at > 0) once.splice(at, 0, { kind: 'note', text: `You carried on here, in a copy. The chat in ${copyOf} stays as it is.` })
+    return once
   }
 
   function read(chat, from, have) {
@@ -309,11 +323,11 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
     const question = own?.running ? own.question && shownQuestion(own) : run?.question && { id: run.id, kind: run.question.kind, text: run.question.text, detail: run.question.detail, options: run.question.options.map((label) => ({ label })) }
     // What Claude is doing or asking now has its own place below the chat.
     const live = ['work', 'ask'].includes(chat.state)
-    const asking = (words) => chat.inner.mode === 'normal' && HANDOFF.test(words)
+    const asking = (words) => chat.inner.mode === 'normal' && askedTasks(words).tasks.length > 0
     const rows = page.rows.filter((row) => !(live && ((row.kind === 'step' && !row.done) || (row.kind === 'claude' && asking(row.text)))) && !(question && row.asks))
     const version = `${start}-${page.end}-${rows.length}-${chat.inner.handed?.length ?? 0}`
-    // What Claude is writing now, until it is in the saved chat. Not the line for the Factory, also while only a part of it is there.
-    const hidden = chat.inner.mode === 'normal' && own?.text && (asking(own.text) || 'FACTORY:'.startsWith(own.text.trim()))
+    // What Claude is writing now, until it is in the saved chat. Not a line for the Factory, also while only a part of it is there.
+    const hidden = chat.inner.mode === 'normal' && own?.text && (asking(own.text) || ['FACTORY:', 'TASK:'].some((word) => word.startsWith(own.text.trim())))
     const text = own?.running && !hidden && !page.rows.slice(-8).some((row) => row.kind === 'claude' && same(row.text, own.text)) ? own.text : ''
     // Until the chat goes on somewhere else.
     const problem = !own?.running && own?.problem && !(Date.parse(last?.at) > own.failedAt) ? own.problem : ''
@@ -325,6 +339,62 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
       text, question: question || null, waiting,
       problem: last?.bad ? '' : problem,
     }
+  }
+
+  // ---- what a task did, and its pictures ------------------------------------------
+  const taskAt = (taskId) => {
+    const task = getTask(taskId)
+    if (!task) throw new Error('That task no longer exists.')
+    return task
+  }
+  // Where the chat of a run is saved. Not looked for among all chats, which takes long.
+  function runFile(task, run) {
+    let found = []
+    if (providerOf(task, run.step) !== 'claude') found = run.chat ? [chatFile(task.projectId, run.chat)] : []
+    else if (run.sessionId) {
+      const project = getConfig().projects.find((item) => item.id === task.projectId)
+      // Also where its worktree was, so the chat can still be read after that is removed.
+      const dirs = [project?.path, task.worktree?.path, path.join(TREES, task.projectId, task.id)].filter(Boolean)
+      found = dirs.flatMap((dir) => claudeAccounts().map((account) => path.join(sessionsFolder(path.resolve(dir), account), `${run.sessionId}.jsonl`)))
+    }
+    const writtenAt = (item) => fs.statSync(item, { throwIfNoEntry: false })?.mtimeMs ?? 0
+    const [target] = found.filter(writtenAt).sort((a, b) => writtenAt(b) - writtenAt(a))
+    if (target) saved.set(path.basename(target, '.jsonl'), target) // for the pictures in it
+    return target
+  }
+  // When the first thing at this place or after it was.
+  function timeAt(target, from) {
+    const { size } = fs.statSync(target)
+    for (let length = 1024 * 1024; ; length *= 4) {
+      const [row] = pageRows(target, from, Math.min(size, from + length))
+      if (row || from + length >= size) return row?.at
+    }
+  }
+  // Orkovo runs the command that must pass by itself, so the chat does not have it. The run keeps how each time ended.
+  // Placed by its time, on the page of that time.
+  function mustRuns(run, first, end) {
+    return run.musts
+      .filter(({ at }) => at >= first && (!end || at < end))
+      .map(({ at, command, failed }) => ({ kind: 'step', id: `must-${Date.parse(at)}`, at, did: 'run', text: `Ran ${firstLine(command)}`, command, ...(failed && { failed: true, output: outputOf(failed, true).output }) }))
+  }
+  // The rows of one page of a run's chat as the task shows them. `end` is where the next page starts.
+  function runItems(task, run, target, all, from, end) {
+    const busy = ['running', 'waiting'].includes(run.status)
+    // The task shows by itself what was asked, the result, and the replies to comments.
+    const rows = all.filter((row) => row.kind !== 'me' && !row.result && !(row.kind === 'claude' && REPLY.test(row.text)) && !(busy && row.kind === 'step' && !row.done))
+      // Tasks it added are shown with its answer on the task.
+      .flatMap((row) => {
+        if (row.kind !== 'claude') return row
+        const { tasks, rest } = askedTasks(row.text)
+        return !tasks.length ? row : rest ? { ...row, text: rest } : []
+      })
+    const items = itemsOf(rows)
+    const own = run.musts ? mustRuns(run, from ? all[0]?.at : '', end === undefined ? undefined : timeAt(target, end)) : []
+    for (const item of own) {
+      const next = items.findIndex((one) => one.at > item.at)
+      items.splice(next < 0 ? items.length : next, 0, item)
+    }
+    return { items, count: rows.length + own.length }
   }
 
   // ---- Claude's questions -------------------------------------------------------
@@ -410,28 +480,46 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
     return target
   }
 
-  // Makes a task from a chat. It gets what was said there, so the person does not explain it again.
-  function makeTask(id, { title, work, message, approve }) {
-    const { target, size, project, handed } = must(id).inner
-    const said = (target ? pageRows(target, 0, size) : [])
-      .filter((row) => (row.kind === 'me' || row.kind === 'claude') && !HANDOFF.test(row.text))
-      .map((row) => `${row.kind === 'me' ? 'The person' : 'Claude'}: ${row.text}`)
-    const details = [message?.text, said.length && `The chat this came from:\n\n${said.join('\n\n').slice(-40_000)}`].filter(Boolean).join('\n\n')
+  // Makes tasks from a chat. Each gets what was said there, so the person does not explain it again. `known` has the ones
+  // that this answer made already, by title.
+  function makeTasks(id, wanted, { work, message, approve, known = new Map() }) {
+    const { target, size, project, handed = [] } = must(id).inner
+    const fresh = wanted.filter(({ title }) => !known.has(title)).length
+    const said = (target && fresh ? pageRows(target, 0, size) : [])
+      .filter((row) => row.kind === 'me' || row.kind === 'claude')
+      .flatMap((row) => {
+        const text = row.kind === 'me' ? row.text : askedTasks(row.text).rest
+        return text ? `${row.kind === 'me' ? 'The person' : 'Claude'}: ${text}` : []
+      })
+    const details = [fresh > 1 && `This is one of ${fresh} tasks from a chat. Do only what the title of this task names.`, message?.text, said.length && `The chat this came from:\n\n${said.join('\n\n').slice(-40_000)}`].filter(Boolean).join('\n\n')
     const paths = [...new Set([...(load('chats', {})[id]?.paths ?? []), ...(message?.paths ?? [])])]
-    const task = factory.add({ projectId: project.id, title, work, details: withFiles(details, paths).whole, start: true }, { approve })
-    know(id, { handed: [...(handed ?? []), { title, task: task.id, at: Date.now() }] })
-    return task
-  }
-  // An answer of a Normal chat is complete. When it says that this is work, the work goes to the Factory, unless the person
-  // chose to stay in Normal: then the page offers it.
-  function handOver(id, own, answer) {
-    const title = own.mode === 'normal' && !own.stay && !own.stopped && answer.match(HANDOFF)?.[1].trim()
-    if (!title) return
+    const made = []
     try {
-      makeTask(id, { title, work: own.work, approve: true })
+      for (const { title, start } of wanted) {
+        // One that was named before is not made again. It is noted once more, so this line of the chat shows it too.
+        if (!known.has(title)) known.set(title, factory.add({ projectId: project.id, title, work, details: withFiles(details, paths).whole, start }, { approve }).id)
+        made.push({ title, task: known.get(title), at: Date.now() })
+      }
+    } finally {
+      // Also the ones made before one could not be.
+      if (made.length) know(id, { handed: [...handed, ...made] })
+    }
+    return made
+  }
+  // One message of an answer. Each is read as it comes, as an answer can go on after it names tasks. Tasks it was asked to
+  // add are added. In a Normal chat, work that it names goes to the Factory and starts, unless the person chose to stay in
+  // Normal: then the page offers it.
+  function handOver(id, own, said) {
+    if (own.stopped) return
+    const wanted = askedTasks(said).tasks.filter(({ start }) => !start || (own.mode === 'normal' && !own.stay))
+    if (!wanted.length) return
+    try {
+      makeTasks(id, wanted, { work: own.work, approve: true, known: own.made })
     } catch (error) {
       console.error(new Date().toISOString(), 'A chat could not be handed to the Factory:', error.message)
     }
+    // The lines that asked for them now show what came of them.
+    changed()
   }
   // Lets go of a Claude that waits for a next message.
   const drop = (own) => ((own.warm = false), own.stop())
@@ -450,7 +538,7 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
     fs.mkdirSync(FILES_DIR, { recursive: true, mode: 0o700 })
     const normal = mode === 'normal'
     const brief = notesFor(config, project, related, normal)
-    const own = { running: true, provider, project, cwd, account, title, mode, stay, work, at: Date.now(), text: '', question: null, late: [] }
+    const own = { running: true, provider, project, cwd, account, title, mode, stay, work, at: Date.now(), text: '', question: null, late: [], made: new Map() }
     here.set(id, own)
     changed()
     let asking = Promise.resolve() // one question at a time, even when Claude asks for several things at once
@@ -463,9 +551,8 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
       ...(normal && QUICK[provider]),
       ...(normal && claudes && {
         keep: STAYS,
-        onTurn: (answer) => {
+        onTurn: () => {
           Object.assign(own, { running: false, warm: true, turned: Date.now() })
-          handOver(id, own, answer)
           changed()
         },
       }),
@@ -482,18 +569,19 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
         own.summingUp = on
         changed()
       },
+      // Each message as a whole, once it is written.
+      onActivity: (_, whole) => whole && handOver(id, own, whole),
       // Normal mode changes nothing, so there is nothing to ask.
       onAsk: normal ? undefined : (request) => (asking = asking.then(() => new Promise((resolve) => {
         if (own.stopped || !own.running) return resolve(false)
         Object.assign(own, { question: questionFor(request, cwd, NAMES[provider]), reply: resolve })
-        notify('Your answer is needed', title)
+        notify(title, `Your answer is needed. ${project.name}: ${shownQuestion(own).text}`)
         changed()
       }))),
     })
     Object.assign(own, { say, stop, interrupt })
     if (pid) ours.add(pid)
-    // Claude gives each answer to onTurn. The others are done with the one answer.
-    done.then(() => claudes || handOver(id, own, own.text)).catch((error) => {
+    done.catch((error) => {
       if (own.stopped) return
       Object.assign(own, { problem: error.message, failedAt: Date.now() })
       console.error(new Date().toISOString(), 'A chat stopped:', error.message)
@@ -524,6 +612,48 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
       const chat = must(id)
       const from = pageStart(chat.inner.target, before)
       return { from, items: settle(chat, itemsOf(pageRows(chat.inner.target, from, before))) }
+    },
+    /** Every picture of a chat, also those far back. */
+    async pictures(id) {
+      const { target } = must(id).inner
+      return { pictures: target ? await allPictures(target) : [] }
+    },
+    /** The chat of one run of a task, or what its log says when no chat was saved. With `before`, the part before. */
+    runChat(taskId, runId, { from, have, before }) {
+      const task = taskAt(taskId)
+      const run = task.runs.find((item) => item.id === runId)
+      if (!run) throw new Error('That step is not part of this task.')
+      const target = runFile(task, run)
+      if (!target) return { lines: readLog(run.id) }
+      if (before != null) {
+        const start = pageStart(target, before)
+        return { from: start, items: runItems(task, run, target, pageRows(target, start, before), start, before).items }
+      }
+      const start = from ?? pageStart(target, fs.statSync(target).size)
+      const page = rowsSince(target, start)
+      const { items, count } = runItems(task, run, target, page.rows, start)
+      const version = `${start}-${page.end}-${count}`
+      return { version, from: start, items: version === have ? undefined : items }
+    },
+    /** Every picture of a task, in the order of its story: what it was asked with, then its runs and comments by time. */
+    async taskPictures(taskId) {
+      const task = taskAt(taskId)
+      const story = [
+        ...task.runs.filter((run) => run.startedAt).map((run) => ({ at: run.startedAt, run })),
+        ...(task.comments ?? []).map((comment) => ({ at: comment.at, comment })),
+      ].sort((a, b) => a.at.localeCompare(b.at))
+      const pictures = addedPictures(task.details)
+      for (const { run, comment } of story) {
+        if (run) {
+          const target = runFile(task, run)
+          if (target) pictures.push(...(await allPictures(target, true)))
+          continue
+        }
+        pictures.push(...addedPictures(comment.text))
+        const { shot, name } = comment.about ?? {}
+        if (shot && factory.views.shot(taskId, ...shot.split('/'))) pictures.push({ src: `/live/${taskId}/${shot}`, name })
+      }
+      return { pictures: [...new Map(pictures.map((item) => [item.src, item])).values()] }
     },
     /** A picture in a chat, by the address that transcript.mjs gave it. */
     picture(id, at) {
@@ -579,7 +709,7 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
         fs.writeFileSync(`${target}.new`, JSON.stringify({ text: message.whole, at: Date.now(), message }), { mode: 0o600 })
         fs.renameSync(`${target}.new`, target)
       } else if (kept && own.say(message.whole)) {
-        Object.assign(own, how, { running: true, warm: false, stopped: false, problem: '', text: '', summingUp: false, at: Date.now() })
+        Object.assign(own, how, { running: true, warm: false, stopped: false, problem: '', text: '', summingUp: false, at: Date.now(), made: new Map() })
         remember(id, message)
         changed()
       } else {
@@ -618,7 +748,9 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
       const title = message ? firstLine(message.text, 80) : String(body.title ?? '').trim()
       if (!title) throw new Error('Say what you want done.')
       // Unless the person chose the Factory by hand, the plan waits for their OK.
-      return { id: makeTask(id, { title, work: body.work, message, approve: !message || body.auto === true }).id, projectId: project.id }
+      // `later`: only add it, as the answer asked.
+      const [made] = makeTasks(id, [{ title, start: body.later !== true }], { work: body.work, message, approve: !message || body.auto === true })
+      return { id: made.task, projectId: project.id }
     },
     /** Lets go of every Claude that waits for a next message, as after a sign-in or a change of settings. */
     endWaiting() {

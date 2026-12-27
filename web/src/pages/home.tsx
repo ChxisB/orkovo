@@ -1,27 +1,24 @@
 import { useEffect, useState } from 'react'
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, PlusIcon, SlidersHorizontalIcon } from 'lucide-react'
+import { CheckIcon, PlusIcon, SlidersHorizontalIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { LineRow, Quiet, SmallHead, StateWord, useClock } from '@/components/bits'
 import { begin, drafts, MessageBox, QuietTrigger } from '@/components/message-box'
+import { NeedsYou } from '@/components/needs-you'
 import { Page, Scroll } from '@/components/page'
-import { QuestionCard } from '@/components/question'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/select'
 import { go, useStore, type Task, type Work } from '@/lib/api'
-import { isSnoozed, nearlyFull, questionsOf, SPACE, statusOf, when, WORK, WORKS } from '@/lib/format'
+import { goingOf, nearlyFull, SPACE, statusOf, when, WORK, WORKS } from '@/lib/format'
 import { peek } from '@/lib/peek'
 
 export default function HomePage() {
   const { state, tasks, projects, projectName, send, space } = useStore()
-  const [at, setAt] = useState(0)
   useClock()
 
   if (!projects.length) return <Start />
 
-  const questions = tasks.flatMap((task) => questionsOf(task).filter((run) => run.question?.kind !== 'ship' && !isSnoozed(run)).map((run) => ({ task, run }))).sort((a, b) => (a.run.askedAt ?? '').localeCompare(b.run.askedAt ?? ''))
-  const now = Math.min(at, questions.length - 1)
-  const open = questions[now]
-  const look = tasks.filter((task) => task.status === 'failed' || (statusOf(task) === 'check' && !questionsOf(task).some(isSnoozed)))
+  const needs = tasks.filter((task) => goingOf(task) === 'you')
+  const look = tasks.filter((task) => goingOf(task) === 'check')
   const working = tasks.some((task) => statusOf(task) === 'working')
   const ids = new Set(projects.map((project) => project.id))
   const waiting = tasks.filter((task) => task.status === 'upcoming')
@@ -39,17 +36,7 @@ export default function HomePage() {
         <NewTask key={space} />
       </div>
 
-      {open ? (
-        <section aria-label="Needs your answer" className="flex flex-col gap-1.5">
-          <SmallHead action={questions.length > 1 && (
-            <span className="flex items-center gap-1 tabular-nums">{now + 1} of {questions.length}
-              <Button variant="ghost" size="icon-sm" aria-label="The question before" onClick={() => setAt((now - 1 + questions.length) % questions.length)}><ChevronLeftIcon /></Button>
-              <Button variant="ghost" size="icon-sm" aria-label="The next question" onClick={() => setAt((now + 1) % questions.length)}><ChevronRightIcon /></Button>
-            </span>
-          )}><span aria-hidden className="size-1.5 rounded-full bg-tone-amber" /><span className="text-tone-amber-fg">Needs your answer</span></SmallHead>
-          <QuestionCard key={open.run.id + open.run.askedAt} task={open.task} run={open.run} about={`${open.task.title}, ${projectName(open.task.projectId)}`} />
-        </section>
-      ) : !look.length && (
+      {needs.length > 0 ? <NeedsYou tasks={needs} /> : !look.length && (
         <div className="flex flex-col items-center py-4 text-center text-sm">
           <CheckIcon aria-hidden className="size-5 text-tone-green-fg" />
           <p className="mt-2 font-medium">Nothing needs you</p>
