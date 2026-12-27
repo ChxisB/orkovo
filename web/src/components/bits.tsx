@@ -18,7 +18,7 @@ const DOTS: Record<Tone, string> = { plain: 'bg-ring', amber: 'bg-tone-amber', b
 export function Chip({ tone = 'plain', dot, className, children, ...props }: ComponentProps<'span'> & { tone?: Tone; dot?: boolean | 'live' }) {
   return (
     <span className={cn('inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs font-medium whitespace-nowrap [&_svg]:size-3', TONES[tone], className)} {...props}>
-      {dot && <span aria-hidden className={cn('size-[7px] rounded-full', DOTS[tone], dot === 'live' && 'motion-safe:animate-pulse')} />}
+      {dot && <span aria-hidden className={cn('size-[7px] rounded-full', DOTS[tone], dot === 'live' && 'motion-safe:animate-live')} />}
       {children}
     </span>
   )
@@ -28,7 +28,7 @@ const WORDS: Record<Tone, string> = { plain: 'text-muted-foreground', amber: 'te
 export function Word({ tone = 'plain', live, className, children }: { tone?: Tone; live?: boolean; className?: string; children: ReactNode }) {
   return (
     <span className={cn('inline-flex shrink-0 items-center gap-1.5 text-xs font-medium whitespace-nowrap', WORDS[tone], className)}>
-      {live && <span aria-hidden className={cn('size-1.5 rounded-full motion-safe:animate-pulse', DOTS[tone])} />}
+      {live && <span aria-hidden className={cn('size-1.5 rounded-full motion-safe:animate-live', DOTS[tone])} />}
       {children}
     </span>
   )

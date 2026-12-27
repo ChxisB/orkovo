@@ -115,7 +115,7 @@ export const Did = ({ items }: { items: { text: string; failed?: boolean }[] }) 
 /** Something that went wrong, in the story. */
 export const Trouble = ({ children }: { children: ReactNode }) => <div className="flex gap-2.5 text-sm leading-6"><TriangleAlertIcon aria-hidden className="mt-1 size-4 shrink-0 text-tone-amber-fg" /><div className="min-w-0 flex-1 wrap-anywhere">{children}</div></div>
 /** What happens at this moment. */
-export const NowLine = ({ live = true, children }: { live?: boolean; children: ReactNode }) => <div className="flex min-h-7 items-center gap-2.5 text-[13px] text-muted-foreground"><span aria-hidden className={cn('size-2 shrink-0 rounded-full', live ? 'bg-tone-blue motion-safe:animate-pulse' : 'bg-ring')} /><div className="min-w-0 wrap-anywhere">{children}</div></div>
+export const NowLine = ({ live = true, children }: { live?: boolean; children: ReactNode }) => <div className="flex min-h-7 items-center gap-2.5 text-[13px] text-muted-foreground"><span aria-hidden className={cn('size-2 shrink-0 rounded-full', live ? 'bg-tone-blue motion-safe:animate-live' : 'bg-ring')} /><div className="min-w-0 wrap-anywhere">{children}</div></div>
 /** Opens the changes on the right. */
 export function FilesRow({ count, added, removed, onClick }: { count: number; added: number; removed: number; onClick: () => void }) {
   return (

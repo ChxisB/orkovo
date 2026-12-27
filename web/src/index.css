@@ -64,6 +64,12 @@
     --radius-2xl: calc(var(--radius) * 1.8);
     --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
+    /* The dot of work under way beats three times and then stands still. One that never stops has the screen drawn all the time. */
+    --animate-live: live 2s cubic-bezier(0.4, 0, 0.6, 1) 3;
+    @keyframes live {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
 }
 
 :root {

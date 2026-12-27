@@ -132,7 +132,33 @@ function about(target, { size, mtimeMs }) {
 
 const same = (a, b) => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim()
 
-export function createChats({ runAI, factory, notify }) {
+/** Says when a chat may have changed, so the page does not have to ask again and again. Null when this can't be done.
+ *  `all()` says whether every folder with chats is watched, and first takes on those of an account that was added since. */
+export function watchChats(tell) {
+  // Linux cannot watch a whole tree at once: Node would watch every single file in it.
+  if (process.platform === 'linux') return null
+  const watchers = new Map() // folder -> its watcher
+  const watch = (dir, wanted) => {
+    if (watchers.has(dir)) return true
+    try {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 }) // Claude Code makes its own only when it first needs them
+      watchers.set(dir, fs.watch(dir, { recursive: true }, (_event, name) => name && wanted.test(name) && tell()).on('error', () => watchers.delete(dir)))
+      return true
+    } catch {
+      return false
+    }
+  }
+  const all = () =>
+    [
+      ...claudeAccounts().flatMap((account) => [watch(path.join(claudeDir(account), 'projects'), /\.jsonl$/), watch(path.join(claudeDir(account), 'sessions'), /^\d+\.json$/)]),
+      watch(CHATS, /\.jsonl$/),
+      watch(WAITING, /\.(json|pid)$/), // not the folder itself, which the Mac reports when it was just made
+    ].every(Boolean)
+  all()
+  return { all, close: () => watchers.forEach((watcher) => watcher.close()) }
+}
+
+export function createChats({ runAI, factory, notify, changed = () => {} }) {
   const here = new Map() // chat id -> a chat that Orkovo ran since it started: { running, project, cwd, title, text, question, … }
   const sent = new Map() // chat id -> messages that are not in the saved chat yet
   // Messages that were still waiting when Orkovo closed.
@@ -336,6 +362,7 @@ export function createChats({ runAI, factory, notify }) {
       close(false)
       if (text !== CHOICE.refuse) steer(id, own, { text })
     }
+    changed()
   }
 
   // ---- running a chat -------------------------------------------------------------
@@ -425,6 +452,7 @@ export function createChats({ runAI, factory, notify }) {
     const brief = notesFor(config, project, related, normal)
     const own = { running: true, provider, project, cwd, account, title, mode, stay, work, at: Date.now(), text: '', question: null, late: [] }
     here.set(id, own)
+    changed()
     let asking = Promise.resolve() // one question at a time, even when Claude asks for several things at once
     const { done, say, stop, interrupt, pid } = runAI({
       provider, cwd, prompt,
@@ -438,18 +466,23 @@ export function createChats({ runAI, factory, notify }) {
         onTurn: (answer) => {
           Object.assign(own, { running: false, warm: true, turned: Date.now() })
           handOver(id, own, answer)
+          changed()
         },
       }),
       deny: fences(config, project, related),
       addDirs: [FILES_DIR, ...related.map((item) => item.path), ...(notes ? [notes] : [])],
       env: { ...(!normal && config.spaces[project.space].claudeAi && CLAUDE_AI), ...accountEnv(account) },
       // Words mean that it is at work, also when it just looked done.
-      onText: (text) => Object.assign(own, { text, ...(own.warm && { warm: false, running: true }) }),
+      onText: (text) => {
+        Object.assign(own, { text, ...(own.warm && { warm: false, running: true }) })
+        changed()
+      },
       // Normal mode changes nothing, so there is nothing to ask.
       onAsk: normal ? undefined : (request) => (asking = asking.then(() => new Promise((resolve) => {
         if (own.stopped || !own.running) return resolve(false)
         Object.assign(own, { question: questionFor(request, cwd, NAMES[provider]), reply: resolve })
         notify('Your answer is needed', title)
+        changed()
       }))),
     })
     Object.assign(own, { say, stop, interrupt })
@@ -462,6 +495,7 @@ export function createChats({ runAI, factory, notify }) {
     }).finally(() => {
       ours.delete(pid)
       Object.assign(own, { running: false, warm: false, question: null })
+      changed()
       if (!own.late.length || own.stopped) return
       launch(id, { provider, thread, project, cwd, title, prompt: own.late.join('\n\n'), resume: id, mode, stay: own.stay, work: own.work })
     })
@@ -542,6 +576,7 @@ export function createChats({ runAI, factory, notify }) {
       } else if (kept && own.say(message.whole)) {
         Object.assign(own, how, { running: true, warm: false, stopped: false, problem: '', text: '', at: Date.now() })
         remember(id, message)
+        changed()
       } else {
         // Two programs in one chat would mix up its history. So a chat that is open somewhere else, without message.mjs, goes on in a copy.
         if (away) next = randomUUID()
@@ -564,6 +599,7 @@ export function createChats({ runAI, factory, notify }) {
       own.interrupt()
       own.question = null
       own.reply?.(false)
+      changed()
       setTimeout(() => own.running && own.stop(), 5000).unref()
     },
     // A message that never reached Claude, and that the person lets go.

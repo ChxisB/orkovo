@@ -36,7 +36,7 @@ function line(from: Spot, to: Spot) {
 
 type Light = 'now' | 'touched' | 'affected'
 const LIGHTS: Record<Light, { label: string; dot: string }> = {
-  now: { label: 'Being worked on', dot: 'bg-tone-blue ring-4 ring-tone-blue/25 motion-safe:animate-pulse' },
+  now: { label: 'Being worked on', dot: 'bg-tone-blue ring-4 ring-tone-blue/25 motion-safe:animate-live' },
   touched: { label: 'Files changed', dot: 'bg-tone-blue' },
   affected: { label: 'Also affected', dot: 'border-2 border-tone-blue bg-card' },
 }

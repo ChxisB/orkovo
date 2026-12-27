@@ -158,7 +158,21 @@ const DEVICE = {
   'PlayStore.enabled': 'no', 'avd.ini.encoding': 'UTF-8', 'disk.dataPartition.size': '6G', 'hw.accelerometer': 'yes', 'hw.audioInput': 'no', 'hw.battery': 'yes', 'hw.camera.back': 'emulated', 'hw.cpu.ncore': 4, 'hw.gps': 'yes', 'hw.gpu.enabled': 'yes', 'hw.gpu.mode': 'auto',
   'hw.initialOrientation': 'portrait', 'hw.keyboard': 'yes', 'hw.lcd.density': 420, 'hw.lcd.height': HIGH, 'hw.lcd.width': WIDE, 'hw.mainKeys': 'no', 'hw.ramSize': '2G', 'vm.heapSize': '228M', 'fastboot.forceColdBoot': 'yes',
 }
-async function openAndroid({ onPicture, onEnd, free }) {
+/** Passes each picture on to `pass`, and while `calm()` is true at most ten a second. The newest one always gets there. */
+export function paced(pass, calm) {
+  let [due, later] = [0, undefined]
+  const take = (picture) => {
+    clearTimeout(later)
+    const wait = calm?.() ? due - performance.now() : 0 // not Date.now, which a test holds still
+    if (wait > 0) return void (later = setTimeout(take, wait, picture))
+    due = performance.now() + 100
+    pass(picture)
+  }
+  take.stop = () => clearTimeout(later)
+  return take
+}
+
+async function openAndroid({ onPicture, onEnd, free, calm }) {
   const root = sdk()
   const image = root && phoneImage(root)
   if (!root) throw new Error('An Android app can only be shown with the Android emulator, and it is not on this computer. It comes with Android Studio.')
@@ -204,6 +218,7 @@ async function openAndroid({ onPicture, onEnd, free }) {
   const touch = ({ x, y }, phase) => wire.call('sendTouch', message({ 1: message({ 1: Math.round(x * WIDE), 2: Math.round(y * HIGH), 4: phase === 'up' ? 0 : 1 }) })).promise
   const { tap, swipe } = fingerOf(touch)
   let [refs, app, stream, heard] = [[], '', null, false]
+  const pictures = paced((data) => onPicture?.(data), calm)
   async function shoot(width) {
     const height = Math.round((width * HIGH) / WIDE)
     const { 4: data } = fieldsOf(await wire.call('getScreenshot', message({ 3: width, 4: height })).promise)
@@ -280,9 +295,10 @@ async function openAndroid({ onPicture, onEnd, free }) {
       if (want === heard || ended) return
       heard = want
       stream?.stop()
+      pictures.stop()
       stream = want ? wire.call('streamScreenshot', message({ 3: 540, 4: 1200 }), (data) => {
         const { 4: picture } = fieldsOf(data)
-        if (picture?.length) onPicture?.(Buffer.from(picture))
+        if (picture?.length) pictures(Buffer.from(picture))
       }) : null
     },
     close,
@@ -293,17 +309,34 @@ async function openAndroid({ onPicture, onEnd, free }) {
 // A Flutter app that was started with orkovo_main.dart shows its screen and takes touches through its own test door.
 // Any other app can be looked at, but Apple's simulator takes no touches from another program.
 /** What is the same for a Flutter app with a test door, on the test iPhone or in a window on this computer. `door()` is
- *  that door, if there is one. `own` has what only one of the two can do, by the name of the action. */
-function flutterApp({ door, screen, width, onPicture, ended, own }) {
-  let [refs, looking] = [[], false]
-  async function watching() {
+ *  that door, if there is one. `own` has what only one of the two can do, by the name of the action.
+ *  While `calm()` is true there are only about ten pictures a second. */
+export function flutterApp({ door, screen, width, onPicture, ended, own, calm }) {
+  let [refs, looking] = [[], null]
+  // While the picture stays the same, the next one is taken later and later. A touch ends such a pause.
+  let [pause, nap] = [120, new AbortController()]
+  const hurry = () => {
+    pause = 120
+    nap.abort()
+  }
+  async function watching(mine) {
     let last
-    while (looking && !ended()) {
+    while (looking === mine && !ended()) {
       const from = Date.now()
       const data = await screen(width).then((picture) => picture.data, () => null)
       const news = data && !(last && data.equals(last))
-      if (news) onPicture?.((last = data))
-      await sleep(Math.max((news ? 33 : 120) - (Date.now() - from), data ? 1 : 500))
+      if (news) {
+        ;[last, pause] = [data, 120]
+        onPicture?.(data)
+      }
+      // Without the door each picture starts three programs, and one that failed would fail again at once.
+      const least = data && door() ? 1 : 500
+      const rest = Math.max((news ? (calm?.() ? 100 : 33) : pause) - (Date.now() - from), least) - least
+      if (!news) pause = Math.min(pause * 1.5, 1000)
+      nap = new AbortController()
+      const { signal } = nap
+      await sleep(least)
+      await sleep(rest, null, { signal }).catch(() => {})
     }
   }
   const { tap, swipe } = fingerOf(({ x, y }, phase) => {
@@ -325,6 +358,7 @@ function flutterApp({ door, screen, width, onPicture, ended, own }) {
     },
     place: async (ref) => partOf(refs, ref),
     async act({ action, text = '', key = '', ...where }) {
+      hurry()
       const at = middle(refs, where)
       if (own[action]) await own[action](text)
       else if (action === 'back') await (door() ? door().ask('back') : swipe(at, at))
@@ -338,20 +372,23 @@ function flutterApp({ door, screen, width, onPicture, ended, own }) {
       await sleep(700)
     },
     async input({ type, x, y, dy, text, key }) {
+      hurry()
       if (['down', 'move', 'up'].includes(type)) await door()?.ask('touch', { x, y, phase: type })
       else if (type === 'scroll') await swipe({ x, y: dy > 0 ? 0.65 : 0.35 }, { x, y: dy > 0 ? 0.4 : 0.6 })
       else if (type === 'text') await write({ text: String(text).slice(0, 1000) })
       else if (type === 'key' && ['Enter', 'Backspace'].includes(key)) await write({ key })
     },
     watch(want) {
-      if (want === looking) return
-      looking = want
-      if (want) watching()
+      if (want === Boolean(looking)) return
+      // A loop that is still in its pause when the next one starts has to end.
+      looking = want ? {} : null
+      nap.abort()
+      if (want) watching(looking)
     },
   }
 }
 
-async function openIphone({ onPicture, onEnd, free }) {
+async function openIphone({ onPicture, onEnd, free, calm }) {
   if (!MAC) throw new Error('An iPhone app can only be shown on a Mac. That is a rule of Apple.')
   const set = file('phones/iphone')
   fs.mkdirSync(set, { recursive: true })
@@ -414,6 +451,7 @@ async function openIphone({ onPicture, onEnd, free }) {
     screen,
     width: 540,
     onPicture,
+    calm,
     ended: () => ended,
     own: {
       reload: () => launch(),
@@ -484,7 +522,7 @@ export async function desktopProgram(app, within) {
   return program
 }
 
-async function openDesktop({ onPicture, onChange, onEnd, free }) {
+async function openDesktop({ onPicture, onChange, onEnd, free, calm }) {
   let [child, door, ended, program, last, wrong] = [null, null, false, '', null, []]
   const shape = { width: 1600, height: 1200 }
   async function screen(width) {
@@ -539,6 +577,7 @@ async function openDesktop({ onPicture, onChange, onEnd, free }) {
     screen,
     width: 960,
     onPicture,
+    calm,
     ended: () => ended,
     own: { reload: () => launch(), large_text: none('larger text'), offline: none('the internet') },
   })

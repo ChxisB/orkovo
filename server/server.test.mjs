@@ -82,12 +82,12 @@ const { draw, filesFrom } = await import('./previews.mjs')
 const { describeReadme, projectFiles, watchProject } = await import('./project.mjs')
 const { findClaude, runClaude } = await import('./claude.mjs')
 const { parseDiff } = await import('./changes.mjs')
-const { notesFolder } = await import('./machine.mjs')
+const { machine, notesFolder } = await import('./machine.mjs')
 const { keepLogin, loginFiles, setStartAtLogin, startsAtLogin } = await import('./login.mjs')
 const { joinsChats, setJoinChats } = await import('./hooks.mjs')
 const { docxText, showFile } = await import('./reading.mjs')
 const { addStandards, changeStandard, getStandards, readStandards, removeStandard, standardsFor } = await import('./standards.mjs')
-const { createChats } = await import('./chats.mjs')
+const { createChats, watchChats } = await import('./chats.mjs')
 const { written } = await import('../web/src/lib/written.ts')
 const { linkCopy, openLink } = await import('./links.mjs')
 const { itemsOf, pageRows, pageStart, rowsSince } = await import('./transcript.mjs')
@@ -95,8 +95,8 @@ const { WAITING, accountEnv, fromPerson, saveServer } = await import('./home.mjs
 const { answerMcp } = await import('./mcp.mjs')
 const { cleanFlow, runFlow, runStep, stepToShow } = await import('./calls.mjs')
 const { isHere, shotFile } = await import('./live.mjs')
-const { browserProgram } = await import('./browser.mjs')
-const { startFiles, desktopProgram } = await import('./phones.mjs')
+const { browserProgram, openBrowserView } = await import('./browser.mjs')
+const { startFiles, desktopProgram, flutterApp, paced } = await import('./phones.mjs')
 const { cleanDesign, contrast, getDesigns, listOnClaudeAi, readDesign, saveDesign } = await import('./designs.mjs')
 test.after(() => {
   try {
@@ -1828,13 +1828,14 @@ function openChat(id, status, entrypoint = 'claude-vscode') {
   fs.mkdirSync(dir, { recursive: true })
   if (id) fs.writeFileSync(path.join(dir, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: id, entrypoint, status, statusUpdatedAt: Date.now() - 60_000 }))
 }
-function setupChats(options) {
+function setupChats({ changed, ...options } = {}) {
   fs.rmSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true, force: true })
   const { engine } = setup({}, options)
   const calls = []
   const chats = createChats({
     factory: engine,
     notify() {},
+    changed,
     runAI(given) {
       const call = { ...given, said: [], open: true }
       const done = new Promise((resolve, reject) => {
@@ -1852,6 +1853,87 @@ const hook = (name, input, env = {}) => execFileSync(process.execPath, [path.joi
 const woken = (text) => `<task-notification>\n<summary>Message from Orkovo</summary>\n</task-notification>\n<system-reminder>\nThe person wrote this in the Orkovo dashboard. ${text}\n</system-reminder>`
 const now = () => new Date().toISOString()
 const append = (target, ...events) => fs.appendFileSync(target, events.map((event) => JSON.stringify(event) + '\n').join(''))
+
+test('the page hears of a chat that changed outside Orkovo, and not of another file', { skip: process.platform === 'linux' }, async () => {
+  const target = saveChat(folder(), IDS[0], [me('Hello')])
+  await new Promise((resolve) => setTimeout(resolve, 200)) // the Mac still reports what was made just before
+  let told = 0
+  const watcher = watchChats(() => told++)
+  try {
+    fs.writeFileSync(path.join(path.dirname(target), 'notes.md'), 'x')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.equal(told, 0)
+    append(target, me('And again'))
+    await until(() => told > 0)
+  } finally {
+    watcher.close()
+  }
+})
+
+test('the folders of a new account are watched before Claude first runs there', { skip: process.platform === 'linux' }, async () => {
+  const account = path.join(HOME, 'accounts', 'work')
+  fs.rmSync(account, { recursive: true, force: true })
+  let told = 0
+  const watcher = watchChats(() => told++)
+  try {
+    fs.mkdirSync(account, { recursive: true }) // added while a page is open
+    assert.equal(watcher.all(), true)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    told = 0
+    const dir = path.join(account, 'projects', 'shop')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, `${IDS[0]}.jsonl`), '{}\n')
+    await until(() => told > 0)
+
+    // Where a folder can't be made, the page is not told that all is watched.
+    fs.rmSync(account, { recursive: true, force: true })
+    fs.writeFileSync(account, '') // a file, so no folder can be made in it
+    const other = watchChats(() => {})
+    assert.equal(other.all(), false)
+    other.close()
+  } finally {
+    watcher.close()
+    fs.rmSync(account, { recursive: true, force: true })
+  }
+})
+
+test('the list of tasks, which is kept, shows each save and removal at once', () => {
+  const task = { id: 'kept', projectId: 'p', kind: 'task', title: 'Kept', status: 'upcoming', createdAt: minute(0), updatedAt: minute(0), steps: [], runs: [] }
+  const titles = () => store.listTasks().filter((item) => item.id === task.id).map((item) => item.title)
+  assert.deepEqual(titles(), [])
+  store.saveTask(task)
+  assert.deepEqual(titles(), ['Kept'])
+  store.saveTask({ ...task, title: 'Renamed' })
+  assert.deepEqual(titles(), ['Renamed'])
+  store.removeTask(task.id)
+  assert.deepEqual(titles(), [])
+})
+
+test('the page hears each time a chat that Orkovo runs goes on', async () => {
+  let told = 0
+  const { chats, calls } = setupChats({ changed: () => told++ })
+  const heard = async (what, step) => {
+    const before = told
+    await step()
+    assert.ok(told > before, what)
+  }
+  let id, asked
+  await heard('it starts', () => (id = chats.start({ project: 'p', text: 'Look' }).id))
+  await heard('it writes', () => calls[0].onText('Reading'))
+  await heard('it asks', async () => {
+    asked = calls[0].onAsk({ tool_name: 'Bash', input: { command: 'ls' } })
+    await settled()
+  })
+  await heard('the answer is in', () => chats.send(id, { text: 'Allow', question: chats.page({ open: id }).chat.question.id }))
+  assert.equal(await asked, true)
+  await heard('it is stopped', () => chats.stop(id))
+  await heard('it is done', () => calls[0].end())
+
+  const normal = chats.start({ project: 'p', text: 'Hi', mode: 'normal' }).id
+  await heard('an answer is complete', () => calls[1].onTurn('Hello.'))
+  await heard('the Claude that waited gets the next message', () => chats.send(normal, { text: 'And more' }))
+  await calls[1].end()
+})
 
 test('a Normal chat answers quickly and changes nothing, and hands work to the Factory', async () => {
   const { chats, calls, dir, look } = setupChats()
@@ -3313,6 +3395,91 @@ test('a website is opened, used and kept as pictures, while the person can take 
   await until(() => !views.state(id))
 })
 
+test('pictures of a website come at most ten a second while only the AI is at work, also the last one', { skip: !browserProgram() && 'there is no browser here' }, async (t) => {
+  let calm = true
+  const taken = []
+  const view = await openBrowserView({ calm: () => calm, onPicture: (data) => taken.push(data) })
+  t.after(() => view.close())
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  // It draws new noise all the time, which makes a big picture, until a click makes it white, which makes a small one.
+  await view.go(`data:text/html,<body style="margin:0"><canvas width=200 height=150 style="width:100vw;height:100vh"></canvas><script>
+    const ink = document.querySelector('canvas').getContext('2d'), dots = ink.createImageData(200, 150)
+    let still = false
+    const draw = () => { if (still) return; for (let i = 0; i < dots.data.length; i++) dots.data[i] = Math.random() * 256; ink.putImageData(dots, 0, 0); requestAnimationFrame(draw) }
+    onclick = () => { still = true; ink.clearRect(0, 0, 200, 150) }
+    draw()
+  </script>`)
+  view.watch(true)
+  await wait(500) // Chrome sends a few ahead at the start
+  const counted = async () => {
+    const from = taken.length
+    await wait(2000)
+    return taken.length - from
+  }
+  const slowly = await counted()
+  assert.ok(slowly > 5 && slowly <= 28, `${slowly} in two seconds, while it is calm`)
+  assert.ok(taken.at(-1).length > 50_000, `${taken.at(-1).length}`)
+
+  await view.input({ type: 'down', x: 0.5, y: 0.5 })
+  await view.input({ type: 'up', x: 0.5, y: 0.5 })
+  await wait(1500)
+  assert.ok(taken.at(-1).length < 30_000, `the last picture shows how the page is now: ${taken.at(-1).length}`)
+
+  calm = false
+  await view.go(`data:text/html,<div></div><script>let n = 0; const draw = () => { document.body.textContent = n++; requestAnimationFrame(draw) }; onload = draw</script>`)
+  await wait(500)
+  const fast = await counted()
+  assert.ok(fast > 40, `${fast} in two seconds, after someone takes over`)
+})
+
+test('pictures of an app come less often while it stands still, and at once after a touch', async (t) => {
+  const taken = []
+  let [door, still] = [{ ask: async () => ({}) }, true]
+  const screen = async () => ({ data: Buffer.from(still ? 'same' : String(taken.length)), at: taken.push(performance.now()) })
+  const view = flutterApp({ door: () => door, screen, ended: () => false, own: {} })
+  t.after(() => view.watch(false))
+  const gap = (at) => taken[at] - taken[at - 1]
+  view.watch(true)
+  await until(() => taken.length >= 6)
+  assert.ok(gap(5) > 2 * gap(2), `the pauses grow: ${taken.map((_, at) => at && Math.round(gap(at))).slice(1)}`)
+  // Now it is in a pause of more than half a second.
+  await view.input({ type: 'down', x: 0, y: 0 })
+  await settled()
+  assert.equal(taken.length, 7, 'the touch ended the pause')
+  // Without the test door each picture is dear, also while the app moves.
+  door = null
+  still = false
+  await until(() => taken.length >= 10)
+  assert.ok(gap(9) >= 450, `${gap(9)}`)
+})
+
+test('pictures of an app come at most ten a second while only the AI is at work', async (t) => {
+  let [calm, door, taken] = [true, { ask: async () => ({}) }, []]
+  const screen = async () => ({ data: Buffer.from(String(taken.length)), at: taken.push(performance.now()) }) // it always moves
+  const view = flutterApp({ door: () => door, screen, ended: () => false, own: {}, calm: () => calm })
+  t.after(() => view.watch(false))
+  view.watch(true)
+  await until(() => taken.length >= 4)
+  assert.ok(taken[3] - taken[0] >= 270, `${taken[3] - taken[0]}`)
+
+  // An Android phone sends its pictures by itself, so those that come too soon wait, and the newest of them goes.
+  const passed = []
+  const take = paced((picture) => passed.push(picture), () => calm)
+  t.after(take.stop)
+  take('a')
+  take('b')
+  take('c')
+  assert.deepEqual(passed, ['a'])
+  await until(() => passed.length === 2)
+  assert.deepEqual(passed, ['a', 'c'])
+
+  // Someone who takes over gets every one.
+  calm = false
+  take('d')
+  take('e')
+  assert.deepEqual(passed, ['a', 'c', 'd', 'e'])
+})
+
 test('a Flutter app gets a start file outside its own folder', { skip: process.platform !== 'darwin' && 'the iPhone is only there on a Mac' }, () => {
   const [dir, out] = [folder(), path.join(HOME, 'start')]
   fs.mkdirSync(path.join(dir, 'apps/court/lib'), { recursive: true })
@@ -3412,6 +3579,44 @@ test('files added to a message are shown in the viewer, and nothing outside thei
   }
   // Windows ends it without asking.
   if (process.platform !== 'win32') assert.equal(child.exitCode, 0, 'quitting ends it tidily')
+})
+
+test('an open page is told of a chat that changed in another program, which is watched only while a page is open', { skip: process.platform === 'linux' }, async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'orkovo-news-'))
+  const claudeHome = path.join(home, 'claude')
+  const env = { ...process.env, HOME: home, ORKOVO_HOME: home, CLAUDE_CONFIG_DIR: claudeHome, ORKOVO_PORT: '47913', ORKOVO_NO_SCAN: '1', ORKOVO_NO_BROWSER: '1', ORKOVO_CLAUDE: '/usr/bin/false' }
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, 'index.mjs')], { env, stdio: 'ignore' })
+  const page = new AbortController()
+  try {
+    await answering(47913)
+    const { key } = JSON.parse(fs.readFileSync(path.join(home, 'server.json')))
+    const ask = (where, more) => fetch(`http://127.0.0.1:47913${where}`, { headers: { Cookie: `orkovo_47913=${key}` }, ...more })
+    const watched = async () => (await (await ask('/api/chats')).json()).watched
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(await watched(), false, 'no page is open')
+    const events = await ask('/api/events', { signal: page.signal })
+    let heard = ''
+    ;(async () => {
+      for await (const chunk of events.body) heard += Buffer.from(chunk)
+    })().catch(() => {})
+    assert.equal(await watched(), true)
+    const dir = path.join(claudeHome, 'projects', 'shop')
+    fs.mkdirSync(dir, { recursive: true })
+    for (let i = 0; i < 15; i++) await wait() // the news of what was made just before
+    heard = ''
+    fs.writeFileSync(path.join(dir, `${IDS[0]}.jsonl`), '{}\n')
+    for (let i = 0; i < 100 && !heard.includes('event: chats'); i++) await wait()
+    assert.match(heard, /event: chats\ndata: changed\n\n/)
+    assert.equal(heard.replaceAll('event: chats\ndata: changed\n\n', ''), '', 'the whole state did not change')
+    page.abort()
+    let still = true
+    for (let i = 0; i < 100 && (still = await watched()); i++) await wait()
+    assert.equal(still, false, 'the last page is gone')
+  } finally {
+    page.abort()
+    child.kill()
+    await until(() => gone(child.pid))
+  }
 })
 
 test('a project gives the names of its files, to say which one a message is about', async () => {
@@ -3600,13 +3805,17 @@ test('the Dashboard counts the code, what changed, the prompts and the cost of e
   assert.equal((await measure(now)).projects.p.prompts.at(-1), 4)
 })
 
-test('the Dashboard counts again only after a minute, and once for pages that ask at the same time', async () => {
+test('the numbers of the computer are memory and disk only: the size of the worktrees took long to count', async () => {
+  assert.deepEqual(Object.keys(await machine()), ['memory', 'disk', 'room'])
+})
+
+test('the Dashboard counts again only after ten minutes, and once for pages that ask at the same time', async () => {
   const { activity } = await import('./activity.mjs')
   for (const old of [process.env.CLAUDE_CONFIG_DIR, path.join(HOME, 'chats')]) fs.rmSync(old, { recursive: true, force: true })
   setup({}, { repo: true })
   const dir = store.getConfig().projects[0].path
   const today = new Date()
-  today.setHours(12, 0, 0, 0) // so the minute that passes here never crosses midnight
+  today.setHours(12, 0, 0, 0) // so the ten minutes that pass here never cross midnight
   mock.timers.enable({ apis: ['Date'], now: today })
   try {
     const asked = (uuid) => ({ type: 'user', uuid, timestamp: new Date().toISOString(), message: { content: 'Do it' } })
@@ -3617,16 +3826,22 @@ test('the Dashboard counts again only after a minute, and once for pages that as
     assert.equal(one, two, 'one count for both')
     assert.equal(prompts(one), 1)
     fs.appendFileSync(file, JSON.stringify({ cwd: dir, ...asked('u2') }) + '\n')
-    mock.timers.tick(59_000)
-    assert.equal(await activity(), one, 'not counted again within the minute')
+    mock.timers.tick(599_000)
+    assert.equal(await activity(), one, 'not counted again within the ten minutes')
     mock.timers.tick(1000)
     assert.equal(prompts(await activity()), 2)
 
-    // A project that was just added is there without waiting for the next minute.
-    const config = store.getConfig()
-    config.projects.push({ ...config.projects[0], id: 'added', path: folder() })
-    store.saveConfig(config)
-    assert.ok((await activity()).projects.added)
+    // A project that was just added is there without waiting for the next count, also when one is under way.
+    const add = (id) => {
+      const config = store.getConfig()
+      config.projects.push({ ...config.projects[0], id, path: folder() })
+      store.saveConfig(config)
+    }
+    add('added')
+    const under = activity()
+    add('later')
+    assert.ok((await activity()).projects.later)
+    assert.ok((await under).projects.added)
   } finally {
     mock.timers.reset()
   }

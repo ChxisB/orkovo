@@ -69,7 +69,8 @@ export default function App() {
   const refresh = useCallback(
     () =>
       request<State>('GET', '/state')
-        .then((next) => (setState(next), setError(''), setSetup((now) => now ?? (canSetUp(next) && !next.spaces.work.ready && !next.spaces.personal.ready ? 'first' : ''))))
+        // The same state once more is not taken, so the page is not drawn again for nothing.
+        .then((next) => (setState((now) => (JSON.stringify(now) === JSON.stringify(next) ? now : next)), setError(''), setSetup((now) => now ?? (canSetUp(next) && !next.spaces.work.ready && !next.spaces.personal.ready ? 'first' : ''))))
         .catch((problem: Error) => setError(problem.message)),
     [],
   )
@@ -77,12 +78,15 @@ export default function App() {
     refresh()
     // A browser keeps at most six connections open to one address, so a tab nobody looks at gives its own back.
     let events: EventSource | undefined
+    // The chats that are on the page read again when they hear this.
+    const chatNews = () => dispatchEvent(new Event('orkovo-chats'))
     const listen = () => {
       events?.close()
       events = undefined
       if (document.hidden) return
       events = new EventSource('/api/events')
-      events.onmessage = refresh
+      events.onmessage = () => (refresh(), chatNews())
+      events.addEventListener('chats', chatNews)
       events.onerror = () => setError('Orkovo stopped. To start it again, close and open the Orkovo app.')
     }
     listen()

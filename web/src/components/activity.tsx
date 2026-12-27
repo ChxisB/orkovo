@@ -5,11 +5,11 @@ import { useRead, useStore, type Activity, type Project } from '@/lib/api'
 import { activityOf, dollars, lastWeek, plural, short, whole } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-/** Read again each minute, and when a project is added or removed. It takes longer than the other numbers, so it comes by itself. */
+/** Read again every five minutes, and when a project is added or removed. It takes longer than the other numbers, so it comes by itself. */
 export function useActivity() {
   const { state } = useStore()
   useClock()
-  return useRead<Activity>('/activity', `${minute()} ${state.projects.map((project) => project.id).join()}`)
+  return useRead<Activity>('/activity', `${Math.floor(minute() / 5)} ${state.projects.map((project) => project.id).join()}`)
 }
 
 const plus = (lines?: number) => (lines ? `+${whole(lines)}` : lines)
@@ -33,7 +33,7 @@ export function ActivityNumbers({ data, error, ids }: { data?: Activity; error: 
   ].filter(Boolean)
   return (
     <>
-      <Section title="Code" about="Code files only: no documents, data, lock files or built files. Changes are from commits on the branch that is checked out." foot={notes.length > 0 && notes.join(' ')}>
+      <Section title="Code" about="Code files only: no documents, data, lock files or built files. Changes are from commits on the branch that is checked out. Counted every 10 minutes." foot={notes.length > 0 && notes.join(' ')}>
         <Figures bare items={[
           ['Lines of code', total.lines === undefined ? undefined : whole(total.lines)],
           ['Added in 7 days', plus(lastWeek(total.added)), 'green'],

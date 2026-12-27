@@ -49,11 +49,23 @@ export function Screen({ task, window: { key, shape }, hands, name, className }:
   useEffect(() => void (send.current = put))
 
   useEffect(() => {
-    const stop = new AbortController()
+    let gone = false
+    let asking = new AbortController()
+    let seen = () => {}
+    // A page that nobody sees asks for no pictures: they cost battery, and asking keeps the view open.
+    const turned = () => (document.hidden ? asking.abort() : seen())
+    document.addEventListener('visibilitychange', turned)
     async function follow() {
       let after = 0
-      while (!stop.signal.aborted) {
-        const response = await fetch(`/live/${task}/picture/${key}?after=${after}`, { signal: stop.signal }).catch(() => null)
+      while (!gone) {
+        if (document.hidden) {
+          await new Promise<void>((go) => (seen = go))
+          after = 0 // the newest one, also when the view was closed and opened again meanwhile
+          continue
+        }
+        asking = new AbortController()
+        const response = await fetch(`/live/${task}/picture/${key}?after=${after}`, { signal: asking.signal }).catch(() => null)
+        if (asking.signal.aborted) continue
         if (response?.status !== 200) {
           await new Promise((go) => setTimeout(go, response?.ok ? 300 : 2000))
           continue
@@ -61,7 +73,7 @@ export function Screen({ task, window: { key, shape }, hands, name, className }:
         after = Number(response.headers.get('X-Picture'))
         const picture = await response.blob().then(createImageBitmap).catch(() => null)
         const to = canvas.current
-        if (!picture || !to || stop.signal.aborted) continue
+        if (!picture || !to || gone) continue
         if (to.width !== picture.width || to.height !== picture.height) Object.assign(to, { width: picture.width, height: picture.height })
         to.getContext('2d')!.drawImage(picture, 0, 0)
         picture.close()
@@ -69,7 +81,12 @@ export function Screen({ task, window: { key, shape }, hands, name, className }:
       }
     }
     follow()
-    return () => stop.abort()
+    return () => {
+      gone = true
+      document.removeEventListener('visibilitychange', turned)
+      asking.abort()
+      seen()
+    }
   }, [task, key])
 
   // React listens to the wheel in a way that cannot keep the page itself from scrolling.
