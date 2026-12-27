@@ -3429,14 +3429,15 @@ test('the menu, the Dashboard and a project count tasks and add up projects the 
   const { boardParts, countsOf, goingOf, totalOf } = await import('../web/src/lib/format.ts')
   const task = (status, more) => ({ status, runs: [], steps: [], step: '', ...more })
 
-  // A sub-task is a ticket of its own. It waits in Up next until it starts, goes through the steps with its task, and is
-  // in Done when that is.
+  // A sub-task is a ticket of its own. It waits in Up next until it starts, goes through the steps with its task, and
+  // moves to Done when it is done, also while the rest of the task goes on.
   const parts = (...states) => states.map((state, at) => ({ title: 'abcd'[at], state }))
   const listed = { steps: [{ id: 'build', name: 'Build' }, { id: 'review', name: 'Review' }], step: 'build', round: 0, checklist: parts('done', 'now', 'todo', 'todo') }
   const at = (...which) => boardParts(which).map(({ part, column }) => `${part.title} ${column}`)
   // One that was held has started already.
-  assert.deepEqual(at(task('active', { ...listed, runs: [{ part: 'd', round: 0, startedAt: 'earlier' }] })), ['a Build', 'b Build', 'c Up next', 'd Build'])
-  assert.deepEqual(at(task('active', { ...listed, step: 'review', checklist: parts('done', 'done') })), ['a Review', 'b Review'])
+  assert.deepEqual(at(task('active', { ...listed, runs: [{ part: 'd', round: 0, startedAt: 'earlier' }] })), ['a Done', 'b Build', 'c Up next', 'd Build'])
+  assert.deepEqual(at(task('active', { ...listed, step: 'review', checklist: parts('done', 'now') })), ['a Done', 'b Review'])
+  for (const status of ['stopped', 'failed']) assert.deepEqual(at(task(status, { ...listed, checklist: parts('done') })), ['a Done'], status)
   assert.deepEqual(at(task('done', { ...listed, checklist: parts('done', 'done') })), ['a Done', 'b Done'])
   assert.deepEqual(at(task('upcoming', listed), task('dismissed', listed)), [])
   const asks = (kind, more) => task('active', { runs: [{ status: 'waiting', question: { kind }, ...more }] })

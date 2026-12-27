@@ -94,8 +94,8 @@ function Board(props: Props) {
       {columnsOf(props).map(({ name, step, tasks }) => {
         const all = parts.filter((item) => item.column === name)
         const shown = name === 'Done' ? tasks.slice(0, SHOWN) : tasks
-        // In Done, only the newest sub-tasks, of the tasks that are shown.
-        const mine = name === 'Done' ? shown.flatMap((task) => all.filter((item) => item.task === task)).slice(0, SHOWN) : all
+        // In Done, the sub-tasks of open tasks, then only the newest of the finished tasks that are shown.
+        const mine = name === 'Done' ? [...all.filter((item) => item.task.status !== 'done'), ...shown.flatMap((task) => all.filter((item) => item.task === task)).slice(0, SHOWN)] : all
         const count = tasks.length + all.length
         const Icon = name === 'Up next' ? CircleDashedIcon : name === 'Done' ? CircleCheckIcon : step ? stepIcon(step) : CircleDotIcon
         return (
@@ -120,12 +120,13 @@ function Board(props: Props) {
   )
 }
 
-/** A sub-task as a ticket of its own, with the name of its task above it. */
+/** A sub-task as a ticket of its own, with a tag above it that opens its task. */
 function PartCard({ task, part, held }: ReturnType<typeof boardParts>[number]) {
   const { label, tone } = held ? { label: 'Waiting', tone: 'plain' as const } : PART[part.state]
   return (
     <li className={TICKET}>
-      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" title={`Sub-task of ${task.title}`}><ListTreeIcon aria-label="Sub-task of" className="size-3.5 shrink-0" /><span className="truncate">{task.title}</span></span>
+      {/* Above the link of the sub-task, which covers the whole ticket. */}
+      <a href={`#/tasks/${task.id}`} onClick={peek(task.id)} title={`Go to the task “${task.title}”`} className="relative z-10 flex max-w-full self-start rounded-full outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"><Chip className="max-w-full min-w-0 shrink bg-muted/60 text-muted-foreground"><ListTreeIcon aria-hidden className="shrink-0" /><span className="sr-only">Sub-task of </span><span className="truncate">{task.title}</span></Chip></a>
       <Name task={task} part={part.title} className="line-clamp-3 leading-5 wrap-anywhere" />
       <span className="flex min-h-[22px] items-center gap-3">
         <Chip tone={tone} dot={part.state === 'now' ? 'live' : true}>{label}</Chip>

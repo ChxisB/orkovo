@@ -117,13 +117,13 @@ export const PART: Record<Part['state'], { label: string; tone: Tone }> = {
 }
 /**
  * The sub-tasks of tasks that have started, for the board. Each is a ticket of its own. It waits in Up next until it starts,
- * then goes through the steps with its task, and reaches Done with it.
+ * then goes through the steps with its task, and moves to Done when it is done.
  */
 export const boardParts = (tasks: Task[]) =>
   tasks.filter((task) => !['upcoming', 'dismissed'].includes(task.status)).flatMap((task) => (task.checklist ?? []).map((part) => {
     // One that was held has started already, so it does not go back to Up next.
     const held = part.state === 'todo' && task.runs.some((run) => run.part === part.title && run.round === task.round && run.startedAt)
-    const column = task.status === 'done' ? 'Done' : part.state === 'todo' && !held ? 'Up next' : (stepNow(task)?.name ?? 'Other steps')
+    const column = task.status === 'done' || part.state === 'done' ? 'Done' : part.state === 'todo' && !held ? 'Up next' : (stepNow(task)?.name ?? 'Other steps')
     return { task, part, held, column }
   }))
 export const stepName = (task: Task, id: string) => task.steps.find((step) => step.id === id)?.name ?? id
