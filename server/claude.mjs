@@ -112,7 +112,8 @@ export function describe(name, input = {}) {
 // With `quick`, it starts fast: no hooks and no connected services.
 // With `keep`, it stays that many milliseconds after an answer, so a next message starts at once. `onTurn` gets each answer.
 // With `onText`, what Claude writes comes in while it is still writing.
-export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, agent, model, effort, schema, permissionMode, service, tools, allow = [], deny, addDirs, env, quick, keep, onTurn, onSession, onActivity, onToolResult, onResult, onAsk }) {
+// With `onSummingUp`, it tells when Claude Code starts and stops making a long chat shorter.
+export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, agent, model, effort, schema, permissionMode, service, tools, allow = [], deny, addDirs, env, quick, keep, onTurn, onSession, onActivity, onToolResult, onResult, onSummingUp, onAsk }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--permission-mode', permissionMode]
   args.push('--permission-prompts', ...(onAsk ? ['host', '--permission-prompt-tool', 'stdio'] : ['none']))
   if (resume) args.push('--resume', resume)
@@ -165,6 +166,7 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
   let final
   let resets // when the plan starts again, once it has run out
   let written = ''
+  let summing = false // Claude Code is making the chat shorter
   const calls = new Map() // what each tool was asked, to go with its answer
   child.stderr.on('data', (chunk) => (errors = (errors + chunk).slice(-2000)))
 
@@ -177,6 +179,19 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
       return
     }
     if (event.type === 'system' && event.subtype === 'init') onSession?.(event.session_id)
+    if (event.type === 'system' && event.subtype === 'status') {
+      if (event.status === 'compacting') {
+        summing = true
+        onSummingUp?.(true)
+        onActivity?.('Summing up the chat, to make room')
+      } else if (summing && event.status === null) {
+        // A status of null comes for other reasons too.
+        summing = false
+        onSummingUp?.(false)
+        onActivity?.(event.compact_result === 'failed' ? ['Could not sum up the chat', String(event.compact_error ?? '').split('\n')[0].slice(0, 200)].filter(Boolean).join(': ') : 'Carrying on')
+      }
+      return
+    }
     if (event.type === 'control_request') return void ask(event)
     if (event.type === 'rate_limit_event') {
       const { status, resetsAt } = event.rate_limit_info ?? {}

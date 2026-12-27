@@ -18,6 +18,9 @@ export type Space = {
   factory: Factory; relatedStart: 'none' | 'look'; agents: string[]
   /** The first steps are done here. */ ready?: boolean; /** What Personal gets when it copies the factory of Work. Only until it is ready. */ fromWork?: { steps: Step[] }
   /** Its Claude account: '' is the one that Claude Code uses on this computer. */ account: string; folder: string
+  /** Whether Claude Code sums up long chats in that account, and `by`: the variable that stops it. null when its settings can't be read. */ compacting: { on: boolean; by: string } | null
+  /** What the computer's own Claude Code folder has and that account does not, such as `skills/pdf` or `settings/model`. */ missingSetup: string[]
+  /** A mistake in a settings file of Claude Code, or empty. */ setupProblem: string
   claudeAi: boolean; obsidian: { on: boolean; vault: string; savePlans: boolean }
   ai: Record<Provider, AiAccount>; /** The default: for new chats, and for every step where nobody else was chosen. */ provider: Provider
   /** Asks before it starts one of the waiting tasks by itself. */ askToStart: boolean

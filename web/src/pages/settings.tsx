@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { AiAbilities, AiAccounts } from '@/components/ai'
-import { Chip, Rows, Section, Setting, Stepper } from '@/components/bits'
+import { Chip, Row, Rows, Section, Setting, Stepper } from '@/components/bits'
 import { FactoryEditor } from '@/components/factory-editor'
 import { SettingsPage } from '@/components/settings-tabs'
 import { Button } from '@/components/ui/button'
@@ -9,10 +9,41 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { request, useStore, type SpaceId } from '@/lib/api'
-import { AI, folderName, gigabytes, SPACE } from '@/lib/format'
+import { AI, folderName, gigabytes, plural, SPACE } from '@/lib/format'
 
 /** Work and Personal each have their own accounts and connections. */
-export const AccountsPage = ({ space }: { space: SpaceId }) => <SettingsPage part="" className="max-w-[760px]"><AiAccounts space={space} /><Connections space={space} /><AiAbilities /></SettingsPage>
+export const AccountsPage = ({ space }: { space: SpaceId }) => <SettingsPage part="" className="max-w-[760px]"><AiAccounts space={space} /><ClaudeCode space={space} /><Connections space={space} /><AiAbilities /></SettingsPage>
+
+const PARTS: Record<string, string> = { rules: 'rule', skills: 'skill', commands: 'command', agents: 'agent', 'output-styles': 'output style', workflows: 'workflow', settings: 'setting' }
+/** What is missing, in a few words: "CLAUDE.md, 3 skills and 1 setting". */
+function inShort(missing: string[]) {
+  const parts = missing.map((item) => item.split('/')[0])
+  return new Intl.ListFormat('en-GB').format([...new Set(parts)].map((part) => (PARTS[part] ? plural(parts.filter((other) => other === part).length, PARTS[part]) : part)))
+}
+
+/** What Claude Code itself is set to, in the account that the side works with. */
+function ClaudeCode({ space }: { space: SpaceId }) {
+  const { state, send } = useStore()
+  const { ai, compacting, missingSetup, setupProblem } = state.spaces[space]
+  if (!ai.claude.signedIn) return null
+  return (
+    <Section title="Claude Code" about={`Settings of Claude Code itself, in the account that your ${space} projects use.`}>
+      <Rows>
+        {compacting && (
+          <Setting title="Sum up long chats" htmlFor="compacting" about={<>When a chat gets too long, Claude sums it up and carries on. Claude Code calls this auto-compact. It also counts where you use this account in VS Code or a terminal.{compacting.by && <span className="mt-1.5 block font-medium text-tone-amber-fg">Switched off by the variable {compacting.by}.</span>}</>}>
+            <Switch id="compacting" checked={compacting.on} disabled={Boolean(compacting.by)} onCheckedChange={(next) => send('PATCH', `/spaces/${space}`, { compacting: next })} />
+          </Setting>
+        )}
+        {missingSetup.length > 0 && (
+          <Setting title="Your Claude Code setup" about={`Copies what this account does not have yet: ${inShort(missingSetup)}. Nothing is overwritten. Sign-ins, keys, plugins and connected services stay behind.`}>
+            <Button variant="outline" size="sm" onClick={() => send('POST', `/spaces/${space}/copy-setup`)}>Copy my setup</Button>
+          </Setting>
+        )}
+        {setupProblem && <Row><p role="alert" className="min-w-0 text-[13px] wrap-anywhere text-tone-red-fg">{setupProblem}</p></Row>}
+      </Rows>
+    </Section>
+  )
+}
 
 function Connections({ space }: { space: SpaceId }) {
   const { state, send } = useStore()

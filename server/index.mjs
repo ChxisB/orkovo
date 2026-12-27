@@ -27,6 +27,7 @@ import { activity } from './activity.mjs'
 import { AI, runAI, usage } from './providers.mjs'
 import { keepLogin, setStartAtLogin, startsAtLogin } from './login.mjs'
 import { joinsChats, setJoinChats } from './hooks.mjs'
+import { compactingOf, copySetup, missingFrom, setCompacting } from './setup.mjs'
 import { answerMcp } from './mcp.mjs'
 
 const DIST = path.join(import.meta.dirname, 'dist')
@@ -142,6 +143,17 @@ async function keepApart() {
     changed()
   }
 }
+// What Claude Code is set to in the account of a side. A mistake in a settings file is shown with it, and stops nothing else.
+function claudeCode(account) {
+  const found = { compacting: null, missingSetup: [], setupProblem: '' }
+  try {
+    found.compacting = compactingOf(account)
+    found.missingSetup = missingFrom(account)
+  } catch (error) {
+    found.setupProblem = error.message
+  }
+  return found
+}
 // The settings of one side, with the accounts it works with.
 async function spaceOf(config, id) {
   const ai = PROVIDERS.map(async (name) => {
@@ -152,7 +164,7 @@ async function spaceOf(config, id) {
   const accounts = Object.fromEntries(await Promise.all(ai))
   const { work, [id]: side } = config.spaces
   const fromWork = id === 'personal' && !side.ready && work.ready && copyFactory(work, side, accounts, agents)
-  return { ...side, ...(fromWork && { fromWork }), account: accountOf(config, id), folder: claudeDir(id), agents, ai: accounts, jira: jiraAccount(id), asking: toAsk(config, id)?.id ?? '' }
+  return { ...side, ...(fromWork && { fromWork }), account: accountOf(config, id), folder: claudeDir(id), ...claudeCode(accountOf(config, id)), agents, ai: accounts, jira: jiraAccount(id), asking: toAsk(config, id)?.id ?? '' }
 }
 // How much of each plan is used. Only looked up while someone has Orkovo open.
 const plans = new Map() // provider and account -> its limits
@@ -208,7 +220,11 @@ const routes = {
       if (body.askToStart !== undefined) space.askToStart = Boolean(body.askToStart)
       if (PROVIDERS.includes(body.provider)) space.provider = body.provider
       if (body.claudeAi !== undefined) space.claudeAi = Boolean(body.claudeAi)
+      // Kept in the settings of Claude Code, not by Orkovo.
+      if (body.compacting !== undefined) setCompacting(accountOf(config, id), Boolean(body.compacting))
     }),
+  // What the person set up for Claude Code on this computer, into the side's account where it is missing.
+  'POST /api/spaces/:id/copy-setup': ({ id }) => configChange((config) => copySetup(accountOf(config, spaceNamed(id)))),
   // What the person chose in the first steps, all at once, so that a side is never half set up.
   'POST /api/spaces/:id/set-up': async ({ id, body }) => {
     const space = spaceNamed(id)

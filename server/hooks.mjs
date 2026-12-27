@@ -14,7 +14,8 @@ const stay = run('stay', { async: true, asyncRewake: true, timeout: 604800, rewa
 const HOOKS = { SessionStart: [run('hello', { timeout: 5 }), stay], UserPromptSubmit: [stay], PostToolUse: [look], Stop: [look, stay] }
 
 const settingsFile = (account) => path.join(claudeDir(account), 'settings.json')
-function read(account) {
+/** The settings of an account. With a mistake in the file this says so, and then nobody writes over it. */
+export function read(account) {
   let text
   try {
     text = fs.readFileSync(settingsFile(account), 'utf8')
@@ -23,12 +24,18 @@ function read(account) {
     throw error
   }
   try {
-    return JSON.parse(text)
-  } catch {
-    throw new Error(`There is a mistake in Claude Code’s settings, so Orkovo left them alone: ${settingsFile(account)}`)
-  }
+    const settings = JSON.parse(text)
+    if (settings && typeof settings === 'object' && !Array.isArray(settings)) return settings
+  } catch {}
+  throw new Error(`There is a mistake in Claude Code’s settings, so Orkovo left them alone: ${settingsFile(account)}`)
 }
-const isOurs = (hook) => Boolean(hook?.command?.includes?.(MARK))
+/** Writes the settings of an account, and makes its folder when that is not there yet. */
+export function save(account, settings) {
+  if (JSON.stringify(settings) === JSON.stringify(read(account))) return
+  fs.mkdirSync(claudeDir(account), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(settingsFile(account), `${JSON.stringify(settings, null, 2)}\n`)
+}
+export const isOurs = (hook) => Boolean(hook?.command?.includes?.(MARK))
 
 export function joinsChats() {
   try {
@@ -52,9 +59,6 @@ export function setJoinChats(on) {
       if (on && HOOKS[event]) groups.push({ hooks: HOOKS[event] })
       if (groups.length) hooks[event] = groups
     }
-    const next = { ...settings, hooks: Object.keys(hooks).length ? hooks : undefined }
-    if (JSON.stringify(next) === JSON.stringify(settings)) continue
-    fs.mkdirSync(claudeDir(account), { recursive: true, mode: 0o700 })
-    fs.writeFileSync(settingsFile(account), `${JSON.stringify(next, null, 2)}\n`)
+    save(account, { ...settings, hooks: Object.keys(hooks).length ? hooks : undefined })
   }
 }
