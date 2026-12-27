@@ -1824,8 +1824,9 @@ function saveChat(dir, id, events) {
 // Says that a chat is open in a program, the way Claude Code does. This test is that program.
 function openChat(id, status, entrypoint = 'claude-vscode') {
   const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions')
-  fs.rmSync(dir, { recursive: true, force: true })
+  // Only the files change, as with Claude Code. A folder that is made anew is no longer watched on Linux and Windows.
   fs.mkdirSync(dir, { recursive: true })
+  for (const name of fs.readdirSync(dir)) fs.rmSync(path.join(dir, name), { force: true })
   if (id) fs.writeFileSync(path.join(dir, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: id, entrypoint, status, statusUpdatedAt: Date.now() - 60_000 }))
 }
 function setupChats({ changed, ...options } = {}) {
