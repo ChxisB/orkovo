@@ -321,8 +321,11 @@ same for that project.
 </p>
 
 Press a task and it opens in a drawer on the right, over the page you are on. It
-reads like a chat: what each step did, what it asks you, and what you said. The
-top shows how far it is. **Full view** gives it the whole window.
+reads like a [chat](#chats): every step line by line, with the code it changed
+and the pictures it saw, then what it asks you and what you said. What you wrote
+is on the right, under **You**, and the AI is named where it starts to speak. New
+lines come in while the AI works. The top shows how far it is. **Full view**
+gives it the whole window.
 
 Write a message about the task or one step at the bottom. You can ask, steer or
 interrupt while the AI works. It stops what it does and answers you first.
@@ -346,9 +349,13 @@ make them narrower or wider. Press an edge twice to put it back.
 
 When the work is done, you get a short summary: how it was before, how it is now,
 and a few things to check yourself. Press **Looks good**, or ask for a change.
+**How it was made** has every step, line by line.
 
-Everything that needs you is on **Home**. If a question can wait, press **Ask me
-tomorrow**. To find any task, chat or project, press ⌘K on a Mac, or Ctrl K.
+Everything that needs you is in one list on **Home**, called **Needs you**. Each
+waiting task is in it once, with its name, project and step, the whole question
+and the answers to press. The one that waits longest is first. A question pops up
+once on your computer, and the pop-up names the task. If it can wait, press **Ask
+me tomorrow**. To find any task, chat or project, press ⌘K on a Mac, or Ctrl K.
 
 When a task waits and its project is free, Orkovo asks **Can I start this
 task?** Say yes, not now, or that it is no longer needed. You can switch the
@@ -356,6 +363,13 @@ question off in Settings.
 
 A task you do not need any more goes away with **No longer needed**. It is kept
 at the bottom of the list, and you can bring it back.
+
+### Add tasks by asking
+
+Say “add these two as tasks” in a chat, or in a message on a task, and the AI
+adds one task or several. They wait until you start them, and each one gets what
+was said, so you do not explain it again. Tasks added from a task join its plan.
+If that plan runs by itself, they start when their turn comes.
 
 ### Sub-tasks
 
@@ -406,8 +420,9 @@ The message box on Home, in Chats and in a chat is on **Normal**, **Factory** or
   total” on Normal and the box goes to Factory. A task started that way waits for
   your OK before anything is built. Press Tab to change it. This reads English only.
 - **Normal hands work over.** When you ask it to make or change something, it
-  gives that to the factory. If you chose Normal with Tab, it offers
-  **Do it in Factory** instead.
+  gives that to the factory, as one task or several. If you chose Normal with
+  Tab, it offers **Do it in Factory** instead. Asking it to
+  [add tasks](#add-tasks-by-asking) only adds them.
 - **Normal is made to be quick.** Claude answers with Sonnet at low effort, and
   leaves out your Claude Code hooks and connected services. Commands you denied
   stay denied. After an answer it waits 5 minutes for your next message.
@@ -597,13 +612,24 @@ Claude sums up a long chat by itself to make room, and the chat says so. Type
 that Orkovo writes into a chat open in VS Code or a terminal can't run a
 command, so type it there.
 
-Screenshots and other pictures show in the chat. Click one to see it large and
-go through the others of that part of the chat. Links open the same way, on top
-of the chat, with Back and Next. When a site does not let other pages show it,
-you see a simple copy, or a button that opens it in your browser.
+A chat reads line by line, like Claude Code in VS Code: what the AI says, and
+every step it takes. A step has a green dot when it is done, and a red one when
+it failed. A command shows four lines of what it printed. Press **Show more**
+for the rest.
 
-A code change shows as a split diff, with the old code on the left and the new
-code on the right. Switch **Split** off to see it as one column.
+A code change shows right under its step, with how many lines were added and
+removed. Of a long one you see the first 12 lines until you ask for all of it.
+Press **Enlarge** to see it large as a split diff, with the old code on the left
+and the new code on the right. Switch **Split** off to see it as one column.
+The button at the top right shows every changed file of the chat together.
+
+Screenshots and other pictures show under the step that looked at them. When
+there are more than four in a row, you see three and how many more there are.
+Click one to see it large, then swipe or use the arrows to go through all
+pictures of the chat. Pictures whose file was deleted are left out. A task works
+the same way. Links in a chat open on top of it too, with Back and Next. When a
+site does not let other pages show it, you see a simple copy, or a button that
+opens it in your browser.
 
 <details>
 <summary><b>Questions and old chats</b></summary>

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, ChevronRightIcon, CircleAlertIcon, CircleDashedIcon, CircleDotIcon, MessageSquareIcon, type LucideIcon } from 'lucide-react'
 import { Word } from '@/components/bits'
-import { reading } from '@/components/comments'
+import { Added, reading } from '@/components/comments'
 import { Markdown } from '@/components/markdown'
 import type { Comment, Part, Task } from '@/lib/api'
 import { aiName, PART, plural, statusNow, type Tone } from '@/lib/format'
@@ -71,9 +71,9 @@ export function Checklist({ task, comments, open, onOpen }: { task: Task; commen
                 {on && (
                   <div className="flex flex-col gap-2 py-2 pr-3 pl-9.5 text-[13px]">
                     {said.map((item) => (
-                      <div key={item.id} className="wrap-anywhere">
-                        <span className="font-medium">{item.from ? aiName(item.from) : 'You'}</span>
-                        {item.from ? <Markdown text={item.text} /> : <p className="whitespace-pre-wrap">{written(item.text).text}</p>}
+                      <div key={item.id} className={cn('wrap-anywhere', !item.from && 'rounded-lg border border-tone-blue-line bg-tone-blue-bg px-2.5 py-1.5')}>
+                        <span className={cn('font-semibold', !item.from && 'text-tone-blue-fg')}>{item.from ? aiName(item.from) : 'You'}</span>
+                        {item.from ? <><Markdown text={item.text} />{item.tasks && <Added tasks={item.tasks} />}</> : <p className="whitespace-pre-wrap">{written(item.text).text}</p>}
                         {!item.from && reading(task, item) && <span className="text-xs text-muted-foreground">{reading(task, item)}</span>}
                       </div>
                     ))}

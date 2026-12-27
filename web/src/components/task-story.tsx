@@ -1,21 +1,24 @@
-import { Fragment, useState, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { CheckIcon, ChevronRightIcon, MinusIcon, XIcon } from 'lucide-react'
+import { toast } from 'sonner'
 import { AiTile } from '@/components/ai'
 import { Fold, LineRow, Quiet, Word } from '@/components/bits'
-import { canAnswer, Place, reading } from '@/components/comments'
+import { Added, canAnswer, Place, reading } from '@/components/comments'
+import { Said, type AiItem } from '@/components/lines'
 import { Markdown } from '@/components/markdown'
 import { QuestionCard } from '@/components/question'
-import { Did, FilesRow, Mine, NowLine, Trouble } from '@/components/story'
+import { Did, FilesRow, keepPlace, Mine, NowLine, Trouble, Who } from '@/components/story'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { thingsAt, Viewer, type Shown } from '@/components/viewer'
-import { MOST_ASKS, useRead, useStore, type Ask, type ChangedFile, type Comment, type FullTask, type Provider, type Result, type Run, type Task } from '@/lib/api'
+import { useViewer } from '@/components/viewer'
+import { keepSame, MOST_ASKS, request, useStore, type Ask, type ChangedFile, type ChatPicture, type Comment, type FullTask, type Provider, type Result, type Run, type Task } from '@/lib/api'
 import { aiName, aiOf, busyRuns, clock, duration, limitOf, plural, questionsOf, sentBack, stepName, workedMs } from '@/lib/format'
 import { written } from '@/lib/written'
 
 /** Everything that was said and done, oldest first. */
 export function Told({ task, full }: { task: Task; full?: FullTask | null }) {
-  const [open, setOpen] = useState<Shown | null>(null)
+  // Pictures and files open here, and the viewer goes through every picture of the task. Links go where links go.
+  const { onClick, viewer } = useViewer(() => request<{ pictures: ChatPicture[] }>('GET', `/tasks/${task.id}/pictures`).then(({ pictures }) => pictures), { links: false })
   const looped = new Set(task.runs.filter((run) => run.round).map((run) => run.step))
   // One that was held stays in view: it has done something already.
   const runs = task.runs.filter((run) => run.startedAt && (run.childId || run.sessionId || run.answers.length || run.status !== 'queued'))
@@ -23,24 +26,23 @@ export function Told({ task, full }: { task: Task; full?: FullTask | null }) {
     ...runs.map((run) => ({ at: run.startedAt!, run })),
     ...(full?.comments ?? []).map((comment) => ({ at: comment.at, comment })),
   ].sort((a, b) => a.at.localeCompare(b.at))
-  // Pictures and files open here. Links go where links go.
-  const openMedia = (event: MouseEvent<HTMLElement>) => {
-    const found = thingsAt(event)
-    if (found && found.things[found.at]?.kind !== 'link') setOpen(found)
-  }
+  // An AI is named where it starts to speak after the person, or after another AI. No name: the person wrote it.
+  const speakers = items.map(({ run, comment }) => (run ? task.steps.find((step) => step.id === run.step)?.provider ?? 'claude' : comment!.from))
+  const named = (at: number) => Boolean(speakers[at]) && (at === 0 || Boolean(items[at - 1].run?.answers.length) || speakers[at - 1] !== speakers[at])
   // A one line request is only in the title: the details then hold nothing but the files added to it.
   const asked = written(full?.details || task.title)
   const added = [...(asked.pictures ?? []), ...(asked.documents ?? [])]
   return (
-    <div className="contents" onClick={openMedia}>
+    <div className="contents" onClick={onClick}>
       <Mine {...asked} text={asked.text || (added.some(({ name }) => name === task.title) ? '' : task.title)} />
-      {items.map(({ run, comment }) => {
-        if (run) return <Ran key={run.id} task={task} run={run} answers={full?.runs.find((item) => item.id === run.id)?.asks} name={run.answered ? 'Answer' : [stepName(task, run.step), looped.has(run.step) && `round ${run.round + 1}`, runs.some((other) => other !== run && other.step === run.step && other.round === run.round) && run.title].filter(Boolean).join(', ')} />
+      {items.map(({ run, comment }, at) => {
+        const who = named(at) && <Who provider={speakers[at]} />
+        if (run) return <Fragment key={run.id}>{who}<Ran task={task} run={run} answers={full?.runs.find((item) => item.id === run.id)?.asks} name={run.answered ? 'Answer' : [stepName(task, run.step), looped.has(run.step) && `round ${run.round + 1}`, runs.some((other) => other !== run && other.step === run.step && other.round === run.round) && run.title].filter(Boolean).join(', ')} /></Fragment>
         const on = comment!.part && <p className="text-xs text-muted-foreground wrap-anywhere">On the sub-task “{comment!.part}”</p>
-        if (!comment!.from) return <Mine key={comment!.id} {...written(comment!.text)} under={reading(task, comment!)}>{on}{comment!.about && <Place task={task} about={comment!.about} onOpen={setOpen} />}</Mine>
-        return <div key={comment!.id}><span className="sr-only">{aiName(comment!.from)}: </span>{on}<Markdown text={comment!.text} /></div>
+        if (!comment!.from) return <Mine key={comment!.id} {...written(comment!.text)} under={reading(task, comment!)}>{on}{comment!.about && <Place task={task} about={comment!.about} />}</Mine>
+        return <Fragment key={comment!.id}>{who}<div>{!who && <span className="sr-only">{aiName(comment!.from)}: </span>}{on}<Markdown text={comment!.text} />{comment!.tasks && <Added tasks={comment!.tasks} />}</div></Fragment>
       })}
-      <Viewer shown={open} onChange={setOpen} />
+      {viewer}
     </div>
   )
 }
@@ -48,14 +50,17 @@ export function Told({ task, full }: { task: Task; full?: FullTask | null }) {
 // What a test says about each problem, on the screen and in the task that fixes it.
 const SAID = [['did', 'I did'], ['got', 'It did'], ['should', 'It should']] as const
 
-/** One step: what was done in one line that opens, and what came out of it. */
+/** One step: what was done, line by line, and what came out of it. */
 function Ran({ task, run, answers, name }: { task: Task; run: Run; /** Its questions to another AI, with the answers. */ answers?: Ask[]; name: string }) {
   const { projectName } = useStore()
   const step = task.steps.find((item) => item.id === run.step)
   const back = task.steps.find((item) => item.id === step?.back)
   return (
     <div className="flex flex-col gap-2">
-      <Fold name={name} info={`${duration(workedMs([run]))}${run.status === 'running' ? ' so far' : ''}`}>{run.childId ? null : <Lines run={run} />}</Fold>
+      <Fold start name={name} info={`${duration(workedMs([run]))}${run.status === 'running' ? ' so far' : ''}`}>
+        {/* A step that goes on as another chat starts over. */}
+        {run.childId ? null : <Lines key={run.sessionId ?? run.chat} task={task} run={run} />}
+      </Fold>
       {run.asks?.map((ask) => <Asked key={ask.id} ask={ask} by={step?.provider} answer={answers?.find((item) => item.id === ask.id)?.answer} stopped={run.status === 'stopped'} />)}
       {run.found ? <Trouble><Markdown text={run.found} />{back && run.status === 'done' && <p className="mt-1 text-[13px] text-muted-foreground">This goes back to {back.name}.</p>}</Trouble> : run.summary && <Markdown text={run.summary} />}
       {run.problems?.map((problem, at) => (
@@ -71,8 +76,8 @@ function Ran({ task, run, answers, name }: { task: Task; run: Run; /** Its quest
       {run.denied && run.denied.length > 0 && <p className="text-[13px] text-muted-foreground wrap-anywhere">Not allowed: {run.denied.join(', ')}</p>}
       {run.answers.map((answer) => (
         <div key={answer.at} className="flex flex-col gap-2">
-          <p className="text-[13px] text-muted-foreground wrap-anywhere">{answer.question}</p>
-          <Mine text={answer.answer} under={`You at ${clock(answer.at)}`} />
+          <p className="text-[13px] text-muted-foreground wrap-anywhere">Question: {answer.question}</p>
+          <Mine text={answer.answer} under={`At ${clock(answer.at)}`} />
         </div>
       ))}
     </div>
@@ -99,10 +104,99 @@ function Asked({ ask, by, answer, stopped }: { ask: Ask; by?: Provider; answer?:
     </section>
   )
 }
-function Lines({ run }: { run: Run }) {
-  const { data, error } = useRead<{ at: string; text: string }[]>(`/runs/${run.id}/log`, run.activity)
-  if (error) return <p role="alert" className="text-[13px]">{error}</p>
-  return data ? <Did items={data.length ? data : [{ text: 'Nothing yet.' }]} /> : null
+
+/** The chat of a step, or only the lines of its log when no chat is saved. */
+type RunChat = { version: string; from: number; items: AiItem[] } | { lines: { at: string; text: string }[] }
+/** What a step did, line by line. While the step goes on it is read again when there is news, and now and then to be sure. */
+function Lines({ task, run }: { task: Task; run: Run }) {
+  const [chat, setChat] = useState<RunChat>()
+  const [older, setOlder] = useState<{ from: number; items: AiItem[] }>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  // What was read last, so the server can say that nothing is new.
+  const last = useRef<Extract<RunChat, { items: AiItem[] }>>(undefined)
+  const path = `/tasks/${task.id}/runs/${run.id}/chat`
+  const live = run.status === 'running' || run.status === 'waiting'
+  useEffect(() => {
+    let on = true, timer = 0, turn = 0, readAt = 0, reading = false, heard = false
+    // News can come many times a second, so a read waits until a second has passed since the last one.
+    const soon = () => {
+      clearTimeout(timer)
+      timer = window.setTimeout(read, Math.max(0, readAt + 1000 - Date.now()))
+    }
+    const read = async () => {
+      clearTimeout(timer)
+      const mine = ++turn
+      readAt = Date.now()
+      reading = true
+      heard = false
+      const had = last.current
+      const query = had ? `?${new URLSearchParams({ from: String(had.from), have: had.version })}` : ''
+      const next = await request<{ version: string; from: number; items?: AiItem[] } | Extract<RunChat, { lines: unknown }>>('GET', `${path}${query}`).catch((problem: Error) => problem)
+      if (!on || mine !== turn) return
+      reading = false
+      setError(next instanceof Error ? next.message : '')
+      if (!(next instanceof Error)) {
+        if ('lines' in next) {
+          last.current = undefined
+          setChat((now) => (JSON.stringify(now) === JSON.stringify(next) ? now : next))
+        } else if (next.items) {
+          last.current = { version: next.version, from: next.from, items: keepSame(had?.items ?? [], next.items) }
+          setChat(last.current)
+        }
+      }
+      if (!live || document.hidden) return
+      // News that came during the read may be newer than its answer.
+      if (heard) return soon()
+      timer = window.setTimeout(read, 3000)
+    }
+    // While a read is under way, the next one is planned when it is done.
+    const news = () => {
+      if (document.hidden) return
+      heard = true
+      if (!reading) soon()
+    }
+    const seen = () => void (document.hidden ? clearTimeout(timer) : read())
+    void read()
+    if (live) {
+      addEventListener('orkovo-chats', news)
+      document.addEventListener('visibilitychange', seen)
+    }
+    return () => ((on = false), clearTimeout(timer), removeEventListener('orkovo-chats', news), document.removeEventListener('visibilitychange', seen))
+  }, [path, live])
+
+  const showEarlier = async (button: HTMLElement, before: number) => {
+    const box = button.closest('[role="log"]')!
+    setBusy(true)
+    try {
+      const more = await request<{ from: number; items: AiItem[] }>('GET', `${path}?before=${before}`)
+      keepPlace(box, () => setOlder({ from: more.from, items: [...more.items, ...(older?.items ?? [])] }))
+    } catch (problem) {
+      toast.error((problem as Error).message)
+    }
+    setBusy(false)
+  }
+
+  if (!chat) return error ? <p role="alert" className="mt-2 text-[13px]">{error}</p> : null
+  if ('lines' in chat) {
+    // A step that goes on may have no saved chat yet.
+    const gone = !live && Boolean(run.sessionId || run.chat || chat.lines.length)
+    return (
+      <>
+        {gone && <p className="mt-2 text-[13px] text-muted-foreground">The full chat of this step is gone.</p>}
+        {chat.lines.length > 0 ? <Did items={chat.lines} /> : live && <Did items={[{ text: 'Nothing yet.' }]} />}
+      </>
+    )
+  }
+  const from = older?.from ?? chat.from
+  const name = aiOf(task, run.step)
+  return (
+    <div className="mt-2 flex flex-col gap-3.5">
+      {from > 0 && <Button variant="ghost" size="sm" disabled={busy} className="self-center text-muted-foreground" onClick={(event) => showEarlier(event.currentTarget, from)}>Show earlier</Button>}
+      {older?.items.map((item, at) => <Said key={item.kind === 'step' ? item.id : at - older.items.length} item={item} name={name} />)}
+      {chat.items.map((item, at) => <Said key={item.kind === 'step' ? item.id : at} item={item} name={name} />)}
+    </div>
+  )
 }
 
 /** What happens at this moment, and what it waits for. */

@@ -43,8 +43,10 @@ function codex() {
     if (/change the file/.test(text)) {
       note('item/started', { item: change })
       const { decision } = await ask('item/fileChange/requestApproval', { itemId: 'f' })
-      note('item/completed', { item: { ...change, status: decision === 'accept' ? 'completed' : 'declined' } })
+      note('item/completed', { item: { ...change, status: decision !== 'accept' ? 'declined' : /which fails/.test(text) ? 'failed' : 'completed' } })
     }
+    const seen = text.match(/look at (\S+)/)?.[1]
+    if (seen) note('item/completed', { item: { type: 'imageView', id: 'v', path: seen } })
     if (/wait for me/.test(text)) return
     note('item/agentMessage/delta', { itemId: 'm', delta: 'All ' })
     end('completed', outputSchema ? JSON.stringify(filled(outputSchema, JSON.stringify(given))) : `All done: ${text}`)

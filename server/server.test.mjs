@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 import test, { mock } from 'node:test'
 import http from 'node:http'
 import { once } from 'node:events'
@@ -48,6 +49,12 @@ lines.on('line', (line) => {
       for (const one of JSON.parse(process.env.FAKE_EVENTS)) say(one)
       const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => /COMPACT/i.test(name)))
       return say({ type: 'result', session_id: 's', structured_output: { args: process.argv.slice(2), env } })
+    }
+    if (process.env.FAKE_HELPER) {
+      const text = (words, parent) => say({ type: 'assistant', parent_tool_use_id: parent, message: { content: [{ type: 'text', text: words }] } })
+      text('TASK: named by a helper', 'h')
+      text('TASK: named by Claude', null)
+      return say({ type: 'result', session_id: 's', structured_output: {} })
     }
     if (process.env.FAKE_LIST) {
       // The first time it only has the built-in tool, which answers in plain words.
@@ -101,7 +108,9 @@ const { addStandards, changeStandard, getStandards, readStandards, removeStandar
 const { createChats, watchChats } = await import('./chats.mjs')
 const { written } = await import('../web/src/lib/written.ts')
 const { linkCopy, openLink } = await import('./links.mjs')
-const { itemsOf, pageRows, pageStart, rowsSince } = await import('./transcript.mjs')
+const { FILES, itemsOf, pageRows, pageStart, rowsSince } = await import('./transcript.mjs')
+const { chatFile } = await import('./accounts.mjs')
+const { askedTasks } = await import('./prompts.mjs')
 const { WAITING, accountEnv, fromPerson, saveServer } = await import('./home.mjs')
 const { answerMcp } = await import('./mcp.mjs')
 const { cleanFlow, runFlow, runStep, stepToShow } = await import('./calls.mjs')
@@ -151,9 +160,10 @@ function setup(factory = {}, { repo = false, more = [], plans } = {}) {
   const calls = []
   const told = []
   const chats = { late: false } // with `late`, a chat starts when the test says so
+  const popped = [] // what each pop-up said under its title
   const engine = createFactory({
     changed() {},
-    notify: (title) => told.push(title),
+    notify: (title, text) => (told.push(title), popped.push(text)),
     usage: async () => plans ?? [],
     drawArtifacts() {},
     pause: 0,
@@ -170,7 +180,7 @@ function setup(factory = {}, { repo = false, more = [], plans } = {}) {
     },
   })
   const task = (title) => store.listTasks().find((item) => !title || item.title === title)
-  return { engine, calls, task, told, chats, waiting: (title) => task(title).runs.find((run) => run.status === 'waiting') }
+  return { engine, calls, task, told, popped, chats, waiting: (title) => task(title).runs.find((run) => run.status === 'waiting') }
 }
 
 test('a project follows the factory of its side until it sets a step, and can go back', () => {
@@ -475,10 +485,37 @@ test('a command that must pass decides, whatever Claude says', async () => {
   await calls[1].reply({ status: 'done' })
   await until(() => calls.length === 3)
   assert.match(calls[2].prompt, /broken here/)
+  const musts = () => task().runs.flatMap((run) => run.musts ?? []).map((one) => one.failed ?? 'passed')
+  assert.deepEqual(musts(), ['broken here'])
   fs.writeFileSync(path.join(calls[2].cwd, 'fixed'), '')
   await calls[2].reply({ status: 'done' })
   await calls[3].reply({ status: 'done' })
   await until(() => task().status === 'done')
+  assert.deepEqual(musts(), ['broken here', 'passed'])
+})
+
+test('a command that must pass and was stopped is not kept, as it neither passed nor failed', async () => {
+  const { engine, calls, task } = setup({ steps: [step('build', { must: `"${process.execPath}" -e "setTimeout(() => {}, 60000)"` })] })
+  engine.add({ projectId: 'p', title: 'Slow', start: true })
+  await settled()
+  await calls[0].reply({ status: 'done' })
+  await until(() => store.readLog(task().runs[0].id).some((line) => line.text.startsWith('Running ')))
+  engine.stop(task().id)
+  await until(() => task().runs[0].status === 'stopped')
+  assert.equal(task().runs[0].musts, undefined)
+})
+
+test('a command that must pass and is cut off by a message is not kept either', async () => {
+  const { engine, calls, task } = setup({ steps: [step('build', { must: `"${process.execPath}" -e "setTimeout(() => {}, 60000)"` })] })
+  engine.add({ projectId: 'p', title: 'Slow', start: true })
+  await settled()
+  await calls[0].reply({ status: 'done' })
+  await until(() => store.readLog(task().runs[0].id).some((line) => line.text.startsWith('Running ')))
+  engine.comment(task().id, { text: 'Why?' })
+  await until(() => calls.length === 2)
+  assert.deepEqual([task().runs[0].status, task().runs[0].musts], ['running', undefined])
+  engine.stop(task().id)
+  await settled()
 })
 
 test('permission questions wait for the person, one at a time', async () => {
@@ -645,7 +682,7 @@ test('a question can wait until tomorrow', async () => {
   engine.wake()
   mock.timers.reset()
   assert.equal(waiting().snooze, undefined)
-  assert.deepEqual(told, ['Your answer is needed'])
+  assert.deepEqual(told, ['First'])
   engine.snooze(task().id, waiting().id)
   engine.answer(task().id, waiting().id, 'Red')
   assert.equal(task().runs[0].snooze, undefined)
@@ -670,7 +707,7 @@ test('a program from npm on Windows is started without a shell', async () => {
 })
 
 test('a question stops the step, is answered and waits, until "continue" resumes the same chat', async () => {
-  const { engine, calls, task, told, waiting } = setup({ steps: [step('build'), step('review', { back: 'build', max: 3 })] })
+  const { engine, calls, task, told, popped, waiting } = setup({ steps: [step('build'), step('review', { back: 'build', max: 3 })] })
   engine.add({ projectId: 'p', title: 'Talk', start: true })
   await settled()
   assert.throws(() => engine.comment(task().id, { text: '  ' }), /Write a comment/)
@@ -688,7 +725,7 @@ test('a question stops the step, is answered and waits, until "continue" resumes
   await talk.reply({ summary: 'It is the brand colour.', next: 'wait' })
   assert.deepEqual(waiting().question, { kind: 'pause', text: 'Paused. Carry on with the current plan?', options: [CHOICE.continue], all: true })
   assert.deepEqual(task().comments.map((item) => [item.from, item.text, Boolean(item.answered)]), [[undefined, 'Why blue?', true], [undefined, 'Look at the names too', false], ['claude', 'It is the brand colour.', false]])
-  assert.deepEqual([task().status, told.at(-1), calls.length], ['active', 'Your answer is needed', 2], 'nothing goes on by itself')
+  assert.deepEqual([task().status, told.at(-1), popped.at(-1), calls.length], ['active', 'Talk', 'Your answer is needed. P, Build: Paused. Carry on with the current plan?', 2], 'nothing goes on by itself')
   engine.recover()
   assert.equal(waiting().question.kind, 'pause', 'also after a restart')
 
@@ -1489,6 +1526,14 @@ test('nothing that Orkovo gives Claude stops it from summing up long chats', asy
   }
 })
 
+test('what a helper writes is not taken as a message of Claude', async () => {
+  process.env.FAKE_HELPER = '1'
+  const heard = []
+  await runClaude({ cwd: folder(), prompt: 'go', schema: {}, permissionMode: 'manual', onActivity: (line, whole) => heard.push([line, whole]) }).done
+  delete process.env.FAKE_HELPER
+  assert.deepEqual(heard, [['TASK: named by a helper', ''], ['TASK: named by Claude', 'TASK: named by Claude']])
+})
+
 test('claude.ai tools that connect late are asked again', async () => {
   process.env.FAKE_LIST = '{"artifacts":[]}'
   assert.equal(await listOnClaudeAi('limit 1'), '{"artifacts":[]}')
@@ -1848,6 +1893,16 @@ const me = (text, at = 0) => ({ type: 'user', timestamp: minute(at), message: { 
 const claude = (text, at = 0) => ({ type: 'assistant', timestamp: minute(at), message: { content: [{ type: 'text', text }] } })
 const uses = (id, name, input, at = 0) => ({ type: 'assistant', timestamp: minute(at), cwd: '/shop', message: { content: [{ type: 'tool_use', id, name, input }] } })
 const gives = (id, { result, error = false, says = 'x', at = 0 } = {}) => ({ type: 'user', timestamp: minute(at), cwd: '/shop', toolUseResult: result, message: { content: [{ type: 'tool_result', tool_use_id: id, content: says, is_error: error }] } })
+const shows = (id, ...content) => ({ type: 'user', timestamp: minute(0), message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } })
+const itemsIn = (target) => itemsOf(pageRows(target, 0, fs.statSync(target).size))
+// A file that was added to a message, where Orkovo keeps those.
+function addedToHome(name) {
+  const target = path.join(HOME, 'files', 'x2', name)
+  fs.mkdirSync(path.dirname(target), { recursive: true })
+  fs.writeFileSync(target, name)
+  return target
+}
+const withList = (text, ...files) => [text, '', 'Files I added, read them:', ...files.map((target) => `- ${target}`)].join('\n')
 // Saves a chat the way Claude Code does.
 function saveChat(dir, id, events) {
   const target = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`)
@@ -1863,6 +1918,200 @@ function openChat(id, status, entrypoint = 'claude-vscode') {
   for (const name of fs.readdirSync(dir)) fs.rmSync(path.join(dir, name), { force: true })
   if (id) fs.writeFileSync(path.join(dir, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: id, entrypoint, status, statusUpdatedAt: Date.now() - 60_000 }))
 }
+test('each question pops up once, and names the task, its project and step', async () => {
+  const { engine, calls, told, popped, waiting } = setup({ approvePlan: true, steps: [step('plan'), step('build')] })
+  engine.add({ projectId: 'p', title: 'Ask', start: true })
+  await settled()
+  await calls[0].reply({ status: 'done', plan: 'Use files' })
+  assert.deepEqual([told, popped], [['Ask'], [`Your answer is needed. P, Plan: ${waiting().question.text}`]])
+  // After a comment the same question comes back, which was told already.
+  engine.comment(store.listTasks()[0].id, { text: 'Why files?' })
+  await until(() => calls.length === 2)
+  await calls[1].reply({ summary: 'They are simple.', next: 'wait' })
+  assert.equal(waiting().question.kind, 'plan')
+  assert.equal(told.length, 1)
+  engine.stop(store.listTasks()[0].id)
+})
+
+test('a comment that asks for tasks while a step runs adds them to the plan, and the answer says which', async () => {
+  const { engine, calls, task } = setup({ steps: [step('build'), step('review', { back: 'build', max: 3 })] })
+  engine.add({ projectId: 'p', title: 'Talk', details: 'Show every line of a chat', group: 'Chats', start: true })
+  await settled()
+  const added = () => store.listTasks().filter((item) => item.title !== 'Talk').map((item) => [item.title, item.status, item.group]).sort()
+  // Lines that name tasks without a word from the person add nothing.
+  calls[0].onActivity('TASK: Not asked for', 'TASK: Not asked for')
+  assert.deepEqual(added(), [])
+  engine.comment(task('Talk').id, { text: 'Add these two as tasks' })
+  await until(() => calls.length === 2)
+  assert.deepEqual([calls[0].stopped, calls[0].said.length], [true, 0])
+  assert.match(calls[1].prompt, /"TASK: the work in a few words"/)
+  await calls[1].reply({ summary: 'I added both.\nTASK: An Assets page\nTASK: Chats make tasks', next: 'carry on' })
+  const both = [['An Assets page', 'upcoming', 'Chats'], ['Chats make tasks', 'upcoming', 'Chats']]
+  assert.deepEqual(added(), both)
+  const answer = task('Talk').comments.at(-1)
+  assert.deepEqual([answer.from, answer.text, answer.tasks.map((item) => item.title)], ['claude', 'I added both.', ['An Assets page', 'Chats make tasks']])
+  assert.match(task('An Assets page').details, /Added from the task “Talk”[^]*Show every line of a chat[^]*The person: Add these two as tasks/)
+  // The step goes on, and names them again. No task is made twice, and the lines are not part of what the step found.
+  assert.deepEqual([calls.length, calls[2].resume], [3, 's'])
+  assert.match(calls[2].prompt, /^That was your answer to the person\./)
+  calls[2].onActivity('TASK: Chats make tasks', 'TASK: Chats make tasks')
+  assert.equal(engine.activity(task('Talk').runs[0].id), 'Adding tasks')
+  await calls[2].reply({ status: 'done', summary: 'Built.\nTASK: An Assets page' })
+  assert.deepEqual(added(), both)
+  assert.equal(task('Talk').runs[0].summary, 'Built.')
+  engine.stop(task('Talk').id)
+})
+
+test('a stopped task that is asked for tasks adds them, and stays stopped', async () => {
+  const { engine, calls, task } = setup({ steps: [step('build')] })
+  engine.add({ projectId: 'p', title: 'Halt', start: true })
+  await settled()
+  engine.stop(task('Halt').id)
+  await settled()
+  engine.comment(task('Halt').id, { text: 'Add these two as tasks' })
+  await until(() => calls.length === 2)
+  await calls[1].reply({ summary: 'TASK: A logo\nTASK: An Assets page', next: 'carry on' })
+  assert.deepEqual([task('Halt').status, calls.length], ['stopped', 2])
+  assert.deepEqual([task('A logo').status, task('An Assets page').status], ['upcoming', 'upcoming'])
+  const answer = task('Halt').comments.at(-1)
+  assert.deepEqual([task('Halt').comments.length, answer.text, answer.tasks.map((item) => item.title)], [2, '', ['A logo', 'An Assets page']])
+  assert.doesNotMatch(task('A logo').details, /Claude:/, 'an answer that was only those lines has nothing to tell them')
+  // Named again, they are not made again, and the answer says so.
+  engine.comment(task('Halt').id, { text: 'Add the logo as a task' })
+  await until(() => calls.length === 3)
+  await calls[2].reply({ summary: 'TASK: A logo', next: 'wait' })
+  assert.deepEqual([store.listTasks().length, task('Halt').comments.at(-1).text], [3, 'Already added.'])
+})
+
+test('a waiting question that is asked for tasks adds them, and waits as before', async () => {
+  const { engine, calls, task, waiting } = setup({ approvePlan: true, steps: [step('plan'), step('build')] })
+  engine.add({ projectId: 'p', title: 'Ask', start: true })
+  await settled()
+  await calls[0].reply({ status: 'done', plan: 'Use files' })
+  engine.comment(task('Ask').id, { text: 'Add a task for the logo' })
+  await until(() => calls.length === 2)
+  await calls[1].reply({ summary: 'Added.\nTASK: A logo', next: 'wait' })
+  assert.deepEqual([task('A logo').status, waiting('Ask').question.kind, task('Ask').plan], ['upcoming', 'plan', 'Use files'])
+  const answer = task('Ask').comments.at(-1)
+  assert.deepEqual([answer.text, answer.tasks.map((item) => item.title)], ['Added.', ['A logo']])
+  engine.stop(task('Ask').id)
+})
+
+test('a question that asks for tasks is answered with them, and runs no more steps', async () => {
+  const { engine, calls, task } = setup({ steps: [step('plan'), step('build')] })
+  engine.add({ projectId: 'p', title: 'Add an Assets page and a Needs you list as tasks', start: true })
+  await settled()
+  await calls[0].reply({ status: 'answered', summary: 'Added.\nTASK: An Assets page\nFACTORY: A Needs you list' })
+  const [first, ...rest] = store.listTasks().sort((a, b) => Number(b.title.endsWith('as tasks')) - Number(a.title.endsWith('as tasks')))
+  assert.deepEqual(rest.map((item) => [item.title, item.status]).sort(), [['A Needs you list', 'upcoming'], ['An Assets page', 'upcoming']], 'a step starts none of them')
+  assert.deepEqual([first.status, first.comments.at(-1).text, first.comments.at(-1).tasks.length, calls.length], ['done', 'Added.', 2, 1])
+  assert.equal(task(first.title).answered, true)
+})
+
+test('of several steps that hear the same request, only the one that answers adds its tasks, and only once', async () => {
+  const { engine, calls, task } = setup({ approvePlan: false, maxSubagents: 2, steps: [step('plan'), step('build')] })
+  engine.add({ projectId: 'p', title: 'Talk', start: true })
+  await settled()
+  await calls[0].reply({ status: 'done', plan: 'x', subtasks: [{ title: 'a', details: '' }, { title: 'b', details: '' }] })
+  await until(() => calls.length === 3)
+  const says = (call, text) => call.onActivity(text.split('\n')[0], text)
+  const added = () => store.listTasks().filter((item) => item.title !== 'Talk').map((item) => item.title).sort()
+  engine.comment(task('Talk').id, { text: 'Add these two as tasks' })
+  await until(() => calls.length === 4)
+  assert.deepEqual([calls[1].stopped, calls[2].stopped], [true, false], 'one answers, the other works on')
+  await calls[3].reply({ summary: 'Added.\nTASK: An Assets page\nTASK: Chats make tasks', next: 'carry on' })
+  assert.match(calls[2].said[0], /Write no reply[^]*Claude: Added\. \(Orkovo added these tasks: An Assets page; Chats make tasks\)/)
+  says(calls[2], 'Reply: Added.\nTASK: Add an Assets page')
+  await calls[2].reply({ status: 'done', summary: 'Built.\nTASK: Let chats make tasks' })
+  assert.deepEqual(added(), ['An Assets page', 'Chats make tasks'])
+  assert.equal(task('Talk').runs[2].summary, 'Built.')
+  // After another message, the step that answered names one again.
+  engine.comment(task('Talk').id, { text: 'Thanks' })
+  await until(() => calls.length === 6)
+  await calls[5].reply({ summary: 'Sure.', next: 'carry on' })
+  await calls[6].reply({ status: 'done', summary: 'Built.\nTASK: An assets page.' })
+  assert.deepEqual(added(), ['An Assets page', 'Chats make tasks'])
+  assert.equal(task('Talk').runs[1].summary, 'Built.')
+})
+
+test('naming tasks answers a comment that a step was given, also without "Reply:"', async () => {
+  const { engine, calls, task } = setup({ steps: [step('build')] })
+  engine.add({ projectId: 'p', title: 'Talk' })
+  // Written before the task started, so the step gets it with its instructions.
+  engine.comment(task('Talk').id, { text: 'Add a task for the logo' })
+  engine.start(task('Talk').id)
+  await until(() => calls.length === 1)
+  assert.match(calls[0].prompt, /Add a task for the logo/)
+  await calls[0].reply({ status: 'done', summary: 'Built.\nTASK: A logo' })
+  assert.equal(task('A logo').status, 'upcoming')
+  const [asked, answer] = task('Talk').comments
+  assert.deepEqual([asked.answered, answer.tasks.map((item) => item.title)], [true, ['A logo']])
+})
+
+test('a question that was stopped before its answer pops up again when it is asked again', async () => {
+  const { engine, calls, task, told } = setup({ permissions: 'manual', steps: [step('build')] })
+  engine.add({ projectId: 'p', title: 'Tidy', start: true })
+  await until(() => calls.length === 1)
+  const asks = async (call) => (call.onAsk({ tool_name: 'Bash', input: { command: 'rm -rf old' } }), await settled())
+  await asks(calls[0])
+  engine.stop(task('Tidy').id)
+  await settled()
+  engine.start(task('Tidy').id)
+  await until(() => calls.length === 2)
+  await asks(calls[1])
+  assert.equal(told.filter((title) => title === 'Tidy').length, 2)
+  engine.stop(task('Tidy').id)
+  await settled()
+  // Also when Orkovo closed while it waited.
+  const cut = task('Tidy')
+  Object.assign(cut.runs[0], { status: 'waiting', question: { kind: 'permission', text: 'x', options: [] }, popped: '0 x' })
+  store.saveTask(cut)
+  engine.recover()
+  assert.deepEqual([task('Tidy').runs[0].status, task('Tidy').runs[0].popped], ['stopped', undefined])
+})
+
+test('each pause pops up once, also the second one', async () => {
+  const { engine, calls, task, told } = setup({ steps: [step('build')] })
+  engine.add({ projectId: 'p', title: 'Talk', start: true })
+  await settled()
+  const asks = async (text) => {
+    const before = calls.length
+    engine.comment(task().id, { text })
+    await until(() => calls.length === before + 1)
+    await calls.at(-1).reply({ summary: 'Because.', next: 'wait' })
+  }
+  await asks('Why?')
+  assert.deepEqual(told, ['Talk'])
+  // Another question while it waits puts the same pause back, which was told already.
+  await asks('And why?')
+  assert.deepEqual(told, ['Talk'])
+  engine.comment(task().id, { text: 'continue' })
+  await settled()
+  await asks('Why now?')
+  assert.deepEqual(told, ['Talk', 'Talk'])
+  engine.stop(task().id)
+})
+
+test('a line that names a task in a piece of code adds none, and one answer gives ten at most', () => {
+  const code = 'Write it like this:\n```\nTASK: only an example\n```'
+  assert.deepEqual(askedTasks(code), { tasks: [], rest: code })
+  const many = Array.from({ length: 12 }, (_, at) => `TASK: piece ${at}`).join('\n')
+  assert.equal(askedTasks(many).tasks.length, 10)
+})
+
+test('files that were added to a task go with the tasks it adds', async () => {
+  const { engine, calls, task } = setup({ steps: [step('build')] })
+  const list = (...paths) => `${FILES}\n${paths.map((item) => `- ${item}`).join('\n')}`
+  engine.add({ projectId: 'p', title: 'Talk', details: `Show it\n\n${list('/made-up/one.png')}`, start: true })
+  await until(() => calls.length === 1)
+  engine.comment(task('Talk').id, { text: `Add a task for this\n\n${list('/made-up/two.png', '/made-up/one.png')}` })
+  await until(() => calls.length === 2)
+  await calls[1].reply({ summary: 'TASK: A logo', next: 'carry on' })
+  const { details } = task('A logo')
+  assert.ok(details.endsWith(`\n\n${list('/made-up/one.png', '/made-up/two.png')}`), details)
+  assert.equal(details.split(FILES).length, 2, 'one list, at the end')
+})
+
 function setupChats({ changed, ...options } = {}) {
   fs.rmSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true, force: true })
   const { engine } = setup({}, options)
@@ -1873,6 +2122,9 @@ function setupChats({ changed, ...options } = {}) {
     changed,
     runAI(given) {
       const call = { ...given, said: [], open: true }
+      // As the real one does: each message comes as a whole, and in Normal mode then what it answered.
+      call.says = (text) => given.onActivity(text.split('\n')[0], text)
+      call.onTurn = given.onTurn && ((answer) => (call.says(answer), given.onTurn(answer)))
       const done = new Promise((resolve, reject) => {
         call.end = async () => ((call.open = false), resolve({}), await settled())
         call.fail = async (message) => (reject(new Error(message)), await settled())
@@ -2012,6 +2264,53 @@ test('someone who stays in Normal is offered the Factory, and can send a message
   await calls[0].end()
 })
 
+test('one chat answer can make several tasks: FACTORY lines start them, TASK lines only add them', async () => {
+  const { chats, calls, dir, look } = setupChats()
+  const { id } = chats.start({ project: 'p', text: 'add these two as tasks', mode: 'normal' })
+  const answer = 'Here they are.\nTASK: An Assets page\nTASK: Chats make tasks'
+  saveChat(dir, id, [me('add these two as tasks'), claude(answer, 1)])
+  calls[0].onTurn(answer)
+  const made = store.listTasks()
+  assert.deepEqual(made.map((task) => [task.title, task.status]).sort(), [['An Assets page', 'upcoming'], ['Chats make tasks', 'upcoming']])
+  assert.match(made[0].details, /^This is one of 2 tasks from a chat[^]*The person: add these two as tasks[^]*Claude: Here they are\./)
+  assert.doesNotMatch(made[0].details, /TASK:/)
+  const lines = () => look(id).items.filter((item) => item.kind !== 'me').map((item) => [item.kind, item.text, item.later, Boolean(item.taskId)])
+  assert.deepEqual(lines(), [['claude', 'Here they are.', undefined, false], ['factory', 'An Assets page', true, true], ['factory', 'Chats make tasks', true, true]])
+  // Work is started, as before, and several pieces make several tasks.
+  chats.send(id, { text: 'fix the total and add a dark mode' })
+  const work = 'FACTORY: fix the total\nFACTORY: add a dark mode'
+  saveChat(dir, id, [me('add these two as tasks'), claude(answer, 1), me('fix the total and add a dark mode', 2), claude(work, 3)])
+  calls[0].onTurn(work)
+  const started = store.listTasks().filter((task) => ['fix the total', 'add a dark mode'].includes(task.title))
+  assert.deepEqual(started.map((task) => [task.status, task.approve]), [['active', true], ['active', true]])
+  await calls[0].end()
+})
+
+test('a chat from VS Code that goes on here adds the tasks named anywhere in its answer, each once', async () => {
+  const { chats, calls, dir, look } = setupChats()
+  openChat('')
+  const id = randomUUID()
+  const target = saveChat(dir, id, [me('Hello'), claude('Hi.', 1)])
+  chats.send(id, { text: 'Add an Assets page as a task' })
+  const [call] = calls
+  const saves = (type, text) => append(target, { cwd: dir, type, timestamp: now(), message: { content: [{ type: 'text', text }] } })
+  saves('user', 'Add an Assets page as a task')
+  for (const text of ['TASK: An Assets page', 'Done.', 'Added as asked.\nTASK: An Assets page']) {
+    saves('assistant', text)
+    call.says(text)
+  }
+  await call.end()
+  assert.deepEqual(store.listTasks().map((task) => [task.title, task.status]), [['An Assets page', 'upcoming']])
+  const answer = look(id).items.slice(3).map((item) => [item.kind, item.text, Boolean(item.taskId)])
+  assert.deepEqual(answer, [['factory', 'An Assets page', true], ['claude', 'Done.', false], ['claude', 'Added as asked.', false]])
+})
+
+test('wording that asks to add tasks goes to Normal, which can add several', async () => {
+  const { asksForTasks } = await import('../web/src/lib/format.ts')
+  for (const text of ['add these two as tasks', 'Add as new tasks', 'Add the 2 tasks', 'Can you create two tasks from this?', 'Make these tasks', 'put that in as a task']) assert.ok(asksForTasks(text), text)
+  for (const text of ['add a tasks page', 'Fix the task list', 'make the tasks easier to manage', 'Add a button']) assert.ok(!asksForTasks(text), text)
+})
+
 test('wording that asks for work picks the Factory, and a question does not', () => {
   const source = fs.readFileSync(path.join(import.meta.dirname, '../web/src/lib/format.ts'), 'utf8')
   const asks = new RegExp(source.match(/^const ASKS = \/(.+)\/i$/m)[1], 'i')
@@ -2019,7 +2318,7 @@ test('wording that asks for work picks the Factory, and a question does not', ()
   for (const text of ['Hi', 'What does the total button do?', 'How do I build it?', 'Can you explain the plan?', 'Make sense?', 'Fixed it, thanks']) assert.ok(!asks.test(text), text)
 })
 
-test('a saved chat reads as a conversation, with the steps in between on one line', () => {
+test('a saved chat reads as a conversation, with a line for each step in between', () => {
   const target = saveChat('/shop', IDS[0], [
     me('<ide_opened_file>secret.txt</ide_opened_file>Make it cheaper'),
     { ...me('Only for Claude'), isMeta: true },
@@ -2035,20 +2334,104 @@ test('a saved chat reads as a conversation, with the steps in between on one lin
     me('[Request interrupted by user]'),
     uses('7', 'Bash', { command: 'rm x' }), gives('7', { error: true, says: 'The person said no.' }),
   ])
-  const items = itemsOf(pageRows(target, 0, fs.statSync(target).size))
+  const items = itemsIn(target)
   assert.deepEqual(items.map((item) => [item.kind, item.text]), [
     ['me', 'Make it cheaper'],
-    ['steps', 'Read 1 file, changed 1, ran 1 command'],
+    ['step', 'Read a.js'],
+    ['step', 'Ran ls'],
+    ['step', 'Changed a.js'],
+    ['step', 'Editing b.js did not work'],
     ['claude', 'Done'],
     ['me', 'Wait'],
     ['claude', 'Which one?'],
     ['me', 'Blue'],
-    ['steps', 'Editing c.js did not work'],
+    ['step', 'Editing c.js did not work'],
     ['note', 'Stopped'],
-    ['steps', 'Running rm x was not allowed'],
+    ['step', 'Running rm x was not allowed'],
   ])
-  assert.deepEqual(items[1].list.map((step) => step.text), ['Read a.js', 'Ran ls', 'Changed a.js', 'Editing b.js did not work'])
-  assert.deepEqual(items[1].changes, [{ file: 'a.js', lines: [{ text: 'one', kind: 'same', line: 4, old: 4 }, { text: 'two', kind: 'removed', line: 5 }, { text: '2', kind: 'added', line: 5 }] }])
+  const [, read, ran, changed] = items
+  assert.match(read.id, /^\d+-0$/)
+  assert.equal(new Set(items.filter((item) => item.id).map((item) => item.id)).size, 6)
+  assert.deepEqual(read, { kind: 'step', id: read.id, at: minute(0), did: 'read', text: 'Read a.js' })
+  assert.deepEqual(ran, { kind: 'step', id: ran.id, at: minute(0), did: 'run', text: 'Ran ls', failed: true, command: 'ls', output: 'x' })
+  assert.deepEqual(changed.change, { file: 'a.js', added: 1, removed: 1, lines: [{ text: 'one', kind: 'same', line: 4, old: 4 }, { text: 'two', kind: 'removed', line: 5 }, { text: '2', kind: 'added', line: 5 }] })
+  assert.deepEqual([items.at(-1).command, items.at(-1).output], ['rm x', undefined])
+})
+
+test('a step without an answer is not told as done', () => {
+  const items = itemsIn(saveChat('/shop', IDS[0], [uses('1', 'Bash', { command: 'npm test' }), uses('2', 'Edit', { file_path: '/shop/a.js' }), me('[Request interrupted by user]')]))
+  assert.deepEqual(items.filter((item) => item.kind === 'step').map((item) => [item.text, item.unfinished]), [['Running npm test', true], ['Editing a.js', true]])
+})
+
+test('a big change is counted whole, also when only its start is kept', () => {
+  const content = Array.from({ length: 1000 }, (_, at) => `line ${at}`).join('\n')
+  const [{ change }] = itemsIn(saveChat('/shop', IDS[0], [uses('1', 'Write', { file_path: '/shop/big.js' }), gives('1', { result: { filePath: '/shop/big.js', structuredPatch: [], content } })]))
+  assert.deepEqual([change.added, change.removed, change.cut, change.lines.length, change.lines.at(-1)], [1000, 0, true, 401, { text: '600 more lines', kind: 'gap' }])
+})
+
+test('what a command said is cut to the first lines, or to the last ones when it failed', () => {
+  const lines = (from, to) => Array.from({ length: to - from + 1 }, (_, at) => `  line ${from + at}`).join('\n')
+  const says = `\n\x1b[32m${lines(1, 100)}\x1b[0m\r\n<system-reminder>a note</system-reminder>\n`
+  const target = saveChat('/shop', IDS[0], [
+    uses('1', 'Bash', { command: 'a\nb', description: 'Run it\nand more' }), gives('1', { says }),
+    uses('2', 'Bash', { command: 'x'.repeat(5000) }), gives('2', { says, error: true }),
+    uses('3', 'Bash', { command: 'wide' }), gives('3', { says: Array(20).fill('y'.repeat(500)).join('\n') }),
+    uses('4', 'PowerShell', { command: 'one' }), gives('4', { says: `start${'z'.repeat(5000)}end`, error: true }),
+    uses('5', 'Read', { file_path: '/shop/a' }), gives('5', { says: [{ type: 'text', text: 'No such file' }], error: true }),
+    uses('6', 'Read', { file_path: '/shop/a' }), gives('6', { says: 'the file' }),
+    uses('7', 'Bash', { command: 'rm' }), gives('7', { says: 'Permission to use Bash has been denied.', error: true }),
+    uses('8', 'mcp__live__tap', { action: 'tap' }), shows('8', picture('p')),
+  ])
+  const [first, last, wide, one, failed, read, refused, live] = itemsIn(target)
+  assert.deepEqual([first.text, first.command, first.output, first.more], ['Run it', 'a\nb', lines(1, 40), 60])
+  assert.deepEqual([last.command.length, last.output, last.more], [4000, lines(61, 100), 60])
+  assert.deepEqual([wide.output.split('\n').length, wide.more], [7, 13])
+  assert.deepEqual([one.output.length, one.output.slice(-4), one.more], [4000, 'zend', undefined])
+  assert.deepEqual([failed.failed, failed.output, read.output, read.command], [true, 'No such file', undefined, undefined])
+  assert.deepEqual([refused.failed, refused.output], [true, undefined])
+  assert.deepEqual([live.did, live.text, live.pictures[0].name], ['other', 'Pressing something', 'Pressing something'])
+})
+
+test('the tags around the reason why a step failed are not shown', () => {
+  const wrapped = (words) => `<tool_use_error>${words}</tool_use_error>`
+  const [edit, run, printed] = itemsIn(saveChat('/shop', IDS[0], [
+    uses('1', 'Edit', { file_path: '/shop/a.js' }), gives('1', { says: wrapped('String to replace not found in file.'), error: true }),
+    uses('2', 'Bash', { command: 'rm a' }), gives('2', { says: wrapped('Permission to use Bash has been denied.'), error: true }),
+    uses('3', 'Bash', { command: 'cat a' }), gives('3', { says: `before ${wrapped('in a file')} after` }),
+  ]))
+  assert.deepEqual([edit.text, edit.output], ['Editing a.js did not work', 'String to replace not found in file.'])
+  assert.deepEqual([run.text, run.output], ['Running rm a was not allowed', undefined])
+  assert.equal(printed.output, `before ${wrapped('in a file')} after`)
+})
+
+test('a chat saved before does not say Done under a change that was not made', () => {
+  const [change, ran] = itemsIn(saveChat('/shop', IDS[0], [
+    uses('1', 'Edit', { file_path: '/shop/a.js' }), gives('1', { says: 'Done', error: true }),
+    uses('2', 'Bash', { command: 'make' }), gives('2', { says: 'Done', error: true }),
+  ]))
+  assert.deepEqual([change.text, change.output, ran.output], ['Editing a.js did not work', undefined, 'Done'])
+})
+
+test('pictures one after the other are one step, until something else is in between', () => {
+  const look = (id) => [uses(id, 'mcp__browser__look', { url: 'https://shop.example/' }), shows(id, picture(id), picture(`${id} again`))]
+  const events = [...look('1'), ...look('2'), uses('3', 'Bash', { command: 'ls' }), gives('3'), ...look('4'), claude('So'), ...look('5'), ...look('6'), uses('7', 'mcp__browser__look', {}), gives('7', { error: true })]
+  const items = itemsIn(saveChat('/shop', IDS[0], events))
+  assert.deepEqual(items.map((item) => [item.did, item.text]), [
+    ['look', 'Looked at 4 pictures'],
+    ['run', 'Ran ls'],
+    ['other', 'Used browser: look'],
+    [undefined, 'So'],
+    ['look', 'Looked at 4 pictures'],
+    ['other', 'Using browser: look did not work'],
+  ])
+  const [joined, , alone] = items
+  assert.deepEqual([joined.pictures.length, joined.links, alone.pictures.length], [4, [{ url: 'https://shop.example/' }], 2])
+  assert.equal(joined.id, itemsIn(saveChat('/shop', IDS[1], events.slice(0, 2)))[0].id, 'the first one gives the id')
+})
+
+test('only the lines under the heading are names of added files', () => {
+  const [item] = itemsIn(saveChat('/shop', IDS[0], [me(`${withList('Go', '/elsewhere/a.txt', '/elsewhere/b.txt')}\n\n# What to do\nBuild it\n- not a file`)]))
+  assert.deepEqual([item.text, item.files], ['Go', ['a.txt', 'b.txt']])
 })
 
 const picture = (words, type = 'image/png') => ({ type: 'image', source: { type: 'base64', media_type: type, data: Buffer.from(words).toString('base64') } })
@@ -2058,7 +2441,6 @@ test('pictures and links are in the chat, and a picture is still there when its 
   const added = path.join(HOME, 'files', 'x1', 'my shop.png')
   fs.mkdirSync(path.dirname(added), { recursive: true })
   fs.writeFileSync(added, 'added')
-  const shows = (id, ...content) => ({ type: 'user', timestamp: minute(0), message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } })
   saveChat(dir, IDS[0], [
     me([{ type: 'text', text: 'Like thís' }, picture('mine'), picture('no', 'image/svg+xml')]),
     me(`And this\n\nFiles I added, read them:\n- ${added}\n- ${path.join(HOME, 'files', 'x1', 'list.csv')}`),
@@ -2069,7 +2451,7 @@ test('pictures and links are in the chat, and a picture is still there when its 
     uses('5', 'WebFetch', { url: 'https://two.example/' }), gives('5'),
     uses('6', 'WebFetch', { url: 'https://down.example/' }), gives('6', { error: true }),
   ])
-  const [first, second, steps] = look(IDS[0]).items
+  const [first, second, mine, looked, searched, fetched, failed] = look(IDS[0]).items
   const get = ({ src }) => {
     const [, , id, ...at] = src.split('/')
     const { type, data } = chats.picture(id, decodeURIComponent(at.join('/')))
@@ -2077,8 +2459,13 @@ test('pictures and links are in the chat, and a picture is still there when its 
   }
   assert.deepEqual([first.text, first.files, first.pictures.map(get)], ['Like thís', undefined, [['image/png', 'mine']]])
   assert.deepEqual([second.text, second.documents, second.pictures.map(get)], ['And this', [{ src: '/added/x1/list.csv', name: 'list.csv' }], [['image/png', 'added']]])
-  assert.deepEqual(steps.pictures.map((item) => [item.name, ...get(item)]), [['a.png', 'image/png', 'aaaaa'], ['Screenshot', 'image/png', 'b'], ['Screenshot', 'image/jpeg', 'c']])
-  assert.deepEqual(steps.links, [{ url: 'https://shop.example/' }, { url: 'https://two.example/', title: 'Two' }, { url: 'https://one.example/', title: 'One' }])
+  assert.equal(mine.pictures, undefined, 'what the person added is in their message already')
+  assert.deepEqual([looked.did, looked.text], ['look', 'Looked at 3 pictures'])
+  assert.deepEqual(looked.pictures.map((item) => [item.name, ...get(item)]), [['a.png', 'image/png', 'aaaaa'], ['Screenshot', 'image/png', 'b'], ['Screenshot', 'image/jpeg', 'c']])
+  assert.deepEqual(looked.links, [{ url: 'https://shop.example/' }])
+  assert.deepEqual(searched.links, [{ url: 'https://one.example/', title: 'One' }, { url: 'https://two.example/', title: 'Two' }])
+  assert.deepEqual(fetched.links, [{ url: 'https://two.example/' }])
+  assert.deepEqual([failed.failed, failed.links], [true, undefined])
 
   // Nothing but pictures, and only from chats and what was added to them.
   fs.writeFileSync(path.join(HOME, 'secret.png'), 'x')
@@ -2086,6 +2473,124 @@ test('pictures and links are in the chat, and a picture is still there when its 
   assert.ok(!chats.picture(IDS[0], '0-7') && !chats.picture(IDS[0], '../0-0'))
   assert.throws(() => chats.picture(IDS[0], '5-0'))
   assert.throws(() => chats.picture(IDS[5], '0-0'))
+})
+
+test('all pictures of a chat come in order, without the deleted ones, also after it grew', async () => {
+  const { chats, dir } = setupChats()
+  const there = folder()
+  const [seen, deleted] = ['seen.png', 'deleted.png'].map((name) => (fs.writeFileSync(path.join(there, name), name), path.join(there, name)))
+  const added = addedToHome('added.png')
+  const big = 'a'.repeat(3e6) // so that the chat is read in more than one part
+  const target = saveChat(dir, IDS[0], [
+    me([{ type: 'text', text: 'Look' }, picture('pasted')]),
+    me(withList('And', added)),
+    uses('1', 'Read', { file_path: seen }), shows('1', picture(big)),
+    { ...uses('2', 'Read', { file_path: 'deleted.png' }), cwd: there }, shows('2', picture(big)),
+    uses('3', 'mcp__browser__look', {}), shows('3', picture(big)),
+    uses('4', 'Read', { file_path: seen }),
+  ])
+  const names = async () => (await chats.pictures(IDS[0])).pictures.map((item) => item.name)
+  assert.deepEqual(await names(), ['Picture', 'added.png', 'seen.png', 'deleted.png', 'Screenshot'])
+  const { pictures } = await chats.pictures(IDS[0])
+  fs.rmSync(deleted)
+  fs.rmSync(added)
+  assert.deepEqual(await names(), ['Picture', 'seen.png', 'Screenshot'], 'the screenshot never had a file')
+  assert.equal(chats.picture(IDS[0], pictures[3].src.split('/').at(-1)).data.length, 3e6, 'the chat itself can go on showing it')
+  append(target, shows('4', picture('late')))
+  assert.deepEqual(await names(), ['Picture', 'seen.png', 'Screenshot', 'seen.png'], 'the answer to a step from before')
+})
+
+test('a run of a task reads as a chat, without what the task shows by itself', () => {
+  const { chats, dir } = setupChats()
+  const [long, other] = ['e', 'f'].map((start) => `${start}0000000-0000-4000-8000-000000000000`)
+  const ran = (at, more) => ({ at, command: 'npm test', ...more }) // Orkovo's own run of the command, once it is over
+  const save = (status, musts) => store.saveTask({
+    id: 't1', projectId: 'p', kind: 'task', title: 'Build', status: 'active', createdAt: minute(0), updatedAt: minute(0),
+    steps: [{ id: 'build', kind: 'build', must: 'npm test' }, { id: 'review', kind: 'review', provider: 'openai' }],
+    runs: [
+      { id: 'r1', step: 'build', status, sessionId: IDS[0], musts }, { id: 'r2', step: 'build', status: 'done' },
+      { id: 'r3', step: 'build', status: 'done', sessionId: IDS[1], musts: [ran(minute(1), { failed: '\x1b[31mred\x1b[0m\nbroken here' }), ran(minute(2))] },
+      { id: 'r4', step: 'build', status: 'done', sessionId: long, musts: [ran(minute(30))] },
+      { id: 'r5', step: 'review', status: 'done', chat: other },
+    ],
+  })
+  save('running')
+  saveChat(dir, IDS[0], [
+    me('You are one step of a task'),
+    claude('I will look.'),
+    uses('1', 'Bash', { command: 'npm test', description: 'Run the tests' }), gives('1'),
+    claude('**Reply:** Yes, I changed it.'),
+    uses('2', 'Read', { file_path: '/shop/a.js' }),
+    uses('3', 'StructuredOutput', { status: 'done', summary: 'All done' }),
+  ])
+  store.addLog('t1', 'r1', 'Running npm test') // it is still going on, so there is no line for it yet
+  const look = (run = 'r1', more) => chats.runChat('t1', run, { from: null, have: null, before: null, ...more })
+  const words = (page) => page.items.map((item) => item.text)
+  const first = look()
+  assert.deepEqual(words(first), ['I will look.', 'Run the tests'])
+  assert.deepEqual(look('r1', { have: first.version }), { version: first.version, from: 0, items: undefined })
+  save('running', [ran(minute(1))])
+  const over = look('r1', { have: first.version }).items
+  assert.deepEqual(over.map((item) => item.text), ['I will look.', 'Run the tests', 'Ran npm test'])
+  const must = over.at(-1)
+  assert.deepEqual(must, { kind: 'step', id: must.id, at: minute(1), did: 'run', text: 'Ran npm test', command: 'npm test' })
+  save('stopped', [ran(minute(1))])
+  assert.deepEqual(words(look()), ['I will look.', 'Run the tests', 'Reading a.js', 'Ran npm test'])
+  assert.equal(look().items[2].unfinished, true)
+
+  assert.deepEqual(look('r2'), { lines: [] })
+  store.addLog('t1', 'r2', 'Reading a.js')
+  assert.deepEqual(look('r2').lines.map((item) => item.text), ['Reading a.js'])
+  assert.throws(() => look('r9'), /not part of this task/)
+
+  // The command run by the AI itself is one thing, and each time Orkovo ran it another. One that failed says why.
+  saveChat(dir, IDS[1], [uses('1', 'Bash', { command: 'npm test' }), gives('1')])
+  const ran3 = look('r3').items
+  assert.deepEqual(ran3.map((item) => [item.text, item.failed, item.output]), [['Ran npm test', undefined, 'x'], ['Ran npm test', true, 'red\nbroken here'], ['Ran npm test', undefined, undefined]])
+
+  // A long one comes in pages, and the command is on the one of its time.
+  const later = new Date(Date.now() + 3600_000).toISOString()
+  const words200 = Array.from({ length: 200 }, (_, n) => [me(`go ${n}`), claude(`answer ${n} ${'x'.repeat(10_000)}`)].map((event) => (n < 100 ? event : { ...event, timestamp: later }))).flat()
+  saveChat(dir, long, words200)
+  let page = look('r4')
+  const items = [...page.items]
+  assert.ok(page.from > 0)
+  while (page.from) {
+    page = look('r4', { before: page.from })
+    items.unshift(...page.items)
+  }
+  assert.deepEqual([items.length, items.findIndex((item) => item.did === 'run')], [201, 100])
+
+  // One with another AI, which Orkovo wrote down itself.
+  fs.mkdirSync(path.dirname(chatFile('p', other)), { recursive: true })
+  append(chatFile('p', other), me('Check it'), claude('Looks right.'))
+  assert.deepEqual(words(look('r5')), ['Looks right.'])
+  fs.rmSync(chatFile('p', other))
+})
+
+test('the pictures of a task come in the order of its story, each one once', async () => {
+  const { chats, dir } = setupChats()
+  const [asked, said, gone, prompted, last] = ['asked.png', 'said.png', 'gone.png', 'prompted.png', 'last.png'].map(addedToHome)
+  fs.rmSync(gone)
+  saveChat(dir, IDS[1], [me(withList('Go', prompted)), uses('1', 'mcp__live__look', {}), shows('1', picture('first'))])
+  saveChat(dir, IDS[2], [uses('1', 'mcp__live__tap', { action: 'tap' }), shows('1', picture('second'))])
+  fs.mkdirSync(path.dirname(shotFile('t2', 'person', 'abc')), { recursive: true })
+  fs.writeFileSync(shotFile('t2', 'person', 'abc'), 'shot')
+  store.saveTask({
+    id: 't2', projectId: 'p', kind: 'task', title: 'Build', status: 'done', createdAt: minute(0), updatedAt: minute(0),
+    details: `${withList('Do it', asked, gone)}\n\nMore words`,
+    steps: [{ id: 'build', kind: 'build' }],
+    runs: [{ id: 'b', step: 'build', status: 'done', sessionId: IDS[2], startedAt: minute(3) }, { id: 'a', step: 'build', status: 'done', sessionId: IDS[1], startedAt: minute(1) }, { id: 'c', step: 'build', status: 'queued' }],
+    comments: [
+      { id: 'c1', at: minute(2), text: withList('Look', said, asked), about: { name: 'Home page', shot: 'person/abc' } },
+      // Only files: the space around a comment is taken off, also above the heading.
+      { id: 'c2', at: minute(4), text: withList('', last).trim(), about: { name: 'Gone', shot: 'person/none' } },
+    ],
+  })
+  const { pictures } = await chats.taskPictures('t2')
+  assert.deepEqual(pictures.map((item) => item.name), ['asked.png', 'Looking at the live view', 'said.png', 'Home page', 'Pressing something', 'last.png'])
+  assert.equal(pictures[3].src, '/live/t2/person/abc')
+  assert.equal(chats.picture(IDS[1], pictures[1].src.split('/').at(-1)).data.toString(), 'first')
 })
 
 test('a link opens as the page itself, as a copy without scripts, or says why not', async () => {
@@ -2144,6 +2649,23 @@ test('a long chat comes in pages, and a line that is still being written waits',
   assert.equal(rowsSince(target, from).rows.length, before)
   fs.appendFileSync(target, Buffer.concat([Buffer.from(line).subarray(95), Buffer.from('\n')]))
   assert.equal(rowsSince(target, from).rows.at(-1).text, 'é, the last')
+})
+
+test('a page never starts between a step and its answer', () => {
+  const words = (number, from) => Array.from({ length: number }, (_, at) => claude(`${from + at} ${'x'.repeat(10_000)}`))
+  // Where a page would start is inside the step. Few lines follow its answer the first time, and many the second.
+  for (const after of [3, 30]) {
+    const target = saveChat('/shop', IDS[0], [...words(300, 0), uses('1', 'Bash', { command: 'long' }), ...words(60, 300), gives('1', { says: 'red', error: true }), ...words(after, 360)])
+    const items = []
+    for (let end = fs.statSync(target).size; end; ) {
+      const from = pageStart(target, end)
+      assert.ok(from < end)
+      items.unshift(...itemsOf(pageRows(target, from, end)))
+      end = from
+    }
+    assert.equal(items.length, 360 + after + 1, 'every line once')
+    assert.deepEqual(items.filter((item) => item.kind === 'step').map((item) => [item.failed, item.output, item.unfinished]), [[true, 'red', undefined]])
+  }
 })
 
 test('the list has the chats of every project, and says where each one is open', () => {
@@ -2402,11 +2924,11 @@ test('what Claude is doing or asking right now is not in the chat above it yet',
   const answer = calls[0].onAsk({ tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Colour?', options: [] }] } })
   await settled()
   assert.equal(look(id).question.text, 'Colour?')
-  assert.deepEqual(texts(), ['Go', 'Read 1 file, ran 1 command'], 'an open question is only asked once')
+  assert.deepEqual(texts(), ['Go', 'Read a.js', 'Ran ls'], 'an open question is only asked once')
   chats.send(id, { text: 'Red' })
   await answer
   saveChat(dir, id, [...saved, gives('3', { result: { answers: { 'Colour?': 'Red' } } })])
-  assert.deepEqual(texts(), ['Go', 'Read 1 file, ran 1 command', 'Colour?', 'Red'])
+  assert.deepEqual(texts(), ['Go', 'Read a.js', 'Ran ls', 'Colour?', 'Red'])
   await calls[0].end()
 })
 
@@ -3308,6 +3830,40 @@ test('a chat with OpenAI is written down, and goes on where it was', async () =>
   assert.equal(chats.page({}).chats.filter((chat) => chat.id === id).length, 1)
 })
 
+test('a picture that OpenAI looked at is in its chat', async () => {
+  signIn(true)
+  const { engine } = setup()
+  const chats = createChats({ factory: engine, notify() {}, runAI })
+  const seen = path.join(store.getConfig().projects[0].path, 'seen.png')
+  fs.writeFileSync(seen, 'seen')
+  const { id } = chats.start({ project: 'p', provider: 'openai', text: 'look at seen.png' })
+  const look = () => chats.page({ open: id, from: null, have: null }).chat
+  await until(() => look().state === 'done')
+  const { pictures } = look().items.find((item) => item.kind === 'step')
+  assert.deepEqual(pictures.map((item) => item.name), ['seen.png'])
+  assert.deepEqual((await chats.pictures(id)).pictures, pictures)
+  fs.rmSync(seen)
+  assert.equal(chats.picture(id, pictures[0].src.split('/').at(-1)).data.toString(), 'seen')
+  assert.deepEqual((await chats.pictures(id)).pictures, [])
+})
+
+test('a change by OpenAI that was refused or failed is not told as done', async () => {
+  signIn(true)
+  const { engine } = setup()
+  const chats = createChats({ factory: engine, notify() {}, runAI })
+  const change = async (text, choice) => {
+    const { id } = chats.start({ project: 'p', provider: 'openai', text })
+    const look = () => chats.page({ open: id, from: null, have: null }).chat
+    await until(() => look().question?.change)
+    chats.send(id, { text: choice, question: look().question.id })
+    await until(() => look().state === 'done')
+    const step = look().items.find((item) => item.kind === 'step')
+    return [step.text, step.failed, step.output, step.change]
+  }
+  assert.deepEqual(await change('change the file', CHOICE.refuse), ['Editing shop.txt was not allowed', true, undefined, undefined])
+  assert.deepEqual(await change('change the file, which fails', CHOICE.allow), ['Editing shop.txt did not work', true, undefined, undefined])
+})
+
 // ---- the live view ------------------------------------------------------------
 // A made-up API and page: Ada leads a team, Ben does not, and Ben is let in where he should be refused.
 async function shop(t) {
@@ -3887,6 +4443,42 @@ test('an open page is told of a chat that changed in another program, which is w
   }
 })
 
+test('the page gets the chat of a run and the pictures over the server, without what stays on it', async () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'orkovo-run-chat-'))) // chats are found by the real path
+  const [dir, claudeHome] = ['code', 'claude-code'].map((name) => path.join(home, name))
+  fs.mkdirSync(dir)
+  const env = { ...process.env, ORKOVO_HOME: home, ORKOVO_PORT: '47918', ORKOVO_NO_SCAN: '1', CLAUDE_CONFIG_DIR: claudeHome }
+  // The server has its own database, so another process writes the task into it first.
+  const id = IDS[3]
+  const task = { id: 't', projectId: 'p', kind: 'task', title: 'Build', status: 'done', createdAt: minute(0), updatedAt: minute(0), steps: [{ id: 'build', kind: 'build' }], runs: [{ id: 'r', step: 'build', status: 'done', sessionId: id, startedAt: minute(0), musts: [{ at: minute(1), command: 'npm test' }] }] }
+  const project = { id: 'p', name: 'Code', path: dir, space: 'work', tags: [], tagsOff: [], overrides: {}, links: {}, notes: '' }
+  const fill = `const store = await import(${JSON.stringify(import.meta.resolve('./store.mjs'))})
+store.saveConfig({ ...store.getConfig(), projects: [${JSON.stringify(project)}] })
+store.saveTask(${JSON.stringify(task)})`
+  execFileSync(process.execPath, ['--input-type=module', '-e', fill], { env })
+  const chat = path.join(claudeHome, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`)
+  fs.mkdirSync(path.dirname(chat), { recursive: true })
+  // The folder it was in puts it in the list of chats of that project.
+  append(chat, ...[me('Look'), uses('1', 'mcp__browser__look', {}), shows('1', picture('seen'))].map((event) => ({ ...event, cwd: dir })))
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, 'index.mjs')], { env, stdio: 'ignore' })
+  try {
+    await answering(47918)
+    const { key } = JSON.parse(fs.readFileSync(path.join(home, 'server.json')))
+    const ask = async (where) => (await fetch(`http://127.0.0.1:47918/api${where}`, { headers: { Cookie: `orkovo_47918=${key}` } })).json()
+    const first = await ask('/tasks/t/runs/r/chat')
+    assert.deepEqual([first.from, first.items.map((item) => item.text)], [0, ['Used browser: look', 'Ran npm test']])
+    assert.deepEqual(await ask(`/tasks/t/runs/r/chat?from=0&have=${first.version}`), { version: first.version, from: 0 }, 'nothing new')
+    assert.deepEqual((await ask(`/tasks/t/runs/r/chat?before=${fs.statSync(chat).size}`)).items.map((item) => item.did), ['other', 'run'])
+    const { pictures } = await ask('/tasks/t/pictures')
+    assert.deepEqual(pictures, first.items[0].pictures)
+    assert.deepEqual((await ask(`/chats/${id}/pictures`)).pictures, pictures)
+    assert.equal((await ask('/state')).tasks[0].runs[0].musts, undefined, 'what the command said is not sent with every update')
+  } finally {
+    child.kill()
+    await until(() => gone(child.pid))
+  }
+})
+
 test('a project gives the names of its files, to say which one a message is about', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orkovo-names-'))
   for (const name of ['docs/Plan.md', 'src/app.js', 'node_modules/x/plan.js', '.env']) {
@@ -3929,7 +4521,7 @@ test('the menu, the Dashboard and a project count tasks and add up projects the 
     [task('upcoming'), 'next'],
     [asks('claude'), 'you'],
     [task('failed'), 'you'],
-    [asks('ship'), 'check'],
+    [asks('ship'), 'you'],
     [task('done', { ready: true }), 'check'],
     [asks('claude', { snooze: new Date(Date.now() + 864e5).toISOString() }), undefined], // put off until tomorrow
     [task('done'), undefined],
@@ -3938,7 +4530,7 @@ test('the menu, the Dashboard and a project count tasks and add up projects the 
     [task('active', { heldBy: 'Another task' }), undefined],
   ]
   for (const [one, group] of cases) assert.equal(goingOf(one), group, `${one.status}, counted as ${group}`)
-  assert.deepEqual(countsOf(cases.map(([one]) => one)), { you: 2, working: 1, check: 2, next: 1 })
+  assert.deepEqual(countsOf(cases.map(([one]) => one)), { you: 3, working: 1, check: 1, next: 1 })
 
   const days = Array.from({ length: 14 }, (_, at) => `day ${at}`)
   const stats = { days, projects: {

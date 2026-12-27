@@ -49,6 +49,9 @@ export function guessWork(text: string): Work | undefined {
 const ASKS = /^\s*(ok(ay)?[,.]?\s+)?(please\s+)?((can|could|shall|will|would)\s+(we|you|i)\s+(please\s+)?|let'?s\s+)?(plan|build|make(?!\s+sense)|add|fix|change|create|write|draft|design|move|remove|update|rename|research|compare)\b/i
 /** Whether what someone typed asks for something to be done, so it belongs in the Factory. */
 export const asksForWork = (text: string) => ASKS.test(text.replaceAll('’', "'"))
+// "Add these two as tasks" is for Normal, which can add several. The Factory would make one task of that sentence.
+const TASKS = /\b(as|into) (a |two |three |\d+ )?(new |separate )?(sub-?)?tasks?\b|\b(add|create) ((these|those|the|them|some|both|all|new|separate|another|\d+|two|three|four|five) )+(sub-?)?tasks\b|\bmake ((these|those|them|new|separate|another|\d+|two|three|four|five) )+(sub-?)?tasks\b|\btasks (for|from|out of) (these|those|this|them|both|each)\b/i
+export const asksForTasks = (text: string) => TASKS.test(text)
 
 /** By the step itself first, then by what sort of step it is. */
 const ICONS: Record<string, LucideIcon> = { outline: ListIcon, write: PenLineIcon, finish: FlagIcon, questions: CircleQuestionMarkIcon, research: SearchIcon, report: FileTextIcon, do: WandSparklesIcon,
@@ -166,7 +169,8 @@ export function goingOf(task: Task): 'you' | 'check' | 'working' | 'next' | unde
   // A question that was put off until tomorrow has the plain word for it.
   if (wordOf(task).tone === 'plain') return
   if (status === 'answer' || status === 'failed') return 'you'
-  if (status === 'check') return 'check'
+  // The question about what happens with the result waits for an answer too.
+  if (status === 'check') return task.status === 'active' ? 'you' : 'check'
 }
 export function countsOf(tasks: Task[]) {
   const counts = { you: 0, working: 0, check: 0, next: 0 }

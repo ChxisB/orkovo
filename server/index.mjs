@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { HOME, SPACES, claudeDir, holds, readServer, saveServer } from './home.mjs'
-import { EFFORTS, LEVELS, MODELS, MORE_STEPS, NAMES, PROVIDERS, WORK_STEPS, accountOf, accountsInUse, cleanFactory, cleanTags, copyFactory, factoryFor, firstLevel, getConfig, getTask, line, listTasks, load, newId, overrideFactory, readLog, saveConfig, savedChanges, splitShared } from './store.mjs'
+import { EFFORTS, LEVELS, MODELS, MORE_STEPS, NAMES, PROVIDERS, WORK_STEPS, accountOf, accountsInUse, cleanFactory, cleanTags, copyFactory, factoryFor, firstLevel, getConfig, getTask, line, listTasks, load, newId, overrideFactory, saveConfig, savedChanges, splitShared } from './store.mjs'
 import { foldersIn, knownFolders, pickFolder, projectContext, projectFiles, readContextFile, userAgents, watchProject } from './project.mjs'
 import { addedFile } from './transcript.mjs'
 import { addSchedule, changeSchedule, getCloud, getSchedules, removeSchedule, runDue, syncCloud } from './schedules.mjs'
@@ -202,7 +202,7 @@ const routes = {
       // The plan, the flow and the full instructions are only sent with the task itself. Of the sub-tasks, only the list.
       tasks: listTasks().filter((task) => config.projects.some((project) => project.id === task.projectId)).map(({ map, plan, subtasks, base, details, found, tries = [], comments = [], ...task }) => ({
         ...task, live: factory.views.state(task.id), trying: tries.some((item) => !item.endedAt), comments: comments.length, hasMap: Boolean(map), hasPlan: Boolean(plan), checklist: checklistOf({ ...task, subtasks, comments }),
-        runs: task.runs.map(({ details, next, asks, ...run }) => ({ ...run, activity: factory.activity(run.id), ...(asks && { asks: asks.map(({ answer, ...ask }) => ({ ...ask, activity: factory.asking(ask.id) })) }) })),
+        runs: task.runs.map(({ details, next, asks, musts, popped, ...run }) => ({ ...run, activity: factory.activity(run.id), ...(asks && { asks: asks.map(({ answer, ...ask }) => ({ ...ask, activity: factory.asking(ask.id) })) }) })),
       })),
       schedules: getSchedules(), cloud: getCloud(), artifacts: { ...listArtifacts(), syncing: syncProgress() }, machine: await machine(), storage: storage(), trashName: trashName(),
       standards: getStandards(), standardKinds: STANDARD_KINDS, designs: getDesigns(), designsSynced: load('designsSynced', null),
@@ -462,13 +462,16 @@ const routes = {
   'POST /api/tasks/:id/live': ({ id, body }) => factory.views.act(id, body),
   'GET /api/tasks/:id/tries/:at/file': ({ id, at }) => factory.views.copy(id, at),
   'POST /api/tasks/:id/remove-worktree': ({ id }) => factory.removeWorktree(id),
-  'GET /api/runs/:id/log': ({ id }) => readLog(id),
+  // What one run did, as a chat.
+  'GET /api/tasks/:id/runs/:run/chat': ({ id, run, query }) => chats.runChat(id, run, { from: query.has('from') ? Number(query.get('from')) : null, have: query.get('have'), before: query.has('before') ? Number(query.get('before')) : null }),
+  'GET /api/tasks/:id/pictures': ({ id }) => chats.taskPictures(id),
 
   // The page asks for this when it hears that a chat changed, and now and then to be sure. `watched` says whether changes
   // in other programs are noticed too. Without that, the page asks more often.
   'GET /api/chats': ({ query }) => ({ ...chats.page({ open: query.get('open'), from: query.has('from') ? Number(query.get('from')) : null, have: query.get('have'), project: query.get('project') }), watched: Boolean(watching?.all()) }),
   'POST /api/chats': async ({ body }) => (await keepApart(), chats.start(body)),
   'GET /api/chats/:id/earlier': ({ id, query }) => chats.earlier(id, Number(query.get('before'))),
+  'GET /api/chats/:id/pictures': ({ id }) => chats.pictures(id),
   'POST /api/chats/:id/send': async ({ id, body }) => (await keepApart(), chats.send(id, body)),
   'POST /api/chats/:id/stop': ({ id }) => chats.stop(id),
   'POST /api/chats/:id/factory': async ({ id, body }) => (await keepApart(), chats.toFactory(id, body)),

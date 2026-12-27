@@ -1,18 +1,18 @@
 // A chat: reading it, one line about it in a list, the conversation, and how a new one starts. The Chats page and each project use these.
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { flushSync } from 'react-dom'
 import { CheckIcon, SquareIcon, TerminalIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { AiSelect, AiTile } from '@/components/ai'
-import { Fold, LineRow, Pick, Quiet, Word } from '@/components/bits'
+import { LineRow, Pick, Quiet, Word } from '@/components/bits'
 import { CodeBox, Diff, difference, type DiffFile } from '@/components/code'
+import { Said } from '@/components/lines'
 import { Markdown } from '@/components/markdown'
 import { begin, MessageBox } from '@/components/message-box'
 import { Bar } from '@/components/page'
-import { Did, FilesRow, Foot, Log, Mine, NowLine, SideButton, Split, useEnd, useSide } from '@/components/story'
+import { Foot, keepPlace, Log, Mine, NowLine, SideButton, Split, useEnd, useSide, Who } from '@/components/story'
 import { Button } from '@/components/ui/button'
-import { Links, Pictures, Viewer, thingsAt, type Shown } from '@/components/viewer'
-import { go, request, useStore, type Chat, type ChatItem, type ChatQuestion, type ChatState, type OpenChat, type Provider } from '@/lib/api'
+import { useViewer } from '@/components/viewer'
+import { go, keepSame, request, useStore, type Chat, type ChatItem, type ChatPicture, type ChatQuestion, type ChatState, type OpenChat, type Provider } from '@/lib/api'
 import { aiName, clock, guessWork, plural, type Tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -50,8 +50,7 @@ export function useChats(id: string, project = '') {
       const text = JSON.stringify(next)
       if (next && text !== last) {
         const before: ChatItem[] = chat?.items ?? []
-        // What stayed the same keeps its object, so only new messages are drawn again.
-        const items = next.chat?.items?.map((item, at) => (JSON.stringify(item) === JSON.stringify(before[at]) ? before[at] : item)) ?? before
+        const items = next.chat?.items ? keepSame(before, next.chat.items) : before
         chat = next.chat && { ...next.chat, items }
         setPage({ id, chats: next.chats, chat })
         last = text
@@ -124,22 +123,21 @@ export function ChatStart({ draft, project, at, left }: { draft: string; project
 /** The changes of a whole chat, one time each file. */
 function changesOf(items: ChatItem[]): DiffFile[] {
   const files = new Map<string, DiffFile>()
-  for (const { file, lines } of items.flatMap((item) => (item.kind === 'steps' ? item.changes : []))) {
+  for (const { file, lines, added, removed } of items.flatMap((item) => (item.kind === 'step' && item.change ? [item.change] : []))) {
     const before = files.get(file)
-    files.set(file, { path: file, lines: before ? [...before.lines, { text: '', kind: 'gap' }, ...lines] : lines, ...sums(lines, before) })
+    files.set(file, { path: file, lines: before ? [...before.lines, { text: '', kind: 'gap' }, ...lines] : lines, added: (before?.added ?? 0) + added, removed: (before?.removed ?? 0) + removed })
   }
   return [...files.values()]
 }
-const sums = (lines: { kind?: string }[], before = { added: 0, removed: 0 }) => ({ added: before.added + lines.filter((line) => line.kind === 'added').length, removed: before.removed + lines.filter((line) => line.kind === 'removed').length })
-
 /** The open chat: what was said, and the box to answer in. */
 export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { chat: OpenChat; again: () => Promise<void>; /** The address the chats live under. */ at?: string; /** Draws the top line. */ top?: typeof Bar }) {
   const { state, send } = useStore()
   const [older, setOlder] = useState<{ from: number; items: ChatItem[] }>()
   const [busy, setBusy] = useState(false)
-  const [shown, setShown] = useState<Shown | null>(null)
   const side = useSide('', false)
   const end = useEnd()
+  // The server does not know the pictures of a message that still waits.
+  const { onClick, viewer } = useViewer(() => request<{ pictures: ChatPicture[] }>('GET', `/chats/${chat.id}/pictures`).then(({ pictures }) => [...pictures, ...chat.waiting.flatMap((message) => message.pictures ?? [])]))
 
   const from = older?.from ?? chat.from
   const away = chat.where !== 'Orkovo'
@@ -162,18 +160,23 @@ export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { c
   }
   const showEarlier = async () => {
     const more = await request<{ from: number; items: ChatItem[] }>('GET', `/chats/${chat.id}/earlier?before=${from}`)
-    const box = end.box.current!
-    const below = box.scrollHeight - box.scrollTop
-    flushSync(() => setOlder({ from: more.from, items: [...more.items, ...(older?.items ?? [])] }))
-    box.scrollTop = box.scrollHeight - below
+    keepPlace(end.box.current!, () => setOlder({ from: more.from, items: [...more.items, ...(older?.items ?? [])] }))
   }
 
   const changes = useMemo(() => changesOf([...(older?.items ?? []), ...chat.items]), [older, chat.items])
-  const see = () => side.show('changes')
+  // The AI is named where it starts to speak after the person.
+  const items = [...(older?.items ?? []), ...chat.items]
+  let mine = true // the person spoke last
+  const opens = items.map((item) => {
+    const spoke = item.kind === 'claude' || item.kind === 'step'
+    const first = spoke && mine
+    if (spoke || item.kind === 'me') mine = !spoke
+    return first
+  })
   // From a Normal chat to the Factory: what Claude said is work, or what was typed here in Factory mode.
-  const toFactory = (body: { text?: string; title?: string }) => request<{ id: string }>('POST', `/chats/${chat.id}/factory`, { ...body, work: guessWork(body.text ?? body.title ?? '') ?? 'code' })
-  const doIt = (title: string) => press(async () => {
-    await toFactory({ title })
+  const toFactory = (body: { text?: string; title?: string; later?: boolean }) => request<{ id: string }>('POST', `/chats/${chat.id}/factory`, { ...body, work: guessWork(body.text ?? body.title ?? '') ?? 'code' })
+  const doIt = (title: string, later?: boolean) => press(async () => {
+    await toFactory({ title, later })
     await again()
   })
   // Elsewhere, the chat can do what that program lets it do, so there is no Normal to offer.
@@ -193,19 +196,11 @@ export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { c
         )}
       />
       <Split side={side} label="Chat" panels={changes.length ? [{ id: 'changes', name: 'Changes', roomy: true, view: <Diff files={changes} /> }] : []}>
-        <Log
-          end={end}
-          onClick={(event) => {
-            const things = thingsAt(event)
-            if (!things) return
-            event.preventDefault()
-            setShown(things)
-          }}
-        >
+        <Log end={end} onClick={onClick}>
           {from > 0 && <Button variant="ghost" size="sm" disabled={busy} className="self-center text-muted-foreground" onClick={() => press(showEarlier)}>Show earlier messages</Button>}
-          {older?.items.map((item, index) => <Item key={`${index - older.items.length}`} item={item} name={name} onSee={see} onFactory={doIt} />)}
-          {chat.items.map((item, index) => <Item key={index} item={item} name={name} onSee={see} onFactory={doIt} />)}
-          {chat.text && <div aria-live="off"><Markdown text={chat.text} /></div>}
+          {/* A step has its own key, so what was opened in it stays open when lines are added. */}
+          {items.map((item, index) => <Item key={item.kind === 'step' ? item.id : index - (older?.items.length ?? 0)} item={item} provider={chat.provider} first={opens[index]} onFactory={doIt} />)}
+          {chat.text && <>{mine && <Who provider={chat.provider} />}<Said writing item={{ kind: 'claude', at: '', text: chat.text }} name={name} /></>}
           {chat.waiting.map((message, index) => <Mine key={index} {...message} under={message.lost || !chat.items.length ? '' : chat.state === 'open' ? 'On its way' : `${name} reads this ${nextRead}`} />)}
           {chat.waiting.some((message) => message.lost) && (
             <div className="flex flex-wrap items-center justify-end gap-2 text-[13px] text-muted-foreground">
@@ -237,30 +232,23 @@ export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { c
       />
         </Foot>
       </Split>
-      <Viewer shown={shown} onChange={setShown} />
+      {viewer}
     </>
   )
 }
 
-const Item = memo(function Item({ item, name, onSee, onFactory }: { item: ChatItem; name: string; onSee: () => void; onFactory: (title: string) => void }) {
+const Item = memo(function Item({ item, provider, first, onFactory }: { item: ChatItem; provider?: Provider; /** The AI starts to speak here. */ first: boolean; onFactory: (title: string, later?: boolean) => void }) {
+  const name = aiName(provider)
   if (item.kind === 'me') return <Mine {...item} under={item.read ? `Read by ${name}` : ''} />
-  if (item.kind === 'claude') return <div><span className="sr-only">{name}: </span><Markdown text={item.text} /></div>
   if (item.kind === 'factory') return (
     <div className="flex flex-col items-center gap-2 text-center text-[13px] text-muted-foreground">
-      <p className="wrap-anywhere">{!item.taskId ? `This is work for the Factory: “${item.text}”. Normal changes nothing.` : item.starts ? 'Added to Factory. Nothing is done until you start it.' : item.plans ? 'Started in Factory. Nothing is built until you say OK to the plan.' : 'Started in Factory.'}</p>
-      {item.taskId ? <Button asChild variant="outline" size="sm"><a href={`#/tasks/${item.taskId}`}>Open the task</a></Button> : <Button variant="outline" size="sm" onClick={() => onFactory(item.text)}>Do it in Factory</Button>}
+      {item.taskId && <p className="font-medium text-foreground wrap-anywhere">{item.text}</p>}
+      <p className="wrap-anywhere">{!item.taskId ? (item.later ? `A task to add: “${item.text}”.` : `This is work for the Factory: “${item.text}”. Normal changes nothing.`) : item.starts ? 'Added to Factory. Nothing is done until you start it.' : item.plans ? 'Started in Factory. Nothing is built until you say OK to the plan.' : 'Started in Factory.'}</p>
+      {item.taskId ? <Button asChild variant="outline" size="sm"><a href={`#/tasks/${item.taskId}`}>Open the task</a></Button> : <Button variant="outline" size="sm" onClick={() => onFactory(item.text, item.later)}>{item.later ? 'Add the task' : 'Do it in Factory'}</Button>}
     </div>
   )
-  if (item.kind === 'note') return <p className={cn('self-center text-center text-[13px] wrap-anywhere', item.bad ? 'text-tone-red-fg' : 'text-muted-foreground')}>{item.text}</p>
-  return (
-    <>
-      <Fold name={item.text}><Did items={item.list} /></Fold>
-      {item.links && <Links items={item.links} />}
-      {item.pictures && <Pictures items={item.pictures} />}
-      {item.changes.length > 0 && <FilesRow count={new Set(item.changes.map((change) => change.file)).size} {...sums(item.changes.flatMap((change) => change.lines))} onClick={onSee} />}
-    </>
-  )
-}, (a, b) => a.item === b.item && a.name === b.name)
+  return <>{first && <Who provider={provider} />}<Said item={item} name={name} /></>
+}, (a, b) => a.item === b.item && a.provider === b.provider && a.first === b.first)
 
 function Card({ title, about, children }: { title: string; about?: string; children?: ReactNode }) {
   return (
