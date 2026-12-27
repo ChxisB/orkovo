@@ -2215,6 +2215,16 @@ test('a finished chat goes on, and one that is open somewhere else goes on in a 
   assert.deepEqual([look(id).problem, look(id).state], ['', 'done'], 'and that is over once the chat goes on elsewhere')
 })
 
+test('added files with the same name are all kept', () => {
+  const { chats } = setupChats()
+  const names = ['image.png', 'image.png', 'Image.PNG', 'image-2.png', 'notes.txt', 'notes.txt']
+  const kept = chats.keep({ text: 'Six files', files: names.map((name, at) => asFile(name, `file ${at}`)) })
+  const paths = kept.split('\n').filter((line) => line.startsWith('- ')).map((line) => line.slice(2))
+  assert.equal(new Set(paths).size, names.length, 'each has its own path')
+  assert.deepEqual(paths.map((target) => fs.readFileSync(target, 'utf8')), names.map((name, at) => `file ${at}`))
+  assert.deepEqual(paths.slice(0, 2).map((target) => path.basename(target)), ['image.png', 'image-2.png'])
+})
+
 test('a new chat asks the person, takes one answer to each question, and can be stopped', async () => {
   const { chats, calls, dir, look } = setupChats()
   assert.throws(() => chats.start({ project: 'p', text: ' ' }), /Write a message/)

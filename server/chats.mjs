@@ -346,7 +346,10 @@ export function createChats({ runAI, factory, notify }) {
     const dir = path.join(FILES_DIR, newId())
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     return files.slice(0, 10).map(({ name, data }) => {
-      const target = path.join(dir, path.basename(String(name)).replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').slice(-120) || 'file')
+      const safe = path.parse(path.basename(String(name)).replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').slice(-120) || 'file')
+      // Pasted pictures are all called image.png: a name that is taken gets a number, so no file replaces another.
+      let target = path.join(dir, safe.base)
+      for (let next = 2; fs.existsSync(target); next++) target = path.join(dir, `${safe.name}-${next}${safe.ext}`)
       fs.writeFileSync(target, Buffer.from(String(data), 'base64'), { mode: 0o600 })
       return target
     })
