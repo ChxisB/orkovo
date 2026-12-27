@@ -10,6 +10,9 @@ import { execFile, execFileSync, execSync, spawn } from 'node:child_process'
 process.env.ORKOVO_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'orkovo-test-'))
 // The fake sign-in pages must never open in the person's real browser.
 process.env.ORKOVO_NO_BROWSER = '1'
+// Whoever runs the tests may have these set.
+delete process.env.DISABLE_AUTO_COMPACT
+delete process.env.DISABLE_COMPACT
 // A pretend program, made the way npm does it on Windows, which works everywhere.
 function pretend(name, code) {
   const file = path.join(process.env.ORKOVO_HOME, name)
@@ -40,6 +43,12 @@ lines.on('line', (line) => {
   }
   if (event.type === 'user') {
     prompt = event.message.content
+    if (process.env.FAKE_EVENTS) {
+      // Says what it is told to, then what it was given about summing up.
+      for (const one of JSON.parse(process.env.FAKE_EVENTS)) say(one)
+      const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => /COMPACT/i.test(name)))
+      return say({ type: 'result', session_id: 's', structured_output: { args: process.argv.slice(2), env } })
+    }
     if (process.env.FAKE_LIST) {
       // The first time it only has the built-in tool, which answers in plain words.
       say({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: '1', content: asked++ && process.env.CLAUDE_CODE_ARTIFACT ? process.env.FAKE_LIST : '2 published artifacts' }] } })
@@ -81,10 +90,12 @@ const { artifactsFrom, listArtifacts, remember } = await import('./artifacts.mjs
 const { draw, filesFrom } = await import('./previews.mjs')
 const { describeReadme, projectFiles, watchProject } = await import('./project.mjs')
 const { findClaude, runClaude } = await import('./claude.mjs')
+const { CLAUDE_AI } = await import('./designs.mjs')
 const { parseDiff } = await import('./changes.mjs')
 const { machine, notesFolder } = await import('./machine.mjs')
 const { keepLogin, loginFiles, setStartAtLogin, startsAtLogin } = await import('./login.mjs')
 const { joinsChats, setJoinChats } = await import('./hooks.mjs')
+const { compactingOf, copySetup, missingFrom, setCompacting } = await import('./setup.mjs')
 const { docxText, showFile } = await import('./reading.mjs')
 const { addStandards, changeStandard, getStandards, readStandards, removeStandard, standardsFor } = await import('./standards.mjs')
 const { createChats, watchChats } = await import('./chats.mjs')
@@ -1455,6 +1466,29 @@ test('Claude runs on the plan of the person, and a yes or no reaches it', async 
   delete process.env.ANTHROPIC_API_KEY
 })
 
+test('Claude says when it is summing up a long chat, and when it carries on', async () => {
+  const seen = async (...events) => {
+    const told = []
+    await runClaude({ cwd: folder(), prompt: 'x', permissionMode: 'manual', env: { FAKE_EVENTS: JSON.stringify(events) }, onActivity: (text) => told.push(text), onSummingUp: (on) => told.push(on) }).done
+    return told
+  }
+  const status = (value, more) => ({ type: 'system', subtype: 'status', status: value, ...more })
+  assert.deepEqual(await seen(status('compacting'), status('requesting'), status(null, { compact_result: 'success' }), status(null)), [true, 'Summing up the chat, to make room', false, 'Carrying on'])
+  assert.deepEqual(await seen(status(null), status('requesting'), status(null)), [])
+  assert.equal((await seen(status('compacting'), status(null, { compact_result: 'failed', compact_error: 'Too long.' }))).at(-1), 'Could not sum up the chat: Too long.')
+})
+
+test('nothing that Orkovo gives Claude stops it from summing up long chats', async () => {
+  const quick = { quick: true, tools: 'Read,Grep,Glob', model: 'sonnet', effort: 'low', keep: 1 }
+  const full = { deny: ['Edit(//a)'], allow: ['Read'], service: { name: 'live', url: 'http://127.0.0.1:1' } }
+  for (const options of [{}, quick, full, { tools: '' }]) {
+    const { args, env } = (await runClaude({ cwd: folder(), prompt: 'x', schema: {}, permissionMode: 'dontAsk', env: { FAKE_EVENTS: '[]', ...CLAUDE_AI, ...accountEnv('work') }, ...options }).done).output
+    assert.doesNotMatch(args.join(' '), /compact|--bare/i)
+    // Whoever runs the tests may have some of their own.
+    assert.deepEqual(Object.keys(env).filter((name) => env[name] !== process.env[name]), [])
+  }
+})
+
 test('claude.ai tools that connect late are asked again', async () => {
   process.env.FAKE_LIST = '{"artifacts":[]}'
   assert.equal(await listOnClaudeAi('limit 1'), '{"artifacts":[]}')
@@ -2376,6 +2410,75 @@ test('what Claude is doing or asking right now is not in the chat above it yet',
   await calls[0].end()
 })
 
+test('a chat says so while Claude sums it up', async () => {
+  let told = 0
+  const { chats, calls, dir, look } = setupChats({ changed: () => told++ })
+  const { id } = chats.start({ project: 'p', text: 'Hi', mode: 'normal' })
+  saveChat(dir, id, [me('Hi')])
+  const before = told
+  calls[0].onSummingUp(true)
+  assert.equal(told, before + 1, 'the page hears that it starts')
+  assert.equal(look(id).doing, 'Summing up the chat, to make room')
+  calls[0].onSummingUp(false)
+  assert.equal(told, before + 2, 'and that it stops')
+  assert.equal(look(id).doing, 'Working')
+  calls[0].onSummingUp(true)
+  calls[0].onTurn('Hello.')
+  chats.send(id, { text: 'Go on' })
+  assert.equal(look(id).doing, 'Working', 'a new answer starts without it')
+  calls[0].onSummingUp(true)
+  await calls[0].end()
+  assert.equal(look(id).doing, '')
+})
+
+// How Claude Code saves a command that was typed, and most answers to one.
+const ran = (name, args = '', at = minute(0)) => [
+  { ...me('<local-command-caveat>The command below was run directly in Claude Code.</local-command-caveat>'), isMeta: true, timestamp: at },
+  { ...me(`<command-name>/${name}</command-name>\n            <command-message>${name}</command-message>\n            <command-args>${args}</command-args>`), timestamp: at },
+]
+const answers = (text, tag = 'stdout') => ({ type: 'system', subtype: 'local_command', timestamp: minute(0), content: `<local-command-${tag}>${text}</local-command-${tag}>` })
+const printed = (text) => me(`<local-command-stdout>${text}</local-command-stdout>`)
+
+test('a saved chat shows a command and its answer, without the colours of a terminal', () => {
+  const target = saveChat('/shop', IDS[0], [
+    { type: 'system', subtype: 'compact_boundary', timestamp: minute(0) },
+    { ...me('This session is being continued from a previous conversation.'), isCompactSummary: true },
+    ...ran('compact', 'keep both colours'), printed('\u001b[2mCompacted (ctrl+o to see full summary)\u001b[22m'),
+    ...ran('context'), answers('## Context Usage\n\n**Tokens:** \u001b[1m4.9k\u001b[22m / 1m'),
+    ...ran('compact'), answers('Error: Not enough messages to compact.', 'stderr'),
+    ...ran('model'), printed('Set model to \u001b[1mOpus\u001b[22m'),
+    ...ran('clear'), answers(''),
+    { ...answers(''), content: '<command-name>/config</command-name>\n<command-args></command-args>' }, answers('Config dialog dismissed'),
+    { type: 'assistant', timestamp: minute(0), message: { model: '<synthetic>', content: [{ type: 'text', text: 'No response requested.' }] } },
+  ])
+  assert.deepEqual(itemsOf(pageRows(target, 0, fs.statSync(target).size)).map((item) => [item.kind, item.text]), [
+    ['note', 'The chat so far was summed up, to make room for more.'],
+    ['me', '/compact keep both colours'],
+    ['me', '/context'],
+    ['claude', '## Context Usage  \n  \n**Tokens:** 4.9k / 1m'],
+    ['me', '/compact'],
+    ['note', 'Error: Not enough messages to compact.'],
+    ['me', '/model'],
+    ['note', 'Set model to Opus'],
+    ['me', '/clear'],
+    ['me', '/config'],
+    ['note', 'Config dialog dismissed'],
+  ])
+})
+
+test('a command that was sent counts as read once Claude Code has saved it', async () => {
+  const { chats, calls, dir, look } = setupChats()
+  const target = saveChat(dir, IDS[0], [me('Hello')])
+  for (const [number, args] of ['keep the names', ''].entries()) {
+    const text = `/compact ${args}`.trim()
+    chats.send(IDS[0], { text })
+    assert.deepEqual([calls[number].prompt, look(IDS[0]).waiting], [text, [{ text }]])
+    append(target, { type: 'system', subtype: 'compact_boundary', timestamp: now() }, ...ran('compact', args, now()), { ...printed('Compacted '), timestamp: now() })
+    await calls[number].end()
+    assert.deepEqual(look(IDS[0]).waiting, [])
+  }
+})
+
 test('the person lets Orkovo into their chats, and out again', () => {
   const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'settings.json')
   const before = { model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] }, permissions: {} }
@@ -2406,8 +2509,172 @@ test('the person lets Orkovo into their chats, and out again', () => {
   }
 })
 
+// A file in a folder of Claude Code, the computer's own or that of a side. Both are scratch folders here.
+const putIn = (root, at, text) => {
+  fs.mkdirSync(path.dirname(path.join(root, at)), { recursive: true })
+  fs.writeFileSync(path.join(root, at), typeof text === 'string' ? text : JSON.stringify(text))
+}
+const settingsIn = (root) => JSON.parse(fs.readFileSync(path.join(root, 'settings.json'), 'utf8'))
+const saying = (word) => ({ hooks: [{ type: 'command', command: `say ${word}` }] })
+
+test('long chats are summed up, unless the setting or a variable says no', () => {
+  const dir = accountEnv('work').CLAUDE_CONFIG_DIR
+  const file = path.join(dir, 'settings.json')
+  fs.rmSync(dir, { recursive: true, force: true })
+  try {
+    assert.deepEqual(compactingOf('work'), { on: true, by: '' })
+    putIn(dir, 'settings.json', { model: 'opus', env: { A: '1' } })
+    setCompacting('work', false)
+    assert.deepEqual([compactingOf('work'), settingsIn(dir)], [{ on: false, by: '' }, { model: 'opus', env: { A: '1' }, autoCompactEnabled: false }])
+    setCompacting('work', true)
+    assert.deepEqual([compactingOf('work').on, settingsIn(dir)], [true, { model: 'opus', env: { A: '1' }, autoCompactEnabled: true }])
+
+    process.env.DISABLE_COMPACT = '1'
+    assert.deepEqual(compactingOf('work'), { on: false, by: 'DISABLE_COMPACT' })
+    delete process.env.DISABLE_COMPACT
+    putIn(dir, 'settings.json', { env: { DISABLE_AUTO_COMPACT: 'true' } })
+    assert.deepEqual(compactingOf('work'), { on: false, by: 'DISABLE_AUTO_COMPACT' })
+    putIn(dir, 'settings.json', { env: { DISABLE_AUTO_COMPACT: '0' } })
+    assert.deepEqual(compactingOf('work'), { on: true, by: '' })
+
+    for (const broken of ['{ "model": ', '[]']) {
+      putIn(dir, 'settings.json', broken)
+      assert.throws(() => setCompacting('work', false), /mistake/)
+      assert.throws(() => copySetup('work'), /mistake/)
+      assert.equal(fs.readFileSync(file, 'utf8'), broken)
+    }
+  } finally {
+    delete process.env.DISABLE_COMPACT
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('copying the setup fills in what an account is missing, and overwrites nothing', () => {
+  const mine = process.env.CLAUDE_CONFIG_DIR
+  const dir = accountEnv('work').CLAUDE_CONFIG_DIR
+  const elsewhere = path.join(process.env.ORKOVO_HOME, 'shared-skill')
+  const get = (at) => fs.readFileSync(path.join(dir, at), 'utf8')
+  for (const root of [mine, dir]) fs.rmSync(root, { recursive: true, force: true })
+  try {
+    putIn(mine, 'CLAUDE.md', 'mine')
+    putIn(mine, 'agents/a.md', 'mine')
+    putIn(mine, 'agents/b.md', 'mine')
+    putIn(mine, 'skills/own/SKILL.md', 'own skill')
+    putIn(elsewhere, 'SKILL.md', 'linked skill')
+    fs.symlinkSync(elsewhere, path.join(mine, 'skills/linked'), 'junction')
+    fs.symlinkSync(path.join(elsewhere, 'gone'), path.join(mine, 'skills/broken'), 'junction')
+    for (const at of ['commands/.hidden', 'plugins/x', 'projects/x', '.claude.json', '.credentials.json']) putIn(mine, at, 'stays')
+    // Downloaded for a claude.ai sign-in, and a plugin that is kept among the skills.
+    for (const at of ['skills/synced/pdf/SKILL.md', 'skills/plug/.claude-plugin/plugin.json']) putIn(mine, at, 'stays')
+    const hooks = { Stop: [saying('done')] }
+    const behind = [
+      'env', 'apiKeyHelper', 'customHeadersHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh', 'otelHeadersHelper',
+      'forceLoginMethod', 'forceLoginOrgUUID', 'forceLoginGatewayUrl', 'modelOverrides', 'attributionProject', 'remote',
+      'enabledPlugins', 'extraKnownMarketplaces', 'pluginConfigs', 'prependPlugins', 'appendPlugins',
+      'enableAllProjectMcpServers', 'enabledMcpjsonServers', 'sshConfigs', 'sshHostCommands',
+    ]
+    putIn(mine, 'settings.json', { model: 'opus', theme: 'dark', ...Object.fromEntries(behind.map((key) => [key, 'stays'])), hooks })
+    putIn(dir, 'agents/b.md', 'theirs')
+    putIn(dir, 'settings.json', { theme: 'light' })
+
+    assert.deepEqual(missingFrom('work').sort(), ['CLAUDE.md', 'agents/a.md', 'settings/hooks', 'settings/model', 'skills/linked', 'skills/own'])
+    copySetup('work')
+    assert.deepEqual(
+      [missingFrom('work'), get('CLAUDE.md'), get('agents/a.md'), get('agents/b.md'), get('skills/own/SKILL.md'), get('skills/linked/SKILL.md')],
+      [[], 'mine', 'mine', 'theirs', 'own skill', 'linked skill'],
+    )
+    if (process.platform !== 'win32') assert.equal(fs.readlinkSync(path.join(dir, 'skills/linked')), fs.realpathSync(elsewhere), 'a link stays a link')
+    assert.deepEqual(settingsIn(dir), { theme: 'light', model: 'opus', hooks })
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['CLAUDE.md', 'agents', 'settings.json', 'skills'])
+
+    assert.deepEqual(missingFrom(''), [])
+    assert.throws(() => copySetup(''), /your own Claude Code folder/)
+  } finally {
+    for (const root of [mine, dir, elsewhere]) fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('copying the setup leaves what was chosen with the switch for long chats', () => {
+  const mine = process.env.CLAUDE_CONFIG_DIR
+  const dir = accountEnv('work').CLAUDE_CONFIG_DIR
+  for (const root of [mine, dir]) fs.rmSync(root, { recursive: true, force: true })
+  try {
+    putIn(mine, 'settings.json', { autoCompactEnabled: false })
+    assert.deepEqual(missingFrom('work'), ['settings/autoCompactEnabled'])
+    setCompacting('work', true)
+    assert.deepEqual(missingFrom('work'), [])
+    copySetup('work')
+    assert.equal(compactingOf('work').on, true)
+
+    // In the computer's own folder, on needs no setting.
+    setCompacting('', true)
+    assert.deepEqual(settingsIn(mine), {})
+  } finally {
+    for (const root of [mine, dir]) fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('an account with only Orkovo’s own hooks gets the person’s hooks', () => {
+  const mine = process.env.CLAUDE_CONFIG_DIR
+  const dir = accountEnv('work').CLAUDE_CONFIG_DIR
+  for (const root of [mine, dir]) fs.rmSync(root, { recursive: true, force: true })
+  fs.mkdirSync(dir, { recursive: true })
+  try {
+    putIn(mine, 'settings.json', { hooks: { Stop: [saying('done')] } })
+    setJoinChats(true)
+    assert.deepEqual(missingFrom('work'), ['settings/hooks'])
+    copySetup('work')
+    const { hooks } = settingsIn(dir)
+    assert.deepEqual([hooks, missingFrom('work')], [settingsIn(mine).hooks, []])
+    assert.deepEqual([hooks.Stop[0], hooks.Stop.length], [saying('done'), 2])
+
+    // With hooks of its own, an account keeps them.
+    putIn(dir, 'settings.json', { hooks: { Stop: [saying('other')] } })
+    assert.deepEqual(missingFrom('work'), [])
+    copySetup('work')
+    assert.deepEqual(settingsIn(dir).hooks, { Stop: [saying('other')] })
+  } finally {
+    setJoinChats(false)
+    for (const root of [mine, dir]) fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 const runStart = (args, env) => new Promise((resolve) => {
   execFile(process.execPath, [path.join(import.meta.dirname, 'start.mjs'), ...args], { env: { ...process.env, ...env } }, (_, stdout) => resolve(stdout)).stdin.end()
+})
+
+test('the page switches summing up and copies the setup, for a side with its own account only', async () => {
+  const home = fs.mkdtempSync(path.join(HOME, 'setup-'))
+  const computer = path.join(home, 'computer-claude')
+  const account = path.join(home, 'accounts/personal')
+  putIn(computer, 'CLAUDE.md', 'mine')
+  const link = new URL((await runStart(['--app'], { ORKOVO_HOME: home, ORKOVO_PORT: '47919', ORKOVO_NO_SCAN: '1', ORKOVO_APP: home, CLAUDE_CONFIG_DIR: computer })).split('\n').find((text) => text.startsWith('orkovo-app ')).slice('orkovo-app '.length))
+  const { pid } = JSON.parse(fs.readFileSync(path.join(home, 'server.json')))
+  try {
+    const cookie = (await fetch(link)).headers.get('set-cookie').split(';')[0]
+    const call = async (method, url, body) => (await fetch(link.origin + '/api/' + url, { method, headers: { cookie }, body: body && JSON.stringify(body) })).json()
+    const spaces = async () => (await call('GET', 'state')).spaces
+    assert.match((await call('POST', 'spaces/work/copy-setup')).error, /your own Claude Code folder/)
+    const { work, personal } = await spaces()
+    assert.deepEqual([work.missingSetup, personal.missingSetup, personal.compacting, personal.setupProblem], [[], ['CLAUDE.md'], { on: true, by: '' }, ''])
+
+    await call('PATCH', 'spaces/personal', { compacting: false })
+    assert.deepEqual([(await spaces()).personal.compacting.on, (await spaces()).work.compacting.on], [false, true])
+    await call('POST', 'spaces/personal/copy-setup')
+    assert.deepEqual([(await spaces()).personal.missingSetup, fs.readFileSync(path.join(account, 'CLAUDE.md'), 'utf8'), settingsIn(account)], [[], 'mine', { autoCompactEnabled: false }])
+
+    // A mistake in a settings file is said, and the page still gets the rest.
+    putIn(account, 'settings.json', '{ "model": ')
+    const broken = (await spaces()).personal
+    assert.deepEqual([broken.compacting, broken.missingSetup], [null, []])
+    assert.match(broken.setupProblem, /mistake/)
+    assert.match((await call('PATCH', 'spaces/personal', { compacting: true })).error, /mistake/)
+    assert.match((await call('POST', 'spaces/personal/copy-setup')).error, /mistake/)
+    assert.equal(fs.readFileSync(path.join(account, 'settings.json'), 'utf8'), '{ "model": ')
+    assert.ok(!fs.existsSync(path.join(computer, 'settings.json')), 'the computer’s own stays as it was')
+  } finally {
+    process.kill(pid)
+  }
 })
 
 test('the desktop app starts a server that stays when the app goes, and is signed in', async () => {

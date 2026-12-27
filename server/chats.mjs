@@ -321,7 +321,7 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
     return {
       ...rest, version, from: start, items: version === have ? undefined : settle(chat, itemsOf(rows)),
       state: chat.state === 'done' && (stopped || own?.stopped || problem || last?.bad) ? 'stop' : chat.state,
-      doing: chat.state === 'work' ? (last?.kind === 'step' && !last.done ? last.doing : 'Working') : '',
+      doing: chat.state !== 'work' ? '' : own?.summingUp ? 'Summing up the chat, to make room' : last?.kind === 'step' && !last.done ? last.doing : 'Working',
       text, question: question || null, waiting,
       problem: last?.bad ? '' : problem,
     }
@@ -477,6 +477,11 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
         Object.assign(own, { text, ...(own.warm && { warm: false, running: true }) })
         changed()
       },
+      // Claude Code saves nothing about this until it is done.
+      onSummingUp: (on) => {
+        own.summingUp = on
+        changed()
+      },
       // Normal mode changes nothing, so there is nothing to ask.
       onAsk: normal ? undefined : (request) => (asking = asking.then(() => new Promise((resolve) => {
         if (own.stopped || !own.running) return resolve(false)
@@ -494,7 +499,7 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
       console.error(new Date().toISOString(), 'A chat stopped:', error.message)
     }).finally(() => {
       ours.delete(pid)
-      Object.assign(own, { running: false, warm: false, question: null })
+      Object.assign(own, { running: false, warm: false, question: null, summingUp: false })
       changed()
       if (!own.late.length || own.stopped) return
       launch(id, { provider, thread, project, cwd, title, prompt: own.late.join('\n\n'), resume: id, mode, stay: own.stay, work: own.work })
@@ -574,7 +579,7 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
         fs.writeFileSync(`${target}.new`, JSON.stringify({ text: message.whole, at: Date.now(), message }), { mode: 0o600 })
         fs.renameSync(`${target}.new`, target)
       } else if (kept && own.say(message.whole)) {
-        Object.assign(own, how, { running: true, warm: false, stopped: false, problem: '', text: '', at: Date.now() })
+        Object.assign(own, how, { running: true, warm: false, stopped: false, problem: '', text: '', summingUp: false, at: Date.now() })
         remember(id, message)
         changed()
       } else {

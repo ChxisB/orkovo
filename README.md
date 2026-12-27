@@ -492,6 +492,9 @@ another AI go on. A chat does not carry on by itself.
   cannot stop it from reading other folders. It is told not to.
 - **Always Claude:** reading in your standards and design systems, cleaning up
   storage, and everything from claude.ai.
+- **Long chats** are summed up by Claude Code, which calls it auto-compact.
+  **Sum up long chats** under **Claude Code** in Settings switches that off and
+  on, for each side by itself.
 
 ## Work and Personal
 
@@ -542,6 +545,12 @@ If no page opens when you sign in, press **Cancel**, run this, and then press
 CLAUDE_CONFIG_DIR=~/.orkovo/accounts/personal claude auth login
 ```
 
+A new account starts without what you set up for Claude Code yourself. On that
+side, **Copy my setup** under **Claude Code** in Settings copies your
+`CLAUDE.md`, rules, skills, commands, agents, output styles, workflows, hooks and
+other settings. It overwrites nothing. Sign-ins, keys (with the `env` block of
+your settings), plugins and connected services stay behind.
+
 </details>
 
 ## Flow maps
@@ -582,6 +591,11 @@ there too. This works for chats you open from then on.
 For this, Orkovo adds itself to the hooks in Claude Code's own settings, and
 takes itself out when you switch it off. Without it, Orkovo waits until Claude is
 done there, and then carries on in a copy.
+
+Claude sums up a long chat by itself to make room, and the chat says so. Type
+`/compact` to do it now, or `/context` to see how full the chat is. A message
+that Orkovo writes into a chat open in VS Code or a terminal can't run a
+command, so type it there.
 
 Screenshots and other pictures show in the chat. Click one to see it large and
 go through the others of that part of the chat. Links open the same way, on top

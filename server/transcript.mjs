@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import { describe } from './claude.mjs'
 import { FROM_PERSON, HOME } from './home.mjs'
 
@@ -27,6 +28,9 @@ export function typed(text) {
   if (command) return `/${command} ${text.match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1] ?? ''}`.trim()
   return text.replace(NOTES, '').replace(/<\/?pasted_content[^>]*>/g, '').replace(/<bash-input>([\s\S]*?)<\/bash-input>/g, '! $1').trim()
 }
+
+// What a command such as /context answered. Claude Code saves it between these.
+const ANSWER = /<local-command-(stdout|stderr)>([\s\S]*?)<\/local-command-\1>/g
 
 const ADDED = path.join(HOME, 'files') + path.sep // what the person added to a message
 export const inside = (file, dir) => {
@@ -167,6 +171,15 @@ function take(event, rows, steps, place) {
     if (text || names.length || documents || pictures.length) rows.push({ kind: 'me', at, text, ...(names.length && { files: names }), ...(documents && { documents }), ...(pictures.length && { pictures }), ...more })
   }
   const note = (text, more) => rows.push({ kind: 'note', at, text, ...more })
+  // One short line is a note. Anything longer, or with Markdown, reads like Claude's words.
+  const answered = (content) => {
+    const text = stripVTControlCharacters([...content.matchAll(ANSWER)].map(([, , part]) => part).join('\n')).trim()
+    // The note about summing up says "Compacted" already.
+    if (!text || text.startsWith('Compacted')) return
+    // Two spaces keep each line on a line of its own in Markdown.
+    if (text.length > 160 || /\n|\*\*|`|\]\(|^#/.test(text)) rows.push({ kind: 'claude', at, text: text.replaceAll('\n', '  \n') })
+    else note(text)
+  }
   // What the person wrote on the Chats page reached Claude through message.mjs.
   const handed = (text, more) => text.split(FROM_PERSON).slice(1).forEach((part) => say(part.replace(/<\/system-reminder>\s*$/, '').trim(), more))
 
@@ -178,6 +191,8 @@ function take(event, rows, steps, place) {
     else if (type === 'hook_additional_context') handed([content].flat().join('\n\n'), { read: true })
   } else if (event.type === 'system') {
     if (event.subtype === 'compact_boundary') note('The chat so far was summed up, to make room for more.')
+    // A command and its answer. Some commands are saved as what the person wrote instead, further down.
+    if (event.subtype === 'local_command') String(event.content).includes('<command-name>') ? say(event.content) : answered(String(event.content))
   } else if (event.type === 'user') {
     const content = event.message?.content
     for (const block of Array.isArray(content) ? content : []) {
@@ -202,6 +217,7 @@ function take(event, rows, steps, place) {
     if (event.isCompactSummary || !(words || Array.isArray(content))) return
     if (event.isMeta) return handed(words, { read: true })
     if (/^\[Request interrupted by user/.test(words)) return note(STOPPED)
+    if (/^\s*<local-command-std(out|err)>/.test(words)) return answered(words)
     if ((event.origin?.kind ?? 'human') === 'human' && event.promptSource !== 'system') say(content)
     else handed(words)
   } else if (event.type === 'assistant') {
