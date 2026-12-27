@@ -360,14 +360,15 @@ at the bottom of the list, and you can bring it back.
 ### Sub-tasks
 
 When the plan splits a task into pieces, the task shows them as a **checklist**.
-The board shows each one as a ticket of its own too, with the name of its task
-above it. It waits in **Up next** until it starts, then goes through the steps with
-its task. You see if it is not started, being worked on, waiting for you or done.
+The board shows each one as a ticket of its own too, with a tag above it with the
+name of its task. It waits in **Up next** until it starts, then goes through the
+steps with its task. One that is done moves to **Done**, also while the rest of the
+task goes on. You see if it is not started, being worked on, waiting for you or
+done. Press the tag to open the task.
 
 Press a sub-task to read what was said about it, and to write about it. What you
 write goes to the AI that does that piece. If it has not started yet, it reads it
-when it does. When the whole task is finished, its tickets move to **Done** with
-it.
+when it does.
 
 ### Plans
 
