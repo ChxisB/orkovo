@@ -5,7 +5,7 @@ import { ArtifactCard, Gallery } from '@/components/artifact-card'
 import { Quiet, StateWord, useClock, Word, Worked } from '@/components/bits'
 import { Checklist, Progress } from '@/components/checklist'
 import { Diff } from '@/components/code'
-import { whenRead } from '@/components/comments'
+import { madeAt, whenRead } from '@/components/comments'
 import { Confirm } from '@/components/confirm'
 import { Files, Sources } from '@/components/document'
 import { FlowMap } from '@/components/flow-map'
@@ -61,7 +61,10 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   const finished = task.kind === 'task' && !task.tryOut && !task.answered && (statusOf(task) === 'check' || task.status === 'done')
   const tested = Boolean(task.tryOut) && task.status === 'done'
   const side = useSide(tab, !finished || Boolean(tab))
-  const end = useEnd(!finished)
+  // Finished work opens at its result. Once the person writes there, the page follows to the answer.
+  const since = madeAt(task)
+  const [wrote, setWrote] = useState<string>()
+  const end = useEnd(!finished || (Boolean(since) && wrote === since))
   useClock(active)
   // The drawer has no side panel. What would open there opens in full view.
   const look = (panel: string) => (drawer ? void go(`/tasks/${id}/${panel}`) : side.show(panel))
@@ -74,7 +77,8 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   const code = !task.work || task.work === 'code'
   const tries = full?.tries ?? []
   const planStep = task.steps.find((item) => item.kind === 'plan')?.name ?? 'Plan'
-  const agreed = task.runs.flatMap((run) => (run.kind === 'plan' ? run.answers : [])).at(-1)
+  // The last word on the plan that is shown. One that is asked about now has none yet.
+  const agreed = task.runs.findLast((run) => run.kind === 'plan' && !run.answered)?.answers.at(-1)
   const toQuestion = () => {
     if (side.big) side.grow()
     setTimeout(() => document.getElementById('question')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50)
@@ -87,7 +91,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   ]
   const panels = ([
     ...(finished ? [...made, live] : [live, ...made]),
-    task.hasPlan && { id: 'plan', name: planStep, view: <div className="px-5 pt-1 pb-8">{agreed && <p className="mb-3 text-[13px] text-muted-foreground">You agreed at {clock(agreed.at)}</p>}{full?.plan && <Markdown text={full.plan} />}</div> },
+    task.hasPlan && { id: 'plan', name: planStep, view: <div className="px-5 pt-1 pb-8">{agreed && <p className="mb-3 text-[13px] text-muted-foreground">{task.kept ? `You kept this plan at ${clock(agreed.at)} and stopped there` : `You agreed at ${clock(agreed.at)}`}</p>}{full?.plan && <Markdown text={full.plan} />}</div> },
     full?.map && { id: 'map', name: 'Flow map', roomy: true, view: <FlowMap key={full.updatedAt} map={full.map} files={files.map((file) => file.path)} busy={active ? task.runs.filter((run) => run.status === 'running').map((run) => run.activity) : []} /> },
     Boolean(task.sources?.length) && { id: 'sources', name: 'Sources', view: <div className="p-4 pt-1"><Sources items={task.sources!} /></div> },
     task.artifacts.length > 0 && { id: 'artifacts', name: 'Artifacts', view: <div className="flex flex-col gap-5 px-5 pt-1 pb-8"><Gallery>{task.artifacts.map((item) => <ArtifactCard key={item.slug} item={state.artifacts.items.find((other) => other.url === item.url) ?? { ...item, preview: null }} />)}</Gallery><p className="text-[13px] text-muted-foreground"><a className="underline underline-offset-4" href={`#/projects/${task.projectId}/artifacts`}>Add another one</a> from the project.</p></div> },
@@ -107,7 +111,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
     await send('POST', `/tasks/${id}/live`, { do: 'open', address: page })
   }
   const read = !code && task.files?.length ? () => look('files') : undefined
-  const ask = part ? 'Say something about this sub-task' : task.tryOut ? (tested ? 'Say what else to try' : 'Say something about this test') : finished ? 'Ask a question, or ask for a change' : active || task.status === 'stopped' ? 'Ask something, or say what to change' : 'Say something about this task'
+  const ask = part ? 'Say something about this sub-task' : task.tryOut ? (tested ? 'Say what else to try' : 'Say something about this test') : finished ? 'Ask something, ask for a change, or say it is good' : active || task.status === 'stopped' ? 'Ask something, or say what to change' : 'Say something about this task'
   const pick = (next: string) => {
     setPicked(next)
     if (next) setTimeout(() => foot.current?.querySelector('textarea')?.focus(), 0)
@@ -149,7 +153,12 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
                   <div className="ml-auto flex items-center gap-1.5"><Main task={task} /></div>
                 </div>
               )}
-              onSend={async (message) => Boolean(await send('POST', `/tasks/${id}/comment`, { ...message, step: part || target === NOW ? '' : target, ...(part && { part }) }))}
+              onSend={async (message) => {
+                if (!(await send('POST', `/tasks/${id}/comment`, { ...message, step: part || target === NOW ? '' : target, ...(part && { part }) }))) return false
+                setWrote(since)
+                end.atEnd.current = true
+                return true
+              }}
             />
           </div>
         </Foot>

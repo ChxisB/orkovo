@@ -347,8 +347,14 @@ if what you want could break something.
 You can drag the edge of the menu, the drawer, the side panel and the chat list to
 make them narrower or wider. Press an edge twice to put it back.
 
+A plan that waits for your OK can also be the end of it. Press **Stop here, keep
+the plan**, and nothing is built.
+
 When the work is done, you get a short summary: how it was before, how it is now,
-and a few things to check yourself. Press **Looks good**, or ask for a change.
+and a few things to check yourself. Press **Looks good**, ask for a change, or
+just write. A question is answered, “this is done” marks the task as done, and
+only a change goes back to Build. The answer comes under the summary. When
+Orkovo asks what to do with the changes, you still press the button yourself.
 **How it was made** has every step, line by line.
 
 Everything that needs you is in one list on **Home**, called **Needs you**. Each
@@ -642,7 +648,8 @@ there.
 
 Orkovo reads the chats that Claude Code saves on your computer. Claude Code
 deletes them after 30 days, unless you set `cleanupPeriodDays` higher in your
-Claude Code settings.
+Claude Code settings. When the chat of a finished task is gone, what you write
+on that task goes straight back to Build.
 
 </details>
 
