@@ -26,7 +26,7 @@ import { cn } from '@/lib/utils'
 
 /** The parts of a project, by their address. The menu on the left leads to them, and the Overview has a cog for the Settings. */
 const PARTS: Record<string, string> = { overview: 'Overview', chat: 'Chats', tasks: 'Tasks', artifacts: 'Artifacts', context: 'Context', related: 'Related', factory: 'Settings' }
-const WIDTH: Record<string, string> = { overview: 'max-w-[860px]', context: 'max-w-[760px]', factory: 'max-w-[860px]' }
+const WIDTH: Record<string, string> = { overview: 'max-w-[1280px]', context: 'max-w-[760px]', factory: 'max-w-[860px]' }
 
 export default function ProjectPage({ id, tab = 'overview', part }: { id: string; tab?: string; /** What is open in the tab: in Chats, the chat. */ part?: string }) {
   const { state } = useStore()

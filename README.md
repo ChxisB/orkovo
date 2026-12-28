@@ -275,11 +275,15 @@ it shows what is checked, what passed and what went wrong.
 
 ## Dashboard
 
-The **Dashboard** shows how your projects are doing. At the top you see how many
-tasks need you, are being worked on and are ready to check, and how many you
-finished in the last 7 days. A chart shows the finished tasks of each day for two
-weeks. Below it is one line for each project, with the ones that need you first.
-A line also says how long the AI worked there, and takes you to its chat.
+The **Dashboard** shows how your projects are doing. It opens with one sentence
+about what matters most, such as "2 tasks need you", and a chart of the tasks you
+finished on each day for two weeks. Below are four numbers: how many tasks need
+you, are being worked on and are ready to check, and how many you finished in the
+last 7 days.
+
+Each project is a card, with the ones that need you first. A card shows what goes
+on there, what you finished, its code and your AI use, and takes you to its chat.
+Choose **Table** to see the projects as rows.
 
 It also shows your code and your AI use, for all projects and for each one:
 
@@ -293,9 +297,13 @@ It also shows your code and your AI use, for all projects and for each one:
 The cost is an estimate, not a bill: a Claude plan does not report credits.
 Tokens and cost count Claude only, not OpenAI or Google.
 
-Press a project in the menu on the left to open its **Overview**: what the project
-is and its last commit, its numbers and chart, the tasks that are going on and its
-newest chats.
+Press a project in the menu on the left to open its **Overview**. It opens the
+same way, with what matters most there, the start of what the project says it is,
+a chart, and buttons for a new task and a new chat. Below are the same four
+numbers, the tasks that are going on with how far each one is, and its code and AI
+use. On the side are what the project is, such as its branch and last commit, a
+few more numbers and its three newest chats. In a narrow window the side comes
+below.
 
 Under the project in the menu are **Chats**, **Tasks**, **Artifacts**,
 **Context** and **Related**. The cog at the top right of the Overview opens the

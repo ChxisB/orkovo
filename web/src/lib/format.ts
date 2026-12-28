@@ -194,8 +194,21 @@ export function totalOf(stats: Stats | undefined, ids: string[]) {
   return { perDay, week: sum(perDay.slice(-7)), done: sum(mine.map((item) => item.done)), worked: sum(mine.map((item) => item.worked)), last: mine.map((item) => item.last).sort().at(-1) ?? '' }
 }
 
+/** The most pressing thing, for the top of a page. */
+export function headlineOf({ you, check, working }: ReturnType<typeof countsOf>) {
+  if (you) return `${plural(you, 'task needs', 'tasks need')} you`
+  if (check) return `${plural(check, 'task is', 'tasks are')} ready to check`
+  if (working) return `${plural(working, 'task is', 'tasks are')} being worked on`
+  return 'Nothing needs you'
+}
+
 /** The last 7 days of a list that has a number for each day. */
 export const lastWeek = (values?: number[]) => values && sum(values.slice(-7))
+/** The last 7 days against the 7 before them. The server always sends 14 days. */
+export function weekChange(perDay: number[]) {
+  const change = lastWeek(perDay)! - sum(perDay.slice(-14, -7))
+  return change ? `${Math.abs(change)} ${change > 0 ? 'more' : 'fewer'} than the 7 days before` : 'Same as the 7 days before'
+}
 /** The code of these projects and what the AI used for them, together. Nothing while it is not read. */
 export function activityOf(activity: Activity | undefined, ids: string[]) {
   if (!activity) return
