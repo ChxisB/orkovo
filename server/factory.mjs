@@ -8,12 +8,12 @@ import { HOME, accountEnv } from './home.mjs'
 import { chatFile } from './accounts.mjs'
 import { WINDOWS, endAll } from './run.mjs'
 import { NAMES, accountOf, activeTasks, addLog, factoryFor, getConfig, WORKS, getTask, line, listTasks, load, newId, removeTask, save, saveChanges, saveTask, stepsFor } from './store.mjs'
-import { agentsIn, bringChat, git, isRepo, userAgents } from './project.mjs'
+import { agentsIn, bringChat, git, hasChat, isRepo, repoRoot, sessionsFolder, userAgents } from './project.mjs'
 import { changedFiles, snapshot } from './changes.mjs'
 import { TOOL, artifactPath, artifactsFrom, linkArtifact, listArtifacts, remember } from './artifacts.mjs'
 import { notesFolder, savePlanNote } from './machine.mjs'
 import { describe } from './claude.mjs'
-import { ASKED, ASKS, TALK, askedFor, askedTasks, cleanProblems, cleanResult, schemaFor, commentsText, promptFor, spotText, sums, talkText, toldText } from './prompts.mjs'
+import { ASKED, ASKS, CHECKED, TALK, askedFor, askedTasks, checkedText, cleanProblems, cleanResult, schemaFor, commentsText, promptFor, spotText, sums, talkText, toldText } from './prompts.mjs'
 import { dueInPlans } from './next.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
@@ -24,7 +24,7 @@ import { FILES } from './transcript.mjs'
 export const CHOICE = {
   build: 'Build it', leave: 'Leave the changes as they are', carryOn: 'Carry on anyway', fix: 'Fix these',
   allow: 'Allow', refuse: 'No', yes: 'Yes, do it', skip: 'No, skip it',
-  good: 'Looks good, go ahead', keep: 'Keep it in the project folder', continue: 'Continue',
+  good: 'Looks good, go ahead', keep: 'Keep it in the project folder', continue: 'Continue', stop: 'Stop here, keep the plan',
 }
 const isCode = (task) => (task.work ?? 'code') === 'code'
 // What the person agrees to before the work starts.
@@ -38,6 +38,10 @@ const triesOut = (task, { kind }) => kind === 'own' || kind === 'try' || kind ==
 // comment on finished work. What comes from a schedule, Jira, a plan or another project is always work.
 const mayAnswer = (task, { kind }) => (task.asked ? kind === 'plan' || kind === 'build' : kind === 'plan' && !task.round && !task.scheduled && !task.jira && !task.group && !task.from)
 const built = (task) => task.runs.some((run) => run.kind === 'build' && run.status === 'done' && !run.answered)
+/** A plan that was kept without building it. The task is done, but nothing on its list is made. */
+export const planKept = ({ runs = [], listRound = 0 }) => runs.some((run) => run.kind === 'plan' && run.round >= listRound && run.answers?.at(-1)?.answer === CHOICE.stop)
+// The folder that the removed worktree of a task had, or empty. The project may be a folder inside a bigger repository.
+const goneWorktree = (task, project) => (!task.worktree && task.branch?.startsWith('orkovo/') ? path.resolve(HOME, 'worktrees', project.id, task.id, path.relative(repoRoot(project.path) || project.path, project.path)) : '')
 const CARRY_ON = 'You were interrupted. Carry on from where you stopped and return the result.'
 // What an AI that was stopped for the person is told when it goes on.
 const ANSWERED = 'That was your answer to the person. Now carry on from where you stopped, take what was said into account, and return the result of this step.'
@@ -70,9 +74,11 @@ const piecesOf = (list) => (Array.isArray(list) ? list : []).reduce((done, item,
 export function checklistOf({ subtasks = [], runs = [], comments = [], status, listRound = 0 }) {
   // A task from before the runs said which sub-task they do has only their names to go by.
   const old = !runs.some((run) => run.part)
+  // A finished task ticks all of them, but not one that stopped at its plan.
+  const all = status === 'done' && !planKept({ runs, listRound })
   return subtasks.map(({ title }) => {
     const run = runs.findLast((item) => item.round >= listRound && (old ? item.kind === 'build' && item.title : item.part) === title)
-    const state = status === 'done' || run?.status === 'done' ? 'done' : !run || run.status === 'queued' ? 'todo' : { running: 'now', waiting: 'you' }[run.status] ?? run.status
+    const state = all || run?.status === 'done' ? 'done' : !run || run.status === 'queued' ? 'todo' : { running: 'now', waiting: 'you' }[run.status] ?? run.status
     return { title, state, comments: comments.filter((item) => item.part === title).length }
   })
 }
@@ -278,9 +284,9 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   const unread = (task) => comments(task).filter((item) => !item.from && !item.seen)
   const unanswered = (task) => comments(task).filter((item) => !item.from && !item.answered)
   // Nobody answers these now. They are as if not read, so that whoever does the work takes them along when it goes on.
-  // Gives how many that were not so already.
-  function leaveUnread(task) {
-    const left = unanswered(task).filter((item) => item.seen || !item.missed)
+  // Gives how many that were not so already. `which` leaves the others as they are.
+  function leaveUnread(task, which = () => true) {
+    const left = unanswered(task).filter((item) => (item.seen || !item.missed) && which(item))
     for (const item of left) {
       delete item.seen
       item.missed = true
@@ -292,16 +298,37 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   const isFor = (task, run, { part }) => !part || run.part === part || !currentRuns(task).some((other) => other.part === part && other.status !== 'done' && !other.projectId)
   const onPart = ({ part }) => (part ? `(On the sub-task "${part}") ` : '')
 
-  // Goes back for what the person wrote: to Build, or to the first step when nothing was built yet, so it is decided again
-  // whether there is work to do. False when there is nothing to go back for.
-  function reopen(task) {
-    const wishes = unread(task).map((item) => onPart(item) + item.text + (item.about ? spotText(task.id, item.about) : '')).join('\n\n')
+  // Work that is made and that the person looks at: a finished task, or one that asks what should happen with the changes.
+  // A test or a map changes nothing, so a comment there asks for it to be done again. A task that was stopped at that
+  // question stays stopped, so it is not finished work until it carries on.
+  const finished = (task) => Boolean(task) && !task.tryOut && task.kind !== 'map' && (task.status === 'done' || (task.status === 'active' && currentRuns(task).some((run) => run.question?.kind === 'ship')))
+  // Who answers on finished work: the run that worked last, in its chat. Nobody when Claude Code deleted that chat, as it
+  // does with old ones. The others keep theirs.
+  function lastChat(task) {
+    const run = task.runs.findLast((item) => item.sessionId && !item.childId)
+    if (!run || providerOf(task, run.step) !== 'claude') return run
+    const project = getConfig().projects.find((item) => item.id === task.projectId)
+    const dirs = project ? [task.worktree?.path ?? project.path, goneWorktree(task, project)] : []
+    return dirs.some((dir) => dir && hasChat(run.sessionId, dir)) ? run : undefined
+  }
+
+  // Goes back for what the person wrote: to Build, or to the first step when nothing was built yet. `wanted` are comments
+  // that an AI has read and found to ask for a change. Without them, the step decides again whether there is work to do.
+  // False when there is nothing to go back for.
+  function reopen(task, wanted) {
+    const wishes = (wanted ?? unread(task)).map((item) => onPart(item) + item.text + (item.about ? spotText(task.id, item.about) : '')).join('\n\n')
     const to = task.answered && !built(task) ? task.steps[0] : task.steps.find((step) => step.kind === 'build') ?? task.steps.find((step) => step.kind !== 'ship')
     if (!wishes || !to) return false
     const asked = { done: task.status === 'done', ready: Boolean(task.ready) }
+    // Nothing is shipped before this is done.
+    const shipping = currentRuns(task).find((run) => run.question?.kind === 'ship')
+    if (shipping) {
+      unask(shipping)
+      Object.assign(shipping, { status: 'done', summary: 'You wrote something first.' })
+    }
     task.loops = {}
     goBack(task, to.id, wishes)
-    task.asked = asked
+    if (!wanted) task.asked = asked
     return true
   }
 
@@ -328,9 +355,9 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     const runs = currentRuns(task)
     const asking = runs.find((item) => item.question && fresh.some((comment) => isFor(task, item, comment)))
     if (asking?.question.kind === 'ship') {
-      if (!reopen(task)) return
-      unask(asking)
-      Object.assign(asking, { status: 'done', summary: 'You wrote something first.' })
+      // The work is made, so answerAside answers first. Without a chat to answer in, it goes back at once.
+      // Not called from here: a tick comes often, and an answer that failed would be tried again every time.
+      if (!lastChat(task)) reopen(task)
       return
     }
     // Who can answer: one that works now, else one that waits for the person, else one that is about to go on.
@@ -449,7 +476,9 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     update(taskId, (task) => {
       const later = !part && task.status !== 'done' && stepOf(task, step ?? '')
       ;(task.comments ??= []).push({ id: newId(), step: later ? step : '', text, at: now(), ...(about && { about }), ...(part && { part }) })
-      if (task.status === 'done') reopen(task)
+      // Finished work is answered by answerAside before anything moves. A test or a map is done again at once, and so is
+      // work without a chat to answer in.
+      if (task.status === 'done' && !(finished(task) && lastChat(task))) reopen(task)
     })
     soon(taskId)
   }
@@ -461,7 +490,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       engine.start(taskId)
       return true
     }
-    if (status !== 'active') return false
+    // Nothing of finished work waits to go on, so there it is a comment like any other.
+    if (status !== 'active' || finished(mustFind(taskId))) return false
     // What was written just before is picked up first, so that the work goes on by itself after that answer.
     if (unread(mustFind(taskId)).length) tick()
     const talking = [...live.values()].filter((entry) => entry.taskId === taskId && entry.paused)
@@ -483,20 +513,26 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   }
 
   // ---- answering the person ------------------------------------------------
-  // A task that stopped or failed still answers. Its AI is asked in the chat it was in, and nothing else of the task moves.
+  // A task that stopped or failed still answers, and so does finished work. Its AI is asked in the chat it was in, and
+  // nothing of the task moves while it answers.
   function answerAside(taskId) {
     const task = getTask(taskId)
-    if (!['stopped', 'failed'].includes(task?.status) || [...live.values()].some((entry) => entry.taskId === taskId && entry.paused)) return
+    if (!task || [...live.values()].some((entry) => entry.taskId === taskId && entry.paused)) return
+    const over = finished(task)
+    if (!over && !['stopped', 'failed'].includes(task.status)) return
     const fresh = unread(task)
-    const run = currentRuns(task).findLast((item) => item.sessionId && !live.has(item.id) && fresh.some((comment) => isFor(task, item, comment)))
+    const run = over
+      ? fresh.length && lastChat(task)
+      : currentRuns(task).findLast((item) => item.sessionId && !live.has(item.id) && fresh.some((comment) => isFor(task, item, comment)))
     if (!run) return
-    live.set(run.id, { taskId, projectId: task.projectId, activity: 'Answering you', paused: true, aside: true, stop() {} })
+    live.set(run.id, { taskId, projectId: task.projectId, activity: 'Answering you', paused: true, aside: true, over, stop() {} })
     changed()
     talk(taskId, run.id)
   }
 
   // The AI of a step answers what the person wrote, in its own chat and without changing anything. Then the work waits for
-  // "continue", or goes on. `held` is the question that waited for the person until now.
+  // "continue", or goes on. Finished work stays, goes back, or counts as looked at. `held` is the question that waited for
+  // the person until now.
   async function talk(taskId, runId, held) {
     const entry = live.get(runId)
     const out = {}
@@ -510,7 +546,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const run = task.runs.find((item) => item.id === runId)
       const step = stepOf(task, run.step)
       const others = claimed(taskId, entry)
-      const mine = unanswered(task).filter((item) => isFor(task, run, item) && !others.has(item.id))
+      // On finished work, what a step saw and never answered went into that work, so only what is new counts.
+      const mine = (entry.over ? unread(task) : unanswered(task)).filter((item) => isFor(task, run, item) && !others.has(item.id))
       entry.takes = new Set(mine.map((item) => item.id))
       // What was not seen before is why it stopped. Without a sub-task, that is about all of the work.
       const fresh = mine.filter((item) => !item.seen)
@@ -527,11 +564,13 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         const cwd = task.worktree?.path ?? project.path
         update(taskId, (item) => unread(item).forEach((one) => entry.takes.has(one.id) && (one.seen = true)))
         entry.activity = 'Answering you'
+        if (claudes) leaveWorktree(task, project, run.sessionId, account)
         if (claudes) bringChat(run.sessionId, cwd, account)
         const keep = (sessionId) => update(taskId, (item) => (item.runs.find((one) => one.id === runId).sessionId = sessionId))
+        const shipping = currentRuns(task).some((one) => one.question?.kind === 'ship')
         const { done, stop } = runAI({
-          provider, cwd, schema: TALK,
-          prompt: talkText(mine, step.kind, taskId),
+          provider, cwd, schema: entry.over ? CHECKED : TALK,
+          prompt: entry.over ? checkedText(mine, taskId, shipping) : talkText(mine, step.kind, taskId),
           resume: run.sessionId,
           model: step.model,
           effort: 'low',
@@ -582,10 +621,42 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     if (out.text && !failure) {
       update(taskId, (item) => {
         const { count: _, ...on } = answerTo(item, run, entry.takes)
-        answer = { id: newId(), from: providerOf(item, run.step), step: run.step, ...on, text: answerText(item, out.text).slice(0, 5000), at: now(), talk: true }
+        // On finished work it counts for every step, as the work may go back to an earlier one.
+        answer = { id: newId(), from: providerOf(item, run.step), step: entry.over ? '' : run.step, ...on, text: answerText(item, out.text).slice(0, 5000), at: now(), talk: true }
         item.comments.push(answer)
       })
       addAsked(taskId, askedTasks(out.text).tasks, answer.from, run.step)
+    }
+
+    // The person is told, or they would wait for an answer that does not come.
+    const tell = (item, again) => {
+      const from = providerOf(item, run.step)
+      const why = failure.limit ? `Your ${NAMES[from]} plan has run out for now.` : sentence(failure.message)
+      item.comments.push({ id: newId(), from, step: run.step, text: `That could not be answered: ${why} Your message is kept. ${again}`, at: now(), talk: true })
+    }
+
+    if (entry.over) {
+      live.delete(runId)
+      update(taskId, (item) => {
+        if (failure) {
+          // Older comments that were never answered stay as they are.
+          leaveUnread(item, (one) => !one.seen || entry.takes?.has(one.id))
+          if (!entry.stopped) tell(item, 'Write again to try once more.')
+        } else if (out.next === 'change') {
+          const wanted = new Set([...entry.takes, ...unread(item).map((one) => one.id)])
+          const those = item.comments.filter((one) => wanted.has(one.id))
+          if (finished(item) && !entry.stopped) return reopen(item, those)
+          // It moved on meanwhile, such as with Commit. The step that runs now, or the end of the task, takes them.
+          for (const one of those) {
+            delete one.seen
+            delete one.answered
+          }
+        } else if (out.next === 'done' && item.status === 'done') delete item.ready
+      })
+      tick()
+      // What was written while it answered.
+      if (!failure) answerAside(taskId)
+      return
     }
 
     // What it answered, with the answer, for passing on to the others on this step. Read anew, with the tasks it added.
@@ -598,12 +669,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         const still = ['stopped', 'failed'].includes(item.status)
         if (failure) {
           leaveUnread(item)
-          // The person is told, or they would wait for an answer that does not come.
-          if (still && !entry.stopped) {
-            const from = providerOf(item, run.step)
-            const why = failure.limit ? `Your ${NAMES[from]} plan has run out for now.` : sentence(failure.message)
-            item.comments.push({ id: newId(), from, step: run.step, text: `That could not be answered: ${why} Your message is kept. Say “continue” to carry on, or write again to try once more.`, at: now(), talk: true })
-          }
+          if (still && !entry.stopped) tell(item, 'Say “continue” to carry on, or write again to try once more.')
           return
         }
         carriedOn = item.status === 'active'
@@ -710,7 +776,9 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     writeNote(config, project, task)
     // Kept, so the changes can still be seen after the worktree is gone or the folder has moved on.
     if (task.base) changedFiles(task.worktree?.path ?? project.path, task.base).then((files) => (saveChanges(task.id, files), changed()), (error) => console.error(now(), error.message))
-    notify(task.kind === 'map' ? 'Map ready' : task.ready ? 'Ready to check' : task.answered ? 'Answered' : 'Task done', task.title)
+    // A plan that was kept without building it is finished work, and not an answer.
+    const kept = task.runs.some((run) => run.round === task.round && run.answers.at(-1)?.answer === CHOICE.stop)
+    notify(task.kind === 'map' ? 'Map ready' : task.ready ? 'Ready to check' : task.answered && !kept ? 'Answered' : 'Task done', task.title)
   }
 
   function writeNote({ spaces }, project, task) {
@@ -818,6 +886,18 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     const branch = worktree?.branch ?? (base ? await git(where, 'branch', '--show-current').catch(() => '') : '')
     update(task.id, (item) => Object.assign(item, { worktree, base, branch }))
     return where
+  }
+
+  // Claude keeps a chat by the folder it ran in. Once the worktree of a task is removed, the chat comes along to the
+  // project folder, so it can go on there.
+  function leaveWorktree(task, project, sessionId, account) {
+    const where = goneWorktree(task, project)
+    if (!where) return
+    bringChat(sessionId, where, account)
+    const [from, to] = [where, project.path].map((dir) => path.join(sessionsFolder(dir, account), `${sessionId}.jsonl`))
+    if (!fs.existsSync(from) || fs.existsSync(to)) return
+    fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 })
+    fs.copyFileSync(from, to)
   }
 
   async function saveDiff(cwd, base, runId) {
@@ -1179,7 +1259,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         task.subtasks = piecesOf(subtasks)
         task.listRound = task.round
         const project = projectOf(config, task)
-        if (task.approve || factoryFor(config, project).approvePlan) return ask(task, run, 'plan', PLANNED[task.work ?? 'code'], [isCode(task) ? CHOICE.build : CHOICE.good])
+        // The first one is what "continue" chooses.
+        if (task.approve || factoryFor(config, project).approvePlan) return ask(task, run, 'plan', PLANNED[task.work ?? 'code'], [isCode(task) ? CHOICE.build : CHOICE.good, CHOICE.stop])
         writeNote(config, project, task)
       }
       if (result.failed && !step.back && (run.tries ?? 0) < step.max - 1) {
@@ -1287,6 +1368,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         if (!currentRuns(task).some((run) => run.question)) for (const item of unanswered(task)) if (item.missed) item.seen = true
       })
       tick()
+      // At the question about the changes, what was written while it stood still is answered now.
+      answerAside(taskId)
     },
 
     stop(taskId) {
@@ -1324,10 +1407,14 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         if (kind === 'permission') begin(run)
         else if (kind === 'claude') again(`My answer to "${asked}": ${text}`)
         else if (kind === 'plan') {
-          if (![CHOICE.build, CHOICE.good].includes(text)) return again(`Change the plan like this, then return the whole updated plan${isCode(task) ? ', subtasks and flow' : ' and its subtasks'}: ${text}`)
+          if (![CHOICE.build, CHOICE.good, CHOICE.stop].includes(text)) return again(`Change the plan like this, then return the whole updated plan${isCode(task) ? ', subtasks and flow' : ' and its subtasks'}: ${text}`)
           run.status = 'done'
+          // The plan was all that was wanted, so no step follows.
+          if (text === CHOICE.stop) task.answered = true
           writeNote(config, projectOf(config, task), task)
         } else if (kind === 'ship') {
+          // What could not be answered is no wish for more work, so it does not send a settled task back.
+          for (const item of unread(task)) if (item.missed) item.seen = true
           if (text === CHOICE.leave) Object.assign(run, { status: 'done', summary: 'The changes were left as they are.' })
           else if (text === CHOICE.keep) Object.assign(run, { status: 'done', summary: 'It stays in the project folder.' })
           else Object.assign(run, { status: 'queued', choice: text })
@@ -1513,8 +1600,11 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
           for (const item of task.tries ?? []) item.endedAt ??= now()
           if (task.status !== 'dismissed') task.status = 'stopped'
         }
-        // A task that stands still does not say that an answer comes.
-        const left = ['stopped', 'failed'].includes(task.status) ? leaveUnread(task) : 0
+        // A task that stands still does not say that an answer comes. Nor does finished work, for what was written since it
+        // was finished. Older tasks have comments that were seen and never answered, and those stay as they are.
+        const still = ['stopped', 'failed'].includes(task.status)
+        const finishedAt = !still && finished(task) && (task.doneAt ?? currentRuns(task).find((run) => run.question?.kind === 'ship')?.askedAt)
+        const left = still ? leaveUnread(task) : finishedAt ? leaveUnread(task, (item) => item.at >= finishedAt) : 0
         if (cut.length || left) saveTask(task)
       }
       tick()

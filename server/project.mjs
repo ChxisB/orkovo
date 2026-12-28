@@ -45,12 +45,14 @@ export async function projectFiles(dir, query) {
   return { files: all.filter((name) => name.toLowerCase().includes(wanted)).slice(0, 50) }
 }
 
-export function isRepo(dir) {
+/** The folder of the repository that a folder is in, or empty. */
+export function repoRoot(dir) {
   for (let at = dir; ; at = path.dirname(at)) {
-    if (fs.existsSync(path.join(at, '.git'))) return true
-    if (at === path.dirname(at)) return false
+    if (fs.existsSync(path.join(at, '.git'))) return at
+    if (at === path.dirname(at)) return ''
   }
 }
+export const isRepo = (dir) => Boolean(repoRoot(dir))
 
 const STACK = {
   'pubspec.yaml': 'Flutter', 'pyproject.toml': 'Python', 'requirements.txt': 'Python', 'go.mod': 'Go', 'Cargo.toml': 'Rust',
@@ -127,6 +129,16 @@ export function readContextFile(dir, wanted) {
 }
 
 export const sessionsFolder = (dir, account) => path.join(claudeDir(account), 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'))
+
+const realPath = (dir) => {
+  try {
+    return fs.realpathSync(dir)
+  } catch {
+    return dir // gone
+  }
+}
+/** Whether the chat that ran in this folder is still saved, with any account. Claude Code deletes old ones. */
+export const hasChat = (id, dir) => [dir, realPath(dir)].some((at) => claudeAccounts().some((account) => fs.existsSync(path.join(sessionsFolder(at, account), `${id}.jsonl`))))
 
 /** Claude Code only goes on with a chat that is in the folder of the account it runs with. So when a project changes accounts, its chat comes along. */
 export function bringChat(id, dir, account) {

@@ -308,6 +308,9 @@ If you only do one piece of the work and the comment is about another piece, lea
   return parts.join('\n\n')
 }
 
+// For an AI that only answers: tasks that the person asks for are not its work.
+const ADDS = 'If they ask for tasks to be added, such as "add these two as tasks", that is not work for you: end "summary" with one line for each, as "TASK: the work in a few words". Orkovo adds them to the plan of this task, and they wait until the person starts them.'
+
 /** The answer of an AI that was stopped in its step to answer the person. */
 export const TALK = {
   type: 'object',
@@ -321,10 +324,28 @@ export const TALK = {
 export const talkText = (comments, kind, taskId) => [
   `The person stopped you to say something. Your work so far is kept. Answer them now and do nothing else: change nothing, and read a file only if the answer needs it.
 In "summary", first answer what they asked, honestly, in short and plain sentences. If you do not agree with what they ask, say so and why. If they ask for a change that this step must not make, ${sendsBack(kind) ? 'then when you carry on, ' : ''}${refuseText(kind)}
-If they ask for tasks to be added, such as "add these two as tasks", that is not work for you: end "summary" with one line for each, as "TASK: the work in a few words". Orkovo adds them to the plan of this task, and they wait until the person starts them. When that is all they asked, nothing is left to decide.
+${ADDS} When that is all they asked, nothing is left to decide.
 In "next", choose "carry on" only when they told you what to do and nothing is left to decide. Choose "wait" when they asked something, are not happy with the direction, or have to decide something. When in doubt, choose "wait".`,
   conversation(comments, taskId),
 ].join('\n\n')
+/** The answer on finished work, with what is to happen with the work now. */
+export const CHECKED = {
+  type: 'object',
+  properties: {
+    summary: TALK.properties.summary,
+    next: { type: 'string', enum: ['wait', 'change', 'done'], description: '"change" only when they want something made, changed or fixed. "done" only when they say that the work is good or done. Otherwise, and when in doubt, "wait".' },
+  },
+  required: ['summary', 'next'],
+}
+/** What the AI that worked last is told, in its chat. With `shipping`, it is still open what happens with the changes. */
+export const checkedText = (comments, taskId, shipping) => [
+  `The work is finished and the person is looking at it. Answer them now and do nothing else: change nothing, and read a file only if the answer needs it.
+In "summary", first answer what they wrote, honestly, in short and plain sentences. If you do not agree with what they ask, say so and why. For a change, say in one sentence what will be done, as it is built and checked after this. If it is not clear whether they want a change, ask, and choose "wait".
+${ADDS}
+In "next", choose "change" only when they want something made, changed or fixed. Choose "done" only when they say that the work is good or done. Otherwise, and when in doubt, choose "wait".`,
+  shipping && 'The question what should happen with the changes still waits below your answer. Do not choose for them. When they say that it is done, or what should happen with the changes, tell them to press one of its buttons. That is no "change".',
+  conversation(comments, taskId),
+].filter(Boolean).join('\n\n')
 /** For an AI that does not answer itself, because another one on the same step does. */
 export const toldText = (comments, taskId) => `The person said this about the task. Write no reply to it: another one answers it. Take it into account if it is about your piece, and carry on with your work.\n\n${conversation(comments, taskId)}`
 
@@ -349,6 +370,8 @@ export function promptFor(job, { task, step, run, project, agents, diff, notes, 
   if (job !== 'map' && step.about) parts.push(`# This step\nThe person describes the step "${step.name}" like this: ${step.about}`)
   if (job === 'build') parts.push(`# Your piece\n${run.title}\n${run.details ?? ''}`)
   else if (task.round && task.found && job !== 'try') parts.push(`# Found in the round before\n${task.found}\nCheck that this is solved now.`)
+  // A plan that was kept without building it is where later work starts from.
+  if (job === 'plan' && task.round && task.plan) parts.push(`# The plan so far\n${task.plan}`)
   if (!['plan', 'map', 'build'].includes(job)) {
     if (task.plan) parts.push(`# Plan\n${task.plan}`)
     const built = task.runs.filter((item) => item !== run && item.summary && item.step !== 'plan')

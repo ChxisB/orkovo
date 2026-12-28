@@ -71,7 +71,7 @@ export type Task = {
   /** It only tries the app or website as a person would, and changes nothing. */ tryOut?: boolean
   /** What it wrote: a path in the project folder, or the address of a page. */ files?: string[]; sources?: Source[]
   /** What is open to look at now. */ live?: Live; /** An AI tries it out at this moment. */ trying?: boolean
-  /** Finished, and the person did not look at it yet. */ ready?: boolean; /** The last thing said was a question, and it got an answer. */ answered?: boolean; /** What came out of it, in plain words. */ result?: Result
+  /** Finished, and the person did not look at it yet. */ ready?: boolean; /** The last thing said was a question, and it got an answer. */ answered?: boolean; /** The person stopped at the plan, and nothing of it is built. */ kept?: boolean; /** What came out of it, in plain words. */ result?: Result
 }
 /** One sub-task of a task. `comments`: how many are about it. */
 export type Part = { title: string; state: 'todo' | 'now' | 'you' | 'stopped' | 'failed' | 'done'; comments: number }

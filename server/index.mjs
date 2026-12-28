@@ -12,7 +12,7 @@ import { addSchedule, changeSchedule, getCloud, getSchedules, removeSchedule, ru
 import { artifactPage, listArtifacts, scanArtifacts } from './artifacts.mjs'
 import { syncArtifacts, syncProgress } from './previews.mjs'
 import { listNotes, machine, noteFolders, notesFolder, notify, obsidianVaults } from './machine.mjs'
-import { checklistOf, createFactory } from './factory.mjs'
+import { checklistOf, createFactory, planKept } from './factory.mjs'
 import { createChats, watchChats } from './chats.mjs'
 import { linkCopy, openLink } from './links.mjs'
 import { showAdded, showFile } from './reading.mjs'
@@ -201,7 +201,7 @@ const routes = {
       projects: config.projects.map((project) => ({ artifacts: [], ...project, jiraSync: jiraSync(project.id), factory: factoryFor(config, project), busy: factory.busyIn(project.id), filesAt: filesAt.get(project.path) ?? 0, missing: !fs.existsSync(project.path) })),
       // The plan, the flow and the full instructions are only sent with the task itself. Of the sub-tasks, only the list.
       tasks: listTasks().filter((task) => config.projects.some((project) => project.id === task.projectId)).map(({ map, plan, subtasks, base, details, found, tries = [], comments = [], ...task }) => ({
-        ...task, live: factory.views.state(task.id), trying: tries.some((item) => !item.endedAt), comments: comments.length, hasMap: Boolean(map), hasPlan: Boolean(plan), checklist: checklistOf({ ...task, subtasks, comments }),
+        ...task, live: factory.views.state(task.id), trying: tries.some((item) => !item.endedAt), comments: comments.length, hasMap: Boolean(map), hasPlan: Boolean(plan), kept: planKept(task), checklist: checklistOf({ ...task, subtasks, comments }),
         runs: task.runs.map(({ details, next, asks, musts, popped, ...run }) => ({ ...run, activity: factory.activity(run.id), ...(asks && { asks: asks.map(({ answer, ...ask }) => ({ ...ask, activity: factory.asking(ask.id) })) }) })),
       })),
       schedules: getSchedules(), cloud: getCloud(), artifacts: { ...listArtifacts(), syncing: syncProgress() }, machine: await machine(), storage: storage(), trashName: trashName(),

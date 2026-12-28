@@ -3,7 +3,7 @@ import { CheckIcon, ChevronRightIcon, MinusIcon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { AiTile } from '@/components/ai'
 import { Fold, LineRow, Quiet, Word } from '@/components/bits'
-import { Added, canAnswer, Place, reading } from '@/components/comments'
+import { Added, canAnswer, madeAt, Place, reading } from '@/components/comments'
 import { Said, type AiItem } from '@/components/lines'
 import { Markdown } from '@/components/markdown'
 import { QuestionCard } from '@/components/question'
@@ -16,15 +16,16 @@ import { aiName, aiOf, busyRuns, clock, duration, limitOf, plural, questionsOf, 
 import { written } from '@/lib/written'
 
 /** Everything that was said and done, oldest first. */
-export function Told({ task, full }: { task: Task; full?: FullTask | null }) {
+export function Told({ task, full, since, until }: { task: Task; full?: FullTask | null; /** Only what was said after this moment. */ since?: string; /** Nothing that was said after this moment. */ until?: string }) {
   // Pictures and files open here, and the viewer goes through every picture of the task. Links go where links go.
   const { onClick, viewer } = useViewer(() => request<{ pictures: ChatPicture[] }>('GET', `/tasks/${task.id}/pictures`).then(({ pictures }) => pictures), { links: false })
   const looped = new Set(task.runs.filter((run) => run.round).map((run) => run.step))
   // One that was held stays in view: it has done something already.
-  const runs = task.runs.filter((run) => run.startedAt && (run.childId || run.sessionId || run.answers.length || run.status !== 'queued'))
+  const runs = since ? [] : task.runs.filter((run) => run.startedAt && (run.childId || run.sessionId || run.answers.length || run.status !== 'queued'))
+  const comments = (full?.comments ?? []).filter((comment) => (since ? comment.at > since : !until || comment.at <= until))
   const items: { at: string; run?: Run; comment?: Comment }[] = [
     ...runs.map((run) => ({ at: run.startedAt!, run })),
-    ...(full?.comments ?? []).map((comment) => ({ at: comment.at, comment })),
+    ...comments.map((comment) => ({ at: comment.at, comment })),
   ].sort((a, b) => a.at.localeCompare(b.at))
   // An AI is named where it starts to speak after the person, or after another AI. No name: the person wrote it.
   const speakers = items.map(({ run, comment }) => (run ? task.steps.find((step) => step.id === run.step)?.provider ?? 'claude' : comment!.from))
@@ -34,7 +35,7 @@ export function Told({ task, full }: { task: Task; full?: FullTask | null }) {
   const added = [...(asked.pictures ?? []), ...(asked.documents ?? [])]
   return (
     <div className="contents" onClick={onClick}>
-      <Mine {...asked} text={asked.text || (added.some(({ name }) => name === task.title) ? '' : task.title)} />
+      {!since && <Mine {...asked} text={asked.text || (added.some(({ name }) => name === task.title) ? '' : task.title)} />}
       {items.map(({ run, comment }, at) => {
         const who = named(at) && <Who provider={speakers[at]} />
         if (run) return <Fragment key={run.id}>{who}<Ran task={task} run={run} answers={full?.runs.find((item) => item.id === run.id)?.asks} name={run.answered ? 'Answer' : [stepName(task, run.step), looped.has(run.step) && `round ${run.round + 1}`, runs.some((other) => other !== run && other.step === run.step && other.round === run.round) && run.title].filter(Boolean).join(', ')} /></Fragment>
@@ -275,6 +276,9 @@ export function Outcome({ task, full, files, onFiles, onDocument, onShow, onFini
   const out: Result = task.result ?? { title: task.title, text: '', before: [], same: '', checks: [], asked: [] }
   const questions = questionsOf(task)
   const steps = new Set(task.runs.filter((run) => run.startedAt).map((run) => `${run.step} ${run.round}`)).size
+  // What was said about the finished work stays in view, under it. The rest is part of how it was made.
+  const made = madeAt(task)
+  const said = made && full?.comments?.some((comment) => comment.at > made)
   return (
     <>
       <section>
@@ -324,8 +328,9 @@ export function Outcome({ task, full, files, onFiles, onDocument, onShow, onFini
         {(files.length > 0 || onDocument) && (
           <LineRow><button type="button" onClick={onDocument ?? onFiles} className="flex-1 text-left font-medium outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-3 focus-visible:after:ring-ring/50">{onDocument ? 'Read the document' : plural(files.length, 'changed file')}</button><ChevronRightIcon aria-hidden className="size-4 text-muted-foreground" /></LineRow>
         )}
-        <Fold className="mt-2" name="How it was made" info={`${duration(workedMs(task.runs))} in ${plural(steps, 'step')}`}><div className="mt-4 flex flex-col gap-3.5"><Told task={task} full={full} /></div></Fold>
+        <Fold className="mt-2" name="How it was made" info={`${duration(workedMs(task.runs))} in ${plural(steps, 'step')}`}><div className="mt-4 flex flex-col gap-3.5"><Told task={task} full={full} until={made} /></div></Fold>
       </section>
+      {said && <section aria-label="What was said since" className="flex flex-col gap-3.5"><Told task={task} full={full} since={made} /></section>}
     </>
   )
 }
