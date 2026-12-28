@@ -4852,6 +4852,20 @@ test('the menu, the Dashboard and a project count tasks and add up projects the 
   assert.equal(totalOf(undefined, ['a']), undefined, 'not read yet')
 })
 
+test('the top of the Dashboard and of a project says the most pressing thing, and compares the last 7 days with the 7 before', async () => {
+  const { headlineOf, weekChange } = await import('../web/src/lib/format.ts')
+  const headline = (you, check, working, next = 0) => headlineOf({ you, check, working, next })
+  // What needs you comes first, then what is ready to check, then what is being worked on.
+  assert.deepEqual([headline(1, 5, 5), headline(2, 0, 0)], ['1 task needs you', '2 tasks need you'])
+  assert.deepEqual([headline(0, 1, 5), headline(0, 3, 0)], ['1 task is ready to check', '3 tasks are ready to check'])
+  assert.deepEqual([headline(0, 0, 1), headline(0, 0, 2)], ['1 task is being worked on', '2 tasks are being worked on'])
+  assert.equal(headline(0, 0, 0, 4), 'Nothing needs you', 'what is only up next does not count')
+
+  const weeks = (before, last) => weekChange([before, 0, 0, 0, 0, 0, 0, last, 0, 0, 0, 0, 0, 0])
+  assert.deepEqual([weeks(2, 5), weeks(5, 2), weeks(0, 1)], ['3 more than the 7 days before', '3 fewer than the 7 days before', '1 more than the 7 days before'])
+  assert.deepEqual([weeks(4, 4), weeks(0, 0)], ['Same as the 7 days before', 'Same as the 7 days before'])
+})
+
 test('the menu has a line for each signed-in AI that tells its usage, with the limit it is closest to', async () => {
   const { planLines } = await import('../web/src/lib/format.ts')
   const limit = (name, used) => ({ name, used, resets: null })
