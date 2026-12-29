@@ -163,13 +163,14 @@ export type OpenChat = Chat & {
   /** The TODOs made from this chat. What they ask is asked here too. */ todos: string[]
 }
 
-/** An MCP server of a chat. `status` is what Claude Code said, such as `connected` or `failed`, or `used` when only calls of its tools are known. */
+/** An MCP server that the work used, or that the person set up. `status` is what Claude Code said, such as `connected` or `failed`, or `used` when only calls of its tools are known. */
 export type McpServer = { name: string; status: string }
 /**
  * What the sidebar shows beside a chat or a task: its own work, and that of its TODOs. Tokens and `cost` (US dollars) are null
  * when nothing keeps them (OpenAI and Google), and the lines when nothing keeps those (Google). `context` is how many tokens
- * the last answer held. `provider` and `account` say which plan limits in the state apply. `servers` is null for a Normal
- * chat, which starts without MCP servers. `todos` are ids of tasks, whose checklists are in the state.
+ * the last answer held. `provider` and `account` say which plan limits in the state apply. `servers` are those that the work
+ * used and those the person set up, and null for a Normal chat, which starts without MCP servers. `todos` are ids of tasks,
+ * whose checklists are in the state.
  */
 export type Side = {
   added: number | null; removed: number | null; cost: number | null; read: number | null; written: number | null; unpriced: number | null; context: number | null
