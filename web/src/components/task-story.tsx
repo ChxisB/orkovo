@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useViewer } from '@/components/viewer'
 import { keepSame, MOST_ASKS, request, useStore, type Ask, type ChangedFile, type ChatPicture, type Comment, type FullTask, type Provider, type Result, type Run, type Task } from '@/lib/api'
-import { aiName, aiOf, busyRuns, clock, doerOf, duration, limitOf, plural, questionsOf, sentBack, stepName, workedMs } from '@/lib/format'
+import { aiName, aiOf, busyRuns, clock, doerOf, duration, limitOf, plural, questionsOf, sentBack, statusOf, stepName, workedMs } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { written } from '@/lib/written'
 
@@ -228,6 +228,7 @@ export function Now({ task, files, onPlan, onFiles, onDocument }: { task: Task; 
       {busy.map((run) => <NowLine key={run.id}>{!run.childId && <By who={doerOf(task, run)} className="mr-2 font-medium text-foreground" />}{again && run === busy[0] && `Fixing what ${again.name} found. `}{busy.length > 1 && run.title && `${run.title}: `}{run.asks?.some((ask) => !ask.endedAt) ? `${aiOf(task, run.step)} waits for the answer, then carries on` : run.activity || 'Starting'}</NowLine>)}
       {limit && <NowLine live={false}><span className="flex flex-wrap items-center gap-1">Waiting for your {aiOf(task, task.step)} plan. Carries on by itself at {clock(limit)}.<Quiet onClick={() => send('POST', `/tasks/${task.id}/start`, {})}>Try now</Quiet></span></NowLine>}
       {task.heldBy && <NowLine live={false}>Waiting its turn. This task works in the same folder as “{task.heldBy}”, so it starts when that one is done. Turn on worktrees to let them run side by side.</NowLine>}
+      {!task.heldBy && statusOf(task) === 'held' && <NowLine live={false}>Waiting its turn. It starts when there is room. “Agents at once” on the task, its plan or the project says how many may work together.</NowLine>}
       {task.status === 'stopped' && <NowLine live={false}>Stopped. {canAnswer(task) && 'You can ask something first. '}“Continue” goes on from here, nothing is lost.</NowLine>}
       {task.status === 'upcoming' && <NowLine live={false}>Not started yet.</NowLine>}
       {task.status === 'dismissed' && <NowLine live={false}>{task.gone ? 'Closed, or given to someone else in Jira.' : 'You put this aside.'}</NowLine>}

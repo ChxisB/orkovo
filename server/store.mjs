@@ -146,7 +146,7 @@ export const WORK_STEPS = {
     step('check', 'review', 'Check', 'Checks the result against what you asked', 'high', 'do'),
   ],
 }
-const FACTORY = { steps: FIRST_STEPS, maxSubagents: 3, worktrees: false, approvePlan: true, permissions: 'auto' }
+const FACTORY = { steps: FIRST_STEPS, maxSubagents: 1, worktrees: false, approvePlan: true, permissions: 'auto' }
 // Each side has all of its own, also the Obsidian vault and whether claude.ai is used. Nothing here is for both.
 const sideStart = () => ({ claudeAi: true, obsidian: { on: false, vault: '', savePlans: true } })
 export function getConfig() {
@@ -164,6 +164,8 @@ export function getConfig() {
     const side = config.spaces[space]
     delete side.ownAccount
     delete side.ownOpenai
+    // Up to 0.16.0 a side started with 3 subagents at once, and that was saved with it. Now it starts with 1, so that becomes 1, once.
+    if (!config.oneAtOnce && side.factory.maxSubagents === 3) side.factory.maxSubagents = 1
     // The vault of before was for both. It goes to Work only.
     side.claudeAi ??= claudeAi
     side.obsidian ??= space === 'work' && obsidian ? obsidian : sideStart().obsidian
@@ -171,6 +173,7 @@ export function getConfig() {
     config.spaces[space].provider ??= 'claude'
     config.spaces[space].factory.works = { ...structuredClone(WORK_STEPS), ...config.spaces[space].factory.works }
   }
+  config.oneAtOnce = true
   for (const project of config.projects) {
     project.space ??= project.tags.some((tag) => /^personal$/i.test(tag)) ? 'personal' : 'work'
     config.spaces[project.space].ready = true // a side with projects needs no setup

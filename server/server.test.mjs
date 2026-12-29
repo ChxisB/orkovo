@@ -155,7 +155,8 @@ function setup(factory = {}, { repo = false, more = [], plans } = {}) {
   const config = store.getConfig()
   for (const space of Object.values(config.spaces)) Object.assign(space, { relatedStart: 'look' })
   config.computer = { claude: 'work', openai: 'work', google: 'work' }
-  config.projects = [{ id: 'p', name: 'P', space: 'work', path: folder(repo), tags: [], links: {}, overrides: store.overrideFactory(config.spaces.work.factory, {}, { ...limits, ...(steps && { steps }) }) }, ...more]
+  // A side starts with 1 subagent at once. Many tests here have up to 3 work together.
+  config.projects = [{ id: 'p', name: 'P', space: 'work', path: folder(repo), tags: [], links: {}, overrides: store.overrideFactory(config.spaces.work.factory, {}, { maxSubagents: 3, ...limits, ...(steps && { steps }) }) }, ...more]
   store.saveConfig(config)
   const calls = []
   const told = []
@@ -230,15 +231,34 @@ test('each kind of work has steps of its own, and a project can change them', ()
 
 test('the one factory of before becomes that of both sides', () => {
   const now = store.load('config', null)
-  const factory = store.cleanFactory({ steps: [step('build')], maxSubagents: 3 })
+  const factory = store.cleanFactory({ steps: [step('build')], maxSubagents: 4 })
   store.save('config', { factory, relatedStart: 'none', projects: [{ id: 'a', tags: ['personal', 'Shop'] }, { id: 'b', tags: ['Work'] }] })
   const config = store.getConfig()
   assert.deepEqual(config.spaces, Object.fromEntries(['work', 'personal'].map((space) => [space, { factory: { ...factory, works: store.WORK_STEPS }, relatedStart: 'none', askToStart: true, provider: 'claude', claudeAi: true, obsidian: { on: false, vault: '', savePlans: true }, ready: true }])), 'a side with projects needs no setup')
   assert.deepEqual(config.projects.map((project) => project.space), ['personal', 'work'])
   assert.ok(!('factory' in config) && !('relatedStart' in config))
   config.spaces.work.factory.maxSubagents = 9
-  assert.equal(config.spaces.personal.factory.maxSubagents, 3)
+  assert.equal(config.spaces.personal.factory.maxSubagents, 4)
   store.save('config', now)
+})
+
+test('a side starts with 1 subagent at once, and the 3 of before becomes 1, once', () => {
+  const now = store.load('config', null)
+  try {
+    store.save('config', {})
+    const sides = (config) => ['work', 'personal'].map((space) => config.spaces[space].factory.maxSubagents)
+    assert.deepEqual(sides(store.getConfig()), [1, 1])
+    const factory = (maxSubagents) => ({ ...store.cleanFactory({ steps: [step('build')] }), maxSubagents })
+    store.save('config', { spaces: { work: { factory: factory(3) }, personal: { factory: factory(5) } }, projects: [{ id: 'a', space: 'work', tags: [], overrides: { maxSubagents: 3 } }] })
+    const config = store.getConfig()
+    assert.deepEqual(sides(config), [1, 5], 'a number that someone chose stays')
+    assert.equal(config.projects[0].overrides.maxSubagents, 3, 'and so does that of a project')
+    config.spaces.work.factory.maxSubagents = 3
+    store.saveConfig(config)
+    assert.deepEqual(sides(store.getConfig()), [3, 5], 'a 3 that is chosen later stays')
+  } finally {
+    store.save('config', now)
+  }
 })
 
 test('settings from the browser are checked', () => {
@@ -1177,6 +1197,18 @@ test('a task that is removed while its AI answers gives its place back', async (
   assert.deepEqual([task('Gone'), calls[1].stopped, calls[2].resume, engine.busyIn('p')], [undefined, true, undefined, 1])
   await calls[2].reply({ status: 'done' })
   assert.deepEqual([task('Next').status, engine.busyIn('p'), calls.length], ['done', 0, 3])
+})
+
+test('unless it says otherwise, a project has one subagent at a time', async () => {
+  const { engine, calls, task } = setup({ approvePlan: false, maxSubagents: null, steps: [step('plan'), step('build')] })
+  engine.add({ projectId: 'p', title: 'Theme', start: true })
+  await settled()
+  await calls[0].reply({ status: 'done', subtasks: ['API', 'Page'].map((title) => ({ title, details: '' })) })
+  assert.deepEqual([calls.length, engine.busyIn('p')], [2, 1], 'the second sub-task waits, although it needs nothing of the first')
+  await calls[1].reply({ status: 'done' })
+  assert.deepEqual([calls.length, engine.busyIn('p')], [3, 1], 'and starts when the first is done')
+  await calls[2].reply({ status: 'done' })
+  assert.equal(task().status, 'done')
 })
 
 test('a comment is never lost: before the start, at the very end and after it', async () => {
@@ -4836,6 +4868,7 @@ test('the menu, the Dashboard and a project count tasks and add up projects the 
     [task('dismissed'), undefined],
     [task('stopped'), undefined],
     [task('active', { heldBy: 'Another task' }), undefined],
+    [task('active', { round: 0, runs: [{ status: 'queued', step: '', round: 0 }] }), undefined], // as many as may work do so already
   ]
   for (const [one, group] of cases) assert.equal(goingOf(one), group, `${one.status}, counted as ${group}`)
   assert.deepEqual(countsOf(cases.map(([one]) => one)), { you: 3, working: 1, check: 1, next: 1 })
@@ -4864,6 +4897,28 @@ test('the top of the Dashboard and of a project says the most pressing thing, an
   const weeks = (before, last) => weekChange([before, 0, 0, 0, 0, 0, 0, last, 0, 0, 0, 0, 0, 0])
   assert.deepEqual([weeks(2, 5), weeks(5, 2), weeks(0, 1)], ['3 more than the 7 days before', '3 fewer than the 7 days before', '1 more than the 7 days before'])
   assert.deepEqual([weeks(4, 4), weeks(0, 0)], ['Same as the 7 days before', 'Same as the 7 days before'])
+})
+
+test('a comment on a task that waits its turn says whether it is answered now or then', async (t) => {
+  // Loaded by vite, which `npm ci` puts in web, as the file has JSX in it.
+  const { createServer } = await import('../web/node_modules/vite/dist/node/index.js')
+  const vite = await createServer({ root: path.join(import.meta.dirname, '../web'), appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] } })
+  t.after(() => vite.close())
+  const { whenRead } = await vite.ssrLoadModule('/src/components/comments.tsx')
+  const { statusOf } = await vite.ssrLoadModule('/src/lib/format.ts')
+  const task = (...runs) => ({ status: 'active', step: 'build', round: 0, steps: [{ id: 'build', kind: 'build' }], runs: runs.map((run) => ({ step: 'build', round: 0, ...run })) })
+  const done = { status: 'done', part: 'API', sessionId: 'a' }
+
+  // Only the sub-task that is done has a chat, so nobody answers before the next one starts.
+  const between = task(done, { status: 'queued', part: 'Page' })
+  assert.equal(statusOf(between), 'held')
+  assert.equal(whenRead(between), 'Claude reads it when its turn comes.')
+  assert.equal(whenRead(task(done, { status: 'queued', part: 'Page', sessionId: 'b' })), 'Claude answers you.', 'what waits has a chat to go on in')
+  // While one of its runs works, the task does not wait, whatever else is queued.
+  const busy = task({ status: 'running', sessionId: 'a' }, { status: 'queued' })
+  assert.equal(statusOf(busy), 'working')
+  assert.match(whenRead(busy), /stops what it does and answers you/)
+  assert.equal(statusOf(task(done, { status: 'queued', round: 1 })), 'working', 'only what is queued for this step counts')
 })
 
 test('the menu has a line for each signed-in AI that tells its usage, with the limit it is closest to', async () => {
