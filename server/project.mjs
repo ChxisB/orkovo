@@ -146,11 +146,12 @@ export function readContextFile(dir, wanted) {
 export const sessionsFolder = (dir, account) => path.join(claudeDir(account), 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'))
 
 // The copy keeps the time of what it is a copy of, so the newest one is still the one that was written to last.
+// A millisecond earlier, as Windows can round a time up and the copy must never look newer.
 function copy(source, target) {
   const { atimeMs, mtimeMs } = fs.statSync(source)
   fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 })
   fs.copyFileSync(source, target)
-  fs.utimesSync(target, atimeMs / 1000, mtimeMs / 1000)
+  fs.utimesSync(target, atimeMs / 1000, (mtimeMs - 1) / 1000)
 }
 const chatIn = (account, dir, id) => path.join(sessionsFolder(dir, account), `${id}.jsonl`)
 // A chat is only ever added to. So one that is how another one begins has nothing that the other one lacks.
