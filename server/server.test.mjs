@@ -3882,7 +3882,8 @@ test('each side gets the chat after a run, and a copy that went on by itself is 
 test('a project on both sides has one memory, and nothing of it is deleted', async (t) => {
   const { engine, calls } = setup({ approvePlan: false, worktrees: true, steps: [step('build')] }, { repo: true })
   onBothSides(t)
-  const dir = store.getConfig().projects[0].path
+  // In full, as Git names it for a worktree. Windows can give the temp folder by its short name.
+  const dir = fs.realpathSync.native(store.getConfig().projects[0].path)
   const [work, personal] = ['', PERSONAL].map((account) => path.join(inAccount(account, dir), 'memory'))
   putIn(work, 'MEMORY.md', '# Memory\n- [One](one.md) — from Work\n- [Same](same.md) — as Work says it')
   putIn(work, 'one.md', 'one')
