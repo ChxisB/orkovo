@@ -7,8 +7,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
-import { accountOf, artifactsOf, go, useStore, type Artifact, type Project } from '@/lib/api'
-import { ago, plural } from '@/lib/format'
+import { accountOf, artifactsOf, go, payerOf, sidesOf, useStore, type Artifact, type Project } from '@/lib/api'
+import { ago, plural, SPACE } from '@/lib/format'
 
 // One found in the Claude history of this computer, which claude.ai's list doesn't have, counts as yours.
 const OWNERS = [
@@ -21,7 +21,7 @@ export function ProjectArtifacts({ project }: { project: Project }) {
   const { state } = useStore()
   const [picked, setPicked] = useState('')
   const [linking, setLinking] = useState(false)
-  const { claudeAi } = state.spaces[project.space]
+  const { claudeAi } = state.spaces[payerOf(project)]
   const mine = artifactsOf(state, project)
   const uses = (item: Artifact) => state.tasks.filter((task) => task.projectId === project.id && task.artifacts.some(({ url }) => url === item.url)).length
   const now = mine.find((item) => item.slug === picked)
@@ -39,7 +39,7 @@ export function ProjectArtifacts({ project }: { project: Project }) {
         </>
       ) : (
         <Section title="No artifacts yet" about="Link the designs, docs and slides from claude.ai that belong to this project. What Claude makes there for this project is added by itself." action={link}>
-          {!claudeAi && <Nothing><a className="underline underline-offset-4" href="#/settings">Connect claude.ai in Settings</a> first.</Nothing>}
+          {!claudeAi && <Nothing><a className="underline underline-offset-4" href={SPACE[payerOf(project)].settings}>Connect claude.ai in Settings</a> first.</Nothing>}
         </Section>
       )}
       {now && <Details item={now} project={project} onClose={() => setPicked('')} />}
@@ -91,8 +91,9 @@ export function LinkArtifacts({ project, onClose, onLink }: { project: Project; 
   const [filter, setFilter] = useState('')
   const [search, setSearch] = useState('')
   const { scannedAt, syncing } = state.artifacts
-  // Claude can only open what the account of this project can see.
-  const items = state.artifacts.items.filter((item) => (item.account ?? '') === accountOf(state, project.space) || project.artifacts.includes(item.url))
+  // Claude can only open what the account of this project can see. A folder on both sides has two.
+  const accounts = sidesOf(project).map((side) => accountOf(state, side))
+  const items = state.artifacts.items.filter((item) => accounts.includes(item.account ?? '') || project.artifacts.includes(item.url))
   const found = items.filter((item) => item.title.toLowerCase().includes(search.trim().toLowerCase()))
   const { has: owned } = OWNERS.find(({ id }) => id === owner)!
   const listed = found.filter(owned)

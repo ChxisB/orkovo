@@ -17,8 +17,12 @@ export type Permissions = 'manual' | 'acceptEdits' | 'auto'
 export type Factory = { /** For code. */ steps: Step[]; works: Record<Exclude<Work, 'code'>, Step[]>; maxSubagents: number; worktrees: boolean; approvePlan: boolean; permissions: Permissions }
 export type Level = 'none' | 'look' | 'change'
 export type Link = { level: Level; ask: boolean; hand: boolean; tags: string[] }
-/** Every project is on one side. Each side has its own settings and accounts, and shares none with the other. */
+/** Every project is on one side, or on both. Each side has its own settings and accounts, and shares none with the other. */
 export type SpaceId = 'work' | 'personal'
+export const SIDES: SpaceId[] = ['work', 'personal']
+export const otherSide = (space: SpaceId): SpaceId => (space === 'work' ? 'personal' : 'work')
+/** What the menu at the top shows. `both`, called Combined, has the folders that are on both sides. */
+export type View = SpaceId | 'both'
 export type Space = {
   factory: Factory; relatedStart: 'none' | 'look'; agents: string[]
   /** The first steps are done here. */ ready?: boolean; /** What Personal gets when it copies the factory of Work. Only until it is ready. */ fromWork?: { steps: Step[] }
@@ -36,6 +40,7 @@ export type Space = {
 export type JiraLink = { site: string; url: string; key: string; name: string; mine: boolean }
 export type Project = {
   id: string; name: string; path: string; space: SpaceId; tags: string[]; tagsOff: string[]
+  /** It is on both sides. `space` is then whose settings count, and `pays` whose Claude plan does the work. */ both?: true; pays?: SpaceId
   overrides: { steps?: Record<string, unknown>; order?: string[]; works?: Partial<Record<Work, { steps?: Record<string, unknown>; order?: string[] }>>; maxSubagents?: number; worktrees?: boolean }
   /** Kinds of standards that do not count here. */ standardsOff?: string[]; design?: string
   /** Links to claude.ai. */ artifacts: string[]
@@ -125,7 +130,7 @@ export type FullTask = Omit<Task, 'comments'> & { details: string; plan: string;
 
 /** A chat with Claude, wherever it was started. `open`: open in another program, where Claude does nothing now. `synced`: messages from here reach it there. */
 export type ChatState = 'ask' | 'work' | 'open' | 'done' | 'stop'
-export type Chat = { id: string; title: string; projectId: string; project: string; where: string; state: ChatState; at: string; synced?: boolean; /** Open elsewhere with an account that this side does not use. */ foreign?: boolean; /** When that is not Claude. */ provider?: Provider; task?: { id: string; title: string }; /** A chat that answers straight away and changes nothing. */ mode?: 'normal' }
+export type Chat = { id: string; title: string; projectId: string; project: string; where: string; state: ChatState; at: string; synced?: boolean; /** Open elsewhere with an account that this project does not use. */ foreign?: boolean; /** For a folder on both sides: whose plan it last worked with. */ side?: SpaceId; /** When that is not Claude. */ provider?: Provider; task?: { id: string; title: string }; /** A chat that answers straight away and changes nothing. */ mode?: 'normal' }
 export type ChatPicture = { src: string; name: string }
 export type ChatFile = ChatPicture
 export type ChatLink = { url: string; title?: string }
@@ -258,6 +263,13 @@ export function useRead<T>(path: string, stamp: unknown = '') {
   return { data, error }
 }
 
+export const sidesOf = (project: Project) => (project.both ? SIDES : [project.space])
+/** Whose Claude plan does its work. */
+export const payerOf = (project: Project): SpaceId => (project.both && project.pays) || project.space
+export const viewsOf = (project: Project): View[] => (project.both ? [...SIDES, 'both'] : [project.space])
+/** The AI accounts a project works with: those of the side whose settings count, but Claude of whoever pays. */
+export const aiFor = (state: State, project: Project) => ({ ...state.spaces[project.space].ai, claude: state.spaces[payerOf(project)].ai.claude })
+
 export const stepsOf = (factory: Factory, work: Work = 'code') => (work === 'code' ? factory.steps : factory.works[work])
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
@@ -288,23 +300,28 @@ export const artifactsOf = (state: State, project: Project) => state.artifacts.i
 /** The Claude account of a side: '' is the one that Claude Code uses on this computer. */
 export const accountOf = (state: State, space: SpaceId) => state.spaces[space].account
 
-type Store = { state: State; /** The side you are on. Nothing shows both at once. */ space: SpaceId; setSpace: (space: SpaceId) => void; /** Shows only the projects with this tag, or empty. */ tag: string; setTag: (tag: string) => void; refresh: () => Promise<void> }
+type Store = {
+  state: State; view: View; setView: (view: View) => void
+  /** The side whose settings a page shows. In Combined it is that of the folder that is open, or else of the first one. */ space: SpaceId
+  /** Shows only the projects with this tag, or empty. */ tag: string; setTag: (tag: string) => void; refresh: () => Promise<void>
+  /** The Chats page says which project its open chat is in. */ setChatProject: (id: string) => void
+}
 export const StoreContext = createContext<Store | null>(null)
 
 export function useStore() {
   const store = useContext(StoreContext)!
-  const { state, space, tag, refresh } = store
-  const here = state.projects.filter((project) => project.space === space)
+  const { state, view, space, tag, refresh } = store
+  const here = state.projects.filter((project) => viewsOf(project).includes(view))
   const projects = tag ? here.filter((project) => project.tags.includes(tag)) : here
   const ids = new Set(projects.map((project) => project.id))
   const ours = <T extends { space: SpaceId }>(list: T[]) => list.filter((item) => item.space === space)
   return {
     ...store,
-    /** Every project of this side, whatever the tag. */
+    /** Every project of this view, whatever the tag. */
     here,
     projects,
     tags: [...new Set(here.flatMap((project) => project.tags))].sort((a, b) => a.localeCompare(b)),
-    /** Of this side. */
+    /** Of the side in `space`. */
     standards: ours(state.standards),
     designs: ours(state.designs),
     // A server from before there were agents sends none. The page can be newer than the server.
