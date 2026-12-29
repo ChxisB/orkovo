@@ -1,18 +1,21 @@
-// The Overview tab of a project: what needs you, what goes on, its code and AI use, and on the side what it is, more numbers and its newest chats.
+// The Overview tab of a project: what needs you, its plans, what goes on, its code and AI use, and on the side what it is, more numbers and its newest chats.
+import { useState } from 'react'
 import { CircleCheckIcon, FlagIcon, HandIcon, LoaderIcon, MessageSquareIcon, PlusIcon } from 'lucide-react'
 import { ActivityNumbers, useActivity } from '@/components/activity'
 import { Nothing, Row, Rows, StateWord } from '@/components/bits'
 import { ChatRow, useChats } from '@/components/chat'
+import { JiraTrouble } from '@/components/jira'
 import { Hero, Panel, StepBar } from '@/components/panels'
 import { Figures, FinishedDays, useStats } from '@/components/stats'
+import { PlanBar, plansOf } from '@/components/task-extras'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
-import { useRead, useStore, withSteps, type Context, type Project } from '@/lib/api'
+import { useRead, useStore, withSteps, type Context, type Project, type Task } from '@/lib/api'
 import { ago, countsOf, duration, goingOf, headlineOf, plural, progressText, totalOf, weekChange } from '@/lib/format'
 import { peek } from '@/lib/peek'
 
-/** The tasks that are listed here, at most. The rest is in the Tasks tab. */
+/** The tasks that are listed here, at most. The rest is in the Chats tab. */
 const MOST = 6
 
 export function ProjectOverview({ project }: { project: Project }) {
@@ -29,10 +32,11 @@ export function ProjectOverview({ project }: { project: Project }) {
   /** A number that is still read keeps its place. One that could not be read shows a dash. */
   const reading = !total && !error
   const going = (['you', 'check', 'working'] as const).flatMap((group) => tasks.filter((task) => goingOf(task) === group).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)))
-  const all = `#/projects/${project.id}/tasks`
+  const all = `#/projects/${project.id}/chat`
   const about = context.data && (context.data.description || 'This folder has no README or CLAUDE.md that says what it is.')
   return (
     <>
+      <JiraTrouble project={project} />
       <Hero
         headline={headlineOf(now)}
         text={!gone && (about ? <p title={about} className="line-clamp-3 wrap-anywhere">{about}</p> : !context.error && <Skeleton className="h-3.5 w-72 max-w-full" />)}
@@ -53,19 +57,11 @@ export function ProjectOverview({ project }: { project: Project }) {
       <div className="@container shrink-0">
         <div className="grid items-start gap-5 @4xl:grid-cols-3">
           <div className="flex min-w-0 flex-col gap-5 @4xl:col-span-2">
+            <Plans project={project} tasks={tasks} />
             <Panel title="Going on" action={<a href={all} className="rounded text-[13px] text-muted-foreground underline underline-offset-4 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">All tasks</a>}>
               {going.length ? (
                 <Rows>
-                  {going.slice(0, MOST).map((task) => (
-                    <Row key={task.id} className="relative py-3 hover:bg-muted/40">
-                      <div className="min-w-0 flex-1">
-                        {/* The link covers the whole row. */}
-                        <a href={`#/tasks/${task.id}`} onClick={peek(task.id)} className="block truncate font-medium outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset">{task.title}</a>
-                        <p className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground"><StepBar task={task} /><span className="truncate">{progressText(task)}</span></p>
-                      </div>
-                      <StateWord task={task} />
-                    </Row>
-                  ))}
+                  {going.slice(0, MOST).map((task) => <TaskRow key={task.id} task={task} />)}
                 </Rows>
               ) : <Nothing>Nothing needs you here, and nothing is being worked on.</Nothing>}
             </Panel>
@@ -90,6 +86,34 @@ export function ProjectOverview({ project }: { project: Project }) {
     </>
   )
 }
+
+/** One plan at a time: how far it is, whether it runs by itself, and its tasks, the first to start on top. */
+function Plans({ project, tasks }: { project: Project; tasks: Task[] }) {
+  const [chosen, setChosen] = useState('')
+  const plans = plansOf(tasks)
+  if (!plans.length) return null
+  // The only plan there is needs no choosing.
+  const plan = plans.includes(chosen) ? chosen : plans.length === 1 ? plans[0] : ''
+  const mine = tasks.filter((task) => task.group === plan && task.status !== 'dismissed').sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  return (
+    <Panel title="Plans">
+      <Row className="border-t"><PlanBar project={project} tasks={tasks} value={plan} onChange={setChosen} /></Row>
+      {plan && <Rows className="max-h-80 overflow-y-auto">{mine.map((task) => <TaskRow key={task.id} task={task} />)}</Rows>}
+    </Panel>
+  )
+}
+
+/** One task of a list here: the step it is at, and how it is doing. */
+const TaskRow = ({ task }: { task: Task }) => (
+  <Row className="relative py-3 hover:bg-muted/40">
+    <div className="min-w-0 flex-1">
+      {/* The link covers the whole row. */}
+      <a href={`#/tasks/${task.id}`} onClick={peek(task.id)} className="block truncate font-medium outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset">{task.title}</a>
+      <p className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground"><StepBar task={task} /><span className="truncate">{progressText(task)}</span></p>
+    </div>
+    <StateWord task={task} />
+  </Row>
+)
 
 /** What Git and the files say about a project. */
 export function ContextFacts({ context: { stack, git } }: { context: Context }) {
@@ -120,7 +144,7 @@ function WhatItIs({ data, error }: { data?: Context; error: string }) {
 function Chats({ project }: { project: Project }) {
   const { chats } = useChats('', project.id)
   const at = `/projects/${project.id}/chat`
-  // A step of a task is in the Tasks tab. An older server sends the chats of every project.
+  // A step of a task belongs to its task. An older server sends the chats of every project.
   const newest = chats?.filter((chat) => chat.projectId === project.id && !chat.task).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3)
   return (
     <Panel title="Chats">

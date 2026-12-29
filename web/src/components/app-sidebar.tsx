@@ -1,26 +1,26 @@
 import { useState } from 'react'
-import { BotIcon, CalendarClockIcon, ChevronRightIcon, ChevronsUpDownIcon, FolderIcon, HouseIcon, LayoutDashboardIcon, ListChecksIcon, MessageSquareIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunIcon, TagIcon } from 'lucide-react'
+import { BotIcon, CalendarClockIcon, ChevronRightIcon, ChevronsUpDownIcon, FolderIcon, HouseIcon, LayoutDashboardIcon, MessageSquareIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunIcon, TagIcon } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { openFind } from '@/components/find'
+import { LimitRow, Meter } from '@/components/meter'
 import { Edge } from '@/components/resize'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from '@/components/ui/sidebar'
-import { useStore, withSteps, type Limit, type Provider, type SpaceId } from '@/lib/api'
-import { AI, aiName, isOpen, planLines, plural, SPACE, waits, when } from '@/lib/format'
+import { useStore, withSteps, type SpaceId } from '@/lib/api'
+import { AI, aiName, isOpen, limitName, planLines, plural, SPACE, waits } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const PAGES = [
   { to: '/', name: 'Home', icon: HouseIcon },
   { to: '/dashboard', name: 'Dashboard', icon: LayoutDashboardIcon },
-  { to: '/tasks', name: 'Tasks', icon: ListChecksIcon },
   { to: '/chats', name: 'Chats', icon: MessageSquareIcon },
   { to: '/schedules', name: 'Schedules', icon: CalendarClockIcon },
   { to: '/agents', name: 'Agents', icon: BotIcon },
 ]
 /** The parts of a project under its name. Its name opens the Overview, which has a cog for its settings. */
-const PARTS = [['chat', 'Chats'], ['tasks', 'Tasks'], ['artifacts', 'Artifacts'], ['context', 'Context'], ['related', 'Related']]
+const PARTS = [['chat', 'Chats'], ['artifacts', 'Artifacts'], ['context', 'Context'], ['related', 'Related']]
 
 const needs = (count: number) => `${count} ${count === 1 ? 'needs' : 'need'} you`
 export const keys = (letter: string) => (/Mac/.test(navigator.userAgent) ? `⌘${letter}` : `Ctrl ${letter}`)
@@ -32,7 +32,8 @@ export function AppSidebar({ path, onSwap, width, onWidth }: { path: string; onS
   const [folded, setFolded] = useState<Record<string, boolean | undefined>>({})
   const { resolvedTheme, setTheme } = useTheme()
   const needYou = waits(tasks)
-  const isOn = (to: string) => (to === '/tasks' ? path === '/tasks' : to === '/' ? path === '/' : path.startsWith(to))
+  // A task is found in Chats, so its page belongs there too.
+  const isOn = (to: string) => (to === '/' ? path === '/' : path.startsWith(to) || (to === '/chats' && path.startsWith('/tasks/')))
   const { name: side, icon: Side } = SPACE[space]
   const sides = (Object.keys(SPACE) as SpaceId[]).map((id) => {
     const ids = state.projects.filter((project) => project.space === id).map((project) => project.id)
@@ -47,7 +48,7 @@ export function AppSidebar({ path, onSwap, width, onWidth }: { path: string; onS
   const task = page === 'tasks' ? state.tasks.find((item) => item.id === at && item.kind === 'task') : undefined
   const current = page === 'projects' ? at : task?.projectId
   // Its settings are reached from the Overview, so there the name of the project stays lit.
-  const part = task ? 'tasks' : PARTS.some(([id]) => id === tab) ? tab : 'overview'
+  const part = task ? 'chat' : PARTS.some(([id]) => id === tab) ? tab : 'overview'
   // The project you are in stays listed when the tag leaves it out, as this menu is the way to its parts.
   const listed = here.filter((project) => project.id === current || projects.includes(project))
 
@@ -137,7 +138,7 @@ export function AppSidebar({ path, onSwap, width, onWidth }: { path: string; onS
                               <SidebarMenuSubButton asChild isActive={here} className="text-[13px]">
                                 <a href={`#/projects/${project.id}/${id}`} aria-current={here ? 'page' : undefined}>
                                   <span>{name}</span>
-                                  {id === 'tasks' && open > 0 && <span className={cn('ml-auto text-xs tabular-nums', waiting ? 'text-tone-amber-fg' : 'text-muted-foreground')} aria-label={waiting ? needs(waiting) : `${open} open`}>{waiting || open}</span>}
+                                  {id === 'chat' && (waiting || open) > 0 && <span className={cn('ml-auto text-xs tabular-nums', waiting ? 'text-tone-amber-fg' : 'text-muted-foreground')} aria-label={waiting ? needs(waiting) : plural(open, 'open task')}>{waiting || open}</span>}
                                 </a>
                               </SidebarMenuSubButton>
                             </SidebarMenuSubItem>
@@ -167,10 +168,6 @@ export function AppSidebar({ path, onSwap, width, onWidth }: { path: string; onS
   )
 }
 
-const Meter = ({ label, used, className }: { label: string; used: number; className?: string }) => <span role="meter" aria-label={label} aria-valuenow={used} aria-valuemin={0} aria-valuemax={100} className={cn('block h-1 overflow-hidden rounded-full bg-track', className)}><span className={cn('block h-full rounded-full', used >= 90 ? 'bg-tone-amber' : 'bg-muted-foreground')} style={{ width: `${Math.min(100, used)}%` }} /></span>
-
-const limitName = (provider: Provider, limit: Limit) => `${aiName(provider)}, ${limit.name[0].toLowerCase() + limit.name.slice(1)}`
-
 /** A line for each signed-in AI that tells how much of its plan is used: the limit it is closest to. Press to see every limit. Or that someone has to sign in first. */
 function PlanMeter() {
   const { state, space } = useStore()
@@ -198,13 +195,7 @@ function PlanMeter() {
             </button>
           </PopoverTrigger>
           <PopoverContent side="top" align="start" className="w-80 gap-4 p-4 text-[13px]">
-            {all.flatMap(({ id, limits }) => limits.map((limit) => (
-              <div key={id + limit.name} className="flex flex-col gap-1.5">
-                <div className="flex justify-between gap-3"><span className="font-medium">{limitName(id, limit)}</span><span className="text-muted-foreground tabular-nums">{limit.used}% used</span></div>
-                <Meter label={limitName(id, limit)} used={limit.used} className="h-[5px]" />
-                {limit.resets && <span className="text-muted-foreground">Starts again {when(limit.resets)}</span>}
-              </div>
-            )))}
+            {all.flatMap(({ id, limits }) => limits.map((limit) => <LimitRow key={id + limit.name} name={limitName(id, limit)} limit={limit} />))}
             <p className="border-t pt-3 leading-5 text-muted-foreground">When a plan runs out, your tasks wait and carry on by themselves once it starts again.</p>
           </PopoverContent>
         </Popover>

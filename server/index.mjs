@@ -60,7 +60,7 @@ const factory = createFactory({
   runAI, changed, notify, usage, check: () => keepApart(),
   drawArtifacts: () => syncArtifacts(changed).catch((error) => console.error(new Date().toISOString(), error.message)).finally(changed),
 })
-const chats = createChats({ runAI, factory, notify, changed: chatsChanged })
+const chats = createChats({ runAI, factory, notify, changed: chatsChanged, limits: (provider, account) => plans.get(`${provider}:${account}`) ?? [] })
 
 const watchers = new Map()
 const filesAt = new Map() // when a file that the Context page shows last changed, per folder
@@ -217,9 +217,10 @@ const routes = {
       vaults: obsidianVaults(),
       projects: config.projects.map((project) => ({ artifacts: [], ...project, jiraSync: jiraSync(project.id), factory: factoryFor(config, project), busy: factory.busyIn(project.id), filesAt: filesAt.get(project.path) ?? 0, missing: !fs.existsSync(project.path) })),
       // The plan, the flow and the full instructions are only sent with the task itself. Of the sub-tasks, only the list.
+      // MCP servers are for the sidebar, which asks for them itself.
       tasks: listTasks().filter((task) => config.projects.some((project) => project.id === task.projectId)).map(({ map, plan, subtasks, base, details, found, tries = [], comments = [], ...task }) => ({
         ...task, live: factory.views.state(task.id), trying: tries.some((item) => !item.endedAt), comments: comments.length, hasMap: Boolean(map), hasPlan: Boolean(plan), kept: planKept(task), checklist: checklistOf({ ...task, subtasks, comments }, ...(subtasks?.length ? whoCan(task.projectId) : [])),
-        runs: task.runs.map(({ details, next, asks, musts, popped, ...run }) => ({ ...run, activity: factory.activity(run.id), ...(asks && { asks: asks.map(({ answer, ...ask }) => ({ ...ask, activity: factory.asking(ask.id) })) }) })),
+        runs: task.runs.map(({ details, next, asks, musts, popped, servers, ...run }) => ({ ...run, activity: factory.activity(run.id), ...(asks && { asks: asks.map(({ answer, ...ask }) => ({ ...ask, activity: factory.asking(ask.id) })) }) })),
       })),
       schedules: getSchedules(), cloud: getCloud(), artifacts: { ...listArtifacts(), syncing: syncProgress() }, machine: await machine(), storage: storage(), trashName: trashName(),
       standards: getStandards(), standardKinds: STANDARD_KINDS, designs: getDesigns(), designsSynced: load('designsSynced', null),
@@ -468,6 +469,11 @@ const routes = {
     return task
   },
   'GET /api/tasks/:id/changes': async ({ id }) => ({ files: (await factory.changes(id)) ?? savedChanges(id) ?? [] }),
+  // The sidebar, and the plan of one of its TODOs.
+  'GET /api/tasks/:id/side': ({ id }) => chats.taskSide(id),
+  'GET /api/tasks/:id/side/plan': ({ id }) => chats.taskPart(id),
+  'GET /api/tasks/:id/todo': ({ id }) => factory.todo(id),
+  'POST /api/tasks/:id/todo/open': ({ id, body }) => openFile(factory.todoFile(id, body.file)),
   // The document that a task made, and the other files.
   'GET /api/tasks/:id/files/:at': ({ id, at }) => showFile(factory.file(id, at)),
   'POST /api/tasks/:id/files/:at/open': ({ id, at }) => openFile(factory.file(id, at)),
@@ -494,7 +500,7 @@ const routes = {
   'POST /api/tasks/:id/artifacts': ({ id, body }) => factory.addArtifact(id, body),
   'POST /api/tasks/:id/start': ({ id }) => factory.start(id),
   'POST /api/tasks/:id/stop': ({ id }) => factory.stop(id),
-  'POST /api/tasks/:id/answer': ({ id, body }) => factory.answer(id, body.runId, body.text),
+  'POST /api/tasks/:id/answer': ({ id, body }) => factory.answer(id, body.runId, body.text, body.askedAt),
   'POST /api/tasks/:id/comment': ({ id, body }) => factory.comment(id, { ...body, text: chats.keep(body) }),
   // The live view: pause, take over, press, type, open it again.
   'POST /api/tasks/:id/live': ({ id, body }) => factory.views.act(id, body),
@@ -508,6 +514,9 @@ const routes = {
   // in other programs are noticed too. Without that, the page asks more often.
   'GET /api/chats': ({ query }) => ({ ...chats.page({ open: query.get('open'), from: query.has('from') ? Number(query.get('from')) : null, have: query.get('have'), project: query.get('project') }), watched: Boolean(watching?.all()) }),
   'POST /api/chats': async ({ body }) => (await keepApart(), chats.start(body)),
+  'GET /api/chats/:id/side': ({ id }) => chats.side(id),
+  'GET /api/chats/:id/side/plan': ({ id }) => chats.part(id),
+  'GET /api/chats/:id/changes': ({ id }) => chats.changes(id),
   'GET /api/chats/:id/earlier': ({ id, query }) => chats.earlier(id, Number(query.get('before'))),
   'GET /api/chats/:id/pictures': ({ id }) => chats.pictures(id),
   'POST /api/chats/:id/send': async ({ id, body }) => (await keepApart(), chats.send(id, body)),

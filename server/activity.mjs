@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { savedSince } from './chats.mjs'
 import { holds } from './home.mjs'
+import { helperResult, helperState, isHelper } from './patches.mjs'
 import { git, isRepo, walk } from './project.mjs'
 import { dayOf, lastDays } from './stats.mjs'
 import { getConfig } from './store.mjs'
@@ -36,15 +37,36 @@ export function costOf(model, usage) {
   return tokens * (usage.speed === 'fast' ? 2 : 1) * (usage.inference_geo === 'us' ? 1.1 : 1) + (usage.server_tool_use?.web_search_requests ?? 0) / 100
 }
 
-function note(chat, file, line) {
-  // What a tool gave back is never a prompt, and can be very long.
-  if (!/"type":"(user|assistant|attachment)"/.test(line) || (line.includes('"type":"user"') && line.includes('"type":"tool_result"'))) return
-  let event
+const parsed = (line) => {
   try {
-    event = JSON.parse(line)
+    return JSON.parse(line)
   } catch {
-    return
+    return null
   }
+}
+
+// The lines that one step added and removed, read as changeOf in transcript.mjs does. A change that failed was not made.
+function noteChange(chat, file, event, result = event?.toolUseResult) {
+  const answer = [event?.message?.content].flat().find((part) => part?.type === 'tool_result')
+  if (!answer || answer.is_error || !result?.filePath || !Array.isArray(result.structuredPatch)) return
+  const of = (sign) => result.structuredPatch.reduce((sum, hunk) => sum + (hunk?.lines ?? []).filter((part) => part[0] === sign).length, 0)
+  // A new file has no patch, only what is in it.
+  const made = !result.structuredPatch.length && result.type !== 'update' && typeof result.content === 'string' && result.content
+  chat.changes.set(event.uuid ?? `${file}:${chat.end}`, [made ? made.replace(/\n$/, '').split('\n').length : of('+'), of('-')])
+}
+
+function note(chat, file, line) {
+  // What a tool gave back is never a prompt, and can be very long. Only a change to a file in it is counted.
+  if (line.includes('"type":"user"') && line.includes('"type":"tool_result"')) {
+    if (!line.includes('"structuredPatch":') && !chat.helper?.calls.size) return
+    const event = parsed(line)
+    // A helper's changes mostly have no patch: it is made from what the helper sent.
+    const made = event && chat.helper && helperResult(chat.helper, event)
+    return noteChange(chat, file, event, event?.toolUseResult?.structuredPatch ? event.toolUseResult : made)
+  }
+  if (!/"type":"(user|assistant|attachment)"/.test(line)) return
+  const event = parsed(line)
+  if (!event) return
   const when = new Date(event.timestamp)
   if (Number.isNaN(when.getTime())) return
   const day = dayOf(when)
@@ -52,10 +74,18 @@ function note(chat, file, line) {
     for (let left = promptsIn(event); left > 0; left--) chat.prompts.set(`${event.uuid ?? `${file}:${chat.end}`}:${left}`, day)
     return
   }
+  if (chat.helper) helperResult(chat.helper, event) // what it is about to read or change
+  // A tool of an MCP server is called mcp__server__tool. In a chat from another program that is all there is to know of it.
+  for (const block of Array.isArray(event.message?.content) ? event.message.content : []) {
+    const server = block.type === 'tool_use' && /^mcp__(.+?)__/.exec(block.name)?.[1]
+    if (server) chat.servers.add(server)
+  }
   const { id, model, usage } = event.message ?? {}
   if (!usage || model === '<synthetic>') return
+  // How much the chat holds now: what went into its last answer, and what came out. A helper has a chat of its own.
+  if (!event.isSidechain) chat.context = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.output_tokens ?? 0)
   const add = (key, model, usage) => chat.answers.set(key, {
-    day, cost: costOf(model, usage),
+    day, at: when.getTime(), cost: costOf(model, usage),
     input: (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0),
     output: usage.output_tokens ?? 0,
   })
@@ -67,11 +97,21 @@ function note(chat, file, line) {
 }
 
 const chats = new Map() // chat file -> what was found in it, and up to where: it only grows
-async function readChat(file) {
-  const { size } = await fs.promises.stat(file)
+const reading = new Map() // chat file -> the read of it under way, as two on top of each other would lose their place
+function readChat(file) {
+  if (!reading.has(file)) reading.set(file, readOn(file).finally(() => reading.delete(file)))
+  return reading.get(file)
+}
+async function readOn(file) {
+  const { size, mtimeMs } = await fs.promises.stat(file)
   let chat = chats.get(file)
-  if (!chat || size < chat.end) chats.set(file, (chat = { end: 0, prompts: new Map(), answers: new Map() }))
-  if (size === chat.end) return chat
+  if (!chat || size < chat.end) chats.set(file, (chat = { end: 0, prompts: new Map(), answers: new Map(), changes: new Map(), servers: new Set(), context: null, helper: isHelper(file) ? helperState() : null }))
+  // The files that a helper read are only kept while it may still change one.
+  const still = chat.helper && Date.now() - mtimeMs > 3_600_000
+  if (size === chat.end) {
+    if (still) chat.helper.texts.clear()
+    return chat
+  }
   let parts = [] // of a line that is not whole yet. Claude may be writing the last one: it is read again next time.
   for await (const chunk of fs.createReadStream(file, { start: chat.end, end: size - 1 })) {
     let start = 0
@@ -84,6 +124,7 @@ async function readChat(file) {
     }
     parts.push(chunk.subarray(start))
   }
+  if (still) chat.helper.texts.clear()
   return chat
 }
 
@@ -109,6 +150,61 @@ async function useOf(files, days, seen) {
     }
   }
   return use
+}
+
+/**
+ * The numbers of one chat: `files` are its own file, and then those of its helpers. `seen` holds what was counted already,
+ * so that a chat that is a copy of another one does not count twice. `answers` and `changes` say how many were counted,
+ * `context` is how many tokens the chat's last answer held, and `servers` are the MCP servers it used a tool of.
+ */
+export async function numbersOf(files, seen = new Set()) {
+  const total = { cost: 0, read: 0, written: 0, unpriced: 0, answers: 0, added: 0, removed: 0, changes: 0, context: null, servers: new Set() }
+  const once = (key) => !seen.has(key) && Boolean(seen.add(key))
+  for (const [at, file] of files.entries()) {
+    const chat = await readChat(file).catch(() => null)
+    if (!chat) continue
+    if (!at) total.context = chat.context
+    for (const name of chat.servers) total.servers.add(name)
+    for (const [key, { cost, input, output }] of chat.answers) {
+      if (!once(key)) continue
+      total.answers++
+      total.read += input
+      total.written += output
+      if (cost === undefined) total.unpriced += input + output
+      else total.cost += cost
+    }
+    for (const [key, [added, removed]] of chat.changes) {
+      if (!once(key)) continue
+      total.changes++
+      total.added += added
+      total.removed += removed
+    }
+  }
+  return total
+}
+
+/**
+ * What `mine` used of what all of `files` used since each of `starts`, by cost, as that is how the work counts for a plan.
+ * `files` are the chats of one account, and `mine` those of one chat or task with its helpers.
+ */
+export async function partsOf(files, mine, starts) {
+  const own = new Set()
+  for (const file of mine) for (const key of (await readChat(file).catch(() => null))?.answers.keys() ?? []) own.add(key)
+  const seen = new Set() // a chat that is a copy of another one does not count twice
+  const parts = starts.map(() => ({ all: 0, own: 0 }))
+  for (const file of files) {
+    const chat = await readChat(file).catch(() => null)
+    for (const [key, { at, cost }] of chat?.answers ?? []) {
+      if (cost === undefined || seen.has(key)) continue
+      seen.add(key)
+      starts.forEach((start, index) => {
+        if (at < start) return
+        parts[index].all += cost
+        if (own.has(key)) parts[index].own += cost
+      })
+    }
+  }
+  return parts
 }
 
 // ---- the code ----------------------------------------------------------------

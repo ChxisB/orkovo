@@ -55,11 +55,11 @@ export default function NewTaskPage({ projectId, artifact }: { projectId?: strin
     if (!task) return
     drafts.delete('home')
     if (!start) toast.success('Added to Up next.')
-    go(start ? `/tasks/${task.id}` : '/tasks')
+    go(start ? `/tasks/${task.id}` : '/chats')
   }
 
   return (
-    <Page title="New task" trail={[['Tasks', '/tasks']]} about="Say it in your own words. It is planned first, and you get a question if something is unclear." className="max-w-[720px]">
+    <Page title="New task" trail={[['Chats', '/chats']]} about="Say it in your own words. It is planned first, and you get a question if something is unclear." className="max-w-[720px]">
       <Section>
         <form onSubmit={(event) => (event.preventDefault(), create(true))}>
           <div className="flex flex-col gap-5 p-5">

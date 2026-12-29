@@ -113,7 +113,8 @@ export function describe(name, input = {}) {
 // With `keep`, it stays that many milliseconds after an answer, so a next message starts at once. `onTurn` gets each answer.
 // With `onText`, what Claude writes comes in while it is still writing.
 // With `onSummingUp`, it tells when Claude Code starts and stops making a long chat shorter.
-export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, agent, model, effort, schema, permissionMode, service, tools, allow = [], deny, addDirs, env, quick, keep, onTurn, onSession, onActivity, onToolResult, onResult, onSummingUp, onAsk }) {
+// `onServers` gets the MCP servers it has, each with whether it could be reached.
+export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, agent, model, effort, schema, permissionMode, service, tools, allow = [], deny, addDirs, env, quick, keep, onTurn, onSession, onServers, onActivity, onToolResult, onResult, onSummingUp, onAsk }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--permission-mode', permissionMode]
   args.push('--permission-prompts', ...(onAsk ? ['host', '--permission-prompt-tool', 'stdio'] : ['none']))
   if (resume) args.push('--resume', resume)
@@ -178,7 +179,10 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
     } catch {
       return
     }
-    if (event.type === 'system' && event.subtype === 'init') onSession?.(event.session_id)
+    if (event.type === 'system' && event.subtype === 'init') {
+      onSession?.(event.session_id)
+      if (Array.isArray(event.mcp_servers)) onServers?.(event.mcp_servers.map(({ name, status }) => ({ name: String(name), status: String(status) })))
+    }
     if (event.type === 'system' && event.subtype === 'status') {
       if (event.status === 'compacting') {
         summing = true

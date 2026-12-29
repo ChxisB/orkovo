@@ -1,6 +1,6 @@
 import { BookOpenIcon, BriefcaseIcon, CircleQuestionMarkIcon, CodeXmlIcon, FileTextIcon, FlagIcon, FlaskConicalIcon, HammerIcon, HouseIcon, ListIcon, NotebookPenIcon, PenLineIcon, RocketIcon, ScanEyeIcon, SearchIcon, ShieldCheckIcon, SparklesIcon, WandSparklesIcon, type LucideIcon } from 'lucide-react'
 import type { Doer } from '@/components/agent-face'
-import type { Activity, AiAccount, Part, Project, Provider, Run, SpaceId, Stats, Step, Task, Work } from './api'
+import type { Activity, AiAccount, Chat, Limit, Part, Project, Provider, Run, SpaceId, Stats, Step, Task, Work } from './api'
 
 export const SPACE: Record<SpaceId, { name: string; icon: LucideIcon; settings: string }> = {
   work: { name: 'Work', icon: BriefcaseIcon, settings: '#/settings/work' },
@@ -16,6 +16,9 @@ export const AI: Record<Provider, { name: string; program: string; get: string; 
 }
 export const PROVIDERS = Object.keys(AI) as Provider[]
 export const aiName = (provider: Provider = 'claude') => AI[provider].name
+
+/** A limit with the AI that it is of, such as "Claude, this week". */
+export const limitName = (provider: Provider, limit: Limit) => `${aiName(provider)}, ${limit.name[0].toLowerCase() + limit.name.slice(1)}`
 
 /** For the menu: each signed-in AI that tells how much of its plan is used, with every limit and the one it is closest to. */
 export const planLines = (ai: Record<Provider, AiAccount>) =>
@@ -141,18 +144,6 @@ export const PART: Record<Part['state'], { label: string; tone: Tone }> = {
   failed: { label: 'Needs a look', tone: 'red' },
   done: { label: 'Done', tone: 'green' },
 }
-/**
- * The sub-tasks of tasks that have started, for the board. Each is a ticket of its own. It waits in Up next until it starts,
- * then goes through the steps with its task, and moves to Done when it is done. A plan that was kept has none: nothing on
- * it waits to start, and nothing is done.
- */
-export const boardParts = (tasks: Task[]) =>
-  tasks.filter((task) => !['upcoming', 'dismissed'].includes(task.status) && !(task.status === 'done' && task.kept)).flatMap((task) => (task.checklist ?? []).map((part) => {
-    // One that was held has started already, so it does not go back to Up next.
-    const held = part.state === 'todo' && task.runs.some((run) => run.part === part.title && run.round === task.round && run.startedAt)
-    const column = task.status === 'done' || part.state === 'done' ? 'Done' : part.state === 'todo' && !held ? 'Up next' : (stepNow(task)?.name ?? 'Other steps')
-    return { task, part, held, column }
-  }))
 export const stepName = (task: Task, id: string) => task.steps.find((step) => step.id === id)?.name ?? id
 
 export type StepState = 'done' | 'now' | 'answer' | 'failed' | 'later'
@@ -268,6 +259,44 @@ export function progressText(task: Task) {
   if (task.status === 'dismissed') return task.gone ? 'Closed or given to someone else in Jira' : 'No longer needed'
   const round = roundOf(task)
   return `${stepNow(task)?.name ?? ''}${round ? `, round ${round.round} of ${round.max}` : ''}`
+}
+
+const midnight = new Intl.DateTimeFormat('en-CA')
+export const daysAgo = (iso: string) => Math.round((Date.parse(midnight.format(new Date())) - Date.parse(midnight.format(new Date(iso)))) / 864e5)
+
+/** The groups of the chat lists, in this order. */
+const GROUPS = ['Needs you', 'Going on', 'Up next', 'Today', 'Yesterday', 'Last 7 days', 'Older', 'No longer needed']
+const dayOf = (iso: string) => {
+  const days = daysAgo(iso)
+  return days < 1 ? 'Today' : days < 2 ? 'Yesterday' : days < 7 ? 'Last 7 days' : 'Older'
+}
+const chatGroup = ({ state, at }: Chat) => (state === 'ask' ? 'Needs you' : state !== 'done' ? 'Going on' : dayOf(at))
+function taskGroup(task: Task) {
+  if (task.status === 'dismissed') return 'No longer needed'
+  if (task.status === 'upcoming') return 'Up next'
+  const going = goingOf(task)
+  if (going === 'you' || going === 'check') return 'Needs you'
+  return task.status === 'done' ? dayOf(task.doneAt ?? task.updatedAt) : 'Going on'
+}
+export type Listed = { group: string; at: string } & ({ chat: Chat; task?: undefined } | { task: Task; chat?: undefined })
+/**
+ * One line for each task, in place of the chats of its steps, among the other chats. A chat of a task that is carried on
+ * by itself, while the task is not being worked on, keeps a line of its own too. The newest come first in each group.
+ */
+export function inGroups(chats: Chat[], tasks: Task[]): [string, Listed[]][] {
+  const listed = new Map(tasks.map((task) => [task.id, task]))
+  const alone = (chat: Chat) => {
+    const task = chat.task && listed.get(chat.task.id)
+    return !task || (task.status !== 'active' && (chat.state === 'ask' || chat.state === 'work'))
+  }
+  const all: Listed[] = [
+    ...chats.filter(alone).map((chat) => ({ group: chatGroup(chat), at: chat.at, chat })),
+    ...tasks.map((task) => ({ group: taskGroup(task), at: (task.status === 'done' && task.doneAt) || task.updatedAt, task })),
+  ].sort((a, b) => b.at.localeCompare(a.at))
+  return GROUPS.flatMap((name) => {
+    const items = all.filter((item) => item.group === name)
+    return items.length ? [[name, items] as [string, Listed[]]] : []
+  })
 }
 
 /** `worked` and `waited` hold what is finished; `since` and `askedAt` are when the part that still goes on began. */

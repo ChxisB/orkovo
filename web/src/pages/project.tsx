@@ -1,18 +1,16 @@
 import { useState } from 'react'
-import { PlusIcon, RefreshCwIcon, SettingsIcon, Undo2Icon, XIcon } from 'lucide-react'
+import { RefreshCwIcon, SettingsIcon, Undo2Icon, XIcon } from 'lucide-react'
 import { Chip, Nothing, Quiet, Row, Rows, Section, Setting, StateWord, Stepper } from '@/components/bits'
 import { Confirm } from '@/components/confirm'
 import { Strip } from '@/components/design'
 import { FactoryEditor } from '@/components/factory-editor'
-import { JiraSection, JiraTrouble } from '@/components/jira'
+import { JiraSection } from '@/components/jira'
 import { Markdown } from '@/components/markdown'
 import { Bar, Page } from '@/components/page'
 import { ProjectArtifacts } from '@/components/project-artifacts'
 import { ProjectChat } from '@/components/project-chat'
 import { ContextFacts, ProjectOverview } from '@/components/project-overview'
 import { RelatedProjects } from '@/components/related'
-import { PlanBar } from '@/components/task-extras'
-import { TaskViews, useView } from '@/components/task-views'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
@@ -20,17 +18,16 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
-import { asRun, go, stepsOf, useRead, useStore, withSteps, type Context, type Project, type SpaceId } from '@/lib/api'
-import { ago, plural, SPACE, WORKS } from '@/lib/format'
+import { go, useRead, useStore, type Context, type Project, type SpaceId } from '@/lib/api'
+import { ago, plural, SPACE } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /** The parts of a project, by their address. The menu on the left leads to them, and the Overview has a cog for the Settings. */
-const PARTS: Record<string, string> = { overview: 'Overview', chat: 'Chats', tasks: 'Tasks', artifacts: 'Artifacts', context: 'Context', related: 'Related', factory: 'Settings' }
+const PARTS: Record<string, string> = { overview: 'Overview', chat: 'Chats', artifacts: 'Artifacts', context: 'Context', related: 'Related', factory: 'Settings' }
 const WIDTH: Record<string, string> = { overview: 'max-w-[1280px]', context: 'max-w-[760px]', factory: 'max-w-[860px]' }
 
 export default function ProjectPage({ id, tab = 'overview', part }: { id: string; tab?: string; /** What is open in the tab: in Chats, the chat. */ part?: string }) {
   const { state } = useStore()
-  const { view, show, tabs } = useView()
   const project = state.projects.find((item) => item.id === id)
   if (!project) return <Page title="This project is gone" about="It was removed from Orkovo. Its folder is still on your computer."><div><Button asChild variant="outline"><a href="#/">Go to Home</a></Button></div></Page>
   const at = Object.hasOwn(PARTS, tab) ? tab : 'overview'
@@ -49,33 +46,15 @@ export default function ProjectPage({ id, tab = 'overview', part }: { id: string
   return (
     <Page
       title={title} trail={trail} className={WIDTH[at]}
-      actions={at === 'tasks' ? <>{tabs}<Button asChild variant="ghost" size="icon-sm" title="New task" className="rounded-[9px] text-muted-foreground"><a href={`#/tasks/new/${id}`}><PlusIcon /><span className="sr-only">New task in {project.name}</span></a></Button></>
-        : at === 'overview' && <Button asChild variant="ghost" size="icon-sm" title="Project settings" className="rounded-[9px] text-muted-foreground"><a href={`#/projects/${id}/factory`}><SettingsIcon /><span className="sr-only">Settings of {project.name}</span></a></Button>}
+      actions={at === 'overview' && <Button asChild variant="ghost" size="icon-sm" title="Project settings" className="rounded-[9px] text-muted-foreground"><a href={`#/projects/${id}/factory`}><SettingsIcon /><span className="sr-only">Settings of {project.name}</span></a></Button>}
     >
       {missing}
       {at === 'overview' && <ProjectOverview project={project} />}
-      {at === 'tasks' && <Tasks project={project} view={view} onAll={() => show('list')} />}
       {at === 'artifacts' && <ProjectArtifacts project={project} />}
       {at === 'context' && <ContextTab project={project} />}
       {at === 'related' && <RelatedProjects project={project} />}
       {at === 'factory' && <FactoryTab project={project} />}
     </Page>
-  )
-}
-
-function Tasks({ project, view, onAll }: { project: Project; view: string; onAll: () => void }) {
-  const { state } = useStore()
-  const [chosen, setPlan] = useState('')
-  const all = state.tasks.filter((task) => task.projectId === project.id && task.kind === 'task').map((task) => withSteps(state, task))
-  const plan = all.some((task) => task.group === chosen && task.status !== 'dismissed') ? chosen : ''
-  const tasks = plan ? all.filter((task) => task.group === plan) : all
-  const work = WORKS.find((kind) => tasks.some((task) => (task.work ?? 'code') === kind && task.status !== 'dismissed'))
-  return (
-    <>
-      <JiraTrouble project={project} />
-      <PlanBar project={project} tasks={all} value={plan} onChange={setPlan} />
-      <TaskViews view={view} tasks={tasks} steps={stepsOf(project.factory, work).map((step) => asRun(state, project.space, step))} projectId={project.id} group={plan} work={work} onAll={onAll} />
-    </>
   )
 }
 

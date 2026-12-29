@@ -22,7 +22,6 @@ import Setup from '@/pages/setup'
 import { AccountsPage, ComputerPage, FactoryPage } from '@/pages/settings'
 import { ImportStandardsPage, StandardsPage } from '@/pages/standards'
 import TaskPage from '@/pages/task'
-import TasksPage from '@/pages/tasks'
 
 /** The version this page was built for. The server that runs may still be an older one. */
 declare const __VERSION__: string
@@ -30,7 +29,16 @@ declare const __VERSION__: string
 /** A server from before the first steps does not know who is ready. */
 const canSetUp = (state: State) => state.version === __VERSION__
 
-const readPath = () => location.hash.slice(1) || '/'
+/** The board, list and flow of tasks are gone, so an old link to them leads to the chats. */
+const newAddress = (path: string) => path.replace(/^\/tasks\/?$/, '/chats').replace(/^\/projects\/([^/]+)\/tasks\/?$/, '/projects/$1/chat')
+
+function readPath() {
+  const path = location.hash.slice(1) || '/'
+  const to = newAddress(path)
+  // In place of the old address, so that Back does not lead there again.
+  if (to !== path) history.replaceState(null, '', `#${to}`)
+  return to
+}
 
 /** Work or Personal, when a page is about something of that side. The chats page finds out by itself. */
 function sideOf(state: State, path: string) {
@@ -46,7 +54,7 @@ function Page({ path, space }: { path: string; space: SpaceId }) {
   if (name === 'settings' && id === 'standards') return tab === 'import' ? <ImportStandardsPage /> : <StandardsPage />
   if (name === 'settings' && id === 'design') return tab === 'import' ? <ImportDesignPage /> : tab ? <DesignPage key={tab} id={tab} part={artifact} /> : <DesignsPage />
   if (name === 'tasks' && id === 'new') return <NewTaskPage key={path} projectId={tab} artifact={artifact} />
-  if (name === 'tasks') return id ? <TaskPage key={id} id={id} tab={tab} /> : <TasksPage />
+  if (name === 'tasks' && id) return <TaskPage key={id} id={id} tab={tab} />
   if (name === 'dashboard') return <DashboardPage />
   if (name === 'chats') return <ChatsPage id={id} projectId={tab} />
   if (name === 'projects' && id) return <ProjectPage key={id} id={id} tab={tab} part={artifact} />
@@ -126,7 +134,7 @@ export default function App() {
     // A page about one project, task or chat belongs to the side you leave.
     const [, name, id] = path.split('/')
     if (!opened && !(name === 'chats' && id && id !== 'new')) return
-    const to = name === 'projects' ? '/' : `/${name}`
+    const to = name === 'projects' ? '/' : newAddress(`/${name}`)
     setPath(to)
     go(to)
   }

@@ -53,7 +53,7 @@ export default function HomePage() {
 
       {waiting.length + planned.length > 0 && (
         <section aria-label="Up next">
-          <SmallHead action={waiting.length > 6 && <a href="#/tasks" className="hover:text-foreground">See all {waiting.length}</a>}>Up next</SmallHead>
+          <SmallHead action={waiting.length > 6 && <a href="#/chats" className="hover:text-foreground">See all {waiting.length}</a>}>Up next</SmallHead>
           {waiting.slice(0, 6).map((task) => <TaskRow key={task.id} task={task} about={projectName(task.projectId)}><Quiet className="relative -mr-2.5" onClick={() => start(task)}>Start<span className="sr-only"> {task.title}</span></Quiet></TaskRow>)}
           {planned.slice(0, 4).map((item) => <LineRow key={item.id}><a href="#/schedules" className="min-w-0 truncate outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-3 focus-visible:after:ring-ring/50">{item.title}</a><span className="truncate text-[13px] text-muted-foreground">{projectName(item.projectId)}</span><span className="ml-auto text-[13px] whitespace-nowrap text-muted-foreground first-letter:uppercase">{when(item.next)}</span></LineRow>)}
         </section>
