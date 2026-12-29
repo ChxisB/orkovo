@@ -11,8 +11,8 @@ import { Did, FilesRow, keepPlace, Mine, NowLine, Trouble, Who } from '@/compone
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useViewer } from '@/components/viewer'
-import { keepSame, MOST_ASKS, request, useStore, type Ask, type ChangedFile, type ChatPicture, type Comment, type FullTask, type Provider, type Result, type Run, type Task } from '@/lib/api'
-import { aiName, aiOf, busyRuns, clock, duration, limitOf, plural, questionsOf, sentBack, stepName, workedMs } from '@/lib/format'
+import { keepSame, MOST_ASKS, otherSide, payerOf, request, useStore, type Ask, type ChangedFile, type ChatPicture, type Comment, type FullTask, type Provider, type Result, type Run, type Task } from '@/lib/api'
+import { AI, aiName, aiOf, busyRuns, clock, duration, limitOf, plural, questionsOf, sentBack, SPACE, stepName, workedMs } from '@/lib/format'
 import { written } from '@/lib/written'
 
 /** Everything that was said and done, oldest first. */
@@ -201,10 +201,14 @@ function Lines({ task, run }: { task: Task; run: Run }) {
 
 /** What happens at this moment, and what it waits for. */
 export function Now({ task, files, onPlan, onFiles, onDocument }: { task: Task; files: ChangedFile[]; onPlan?: () => void; onFiles: () => void; onDocument?: () => void }) {
-  const { send } = useStore()
+  const { state, send } = useStore()
   const busy = busyRuns(task)
   const limit = limitOf(task)
   const again = sentBack(task)
+  // A folder on both sides has two Claude plans. Which one it waits for is named, and the person can take the other.
+  const project = state.projects.find((item) => item.id === task.projectId)
+  const pays = project?.both && aiOf(task, task.step) === AI.claude.name ? payerOf(project) : undefined
+  const other = pays && state.spaces[otherSide(pays)].ai.claude.signedIn ? otherSide(pays) : undefined
   return (
     <>
       <Work files={files} onFiles={onFiles} onDocument={onDocument} />
@@ -215,7 +219,7 @@ export function Now({ task, files, onPlan, onFiles, onDocument }: { task: Task; 
         </div>
       ))}
       {busy.map((run) => <NowLine key={run.id}>{again && run === busy[0] && `Fixing what ${again.name} found. `}{busy.length > 1 && run.title && `${run.title}: `}{run.asks?.some((ask) => !ask.endedAt) ? `${aiOf(task, run.step)} waits for the answer, then carries on` : run.activity || 'Starting'}</NowLine>)}
-      {limit && <NowLine live={false}><span className="flex flex-wrap items-center gap-1">Waiting for your {aiOf(task, task.step)} plan. Carries on by itself at {clock(limit)}.<Quiet onClick={() => send('POST', `/tasks/${task.id}/start`, {})}>Try now</Quiet></span></NowLine>}
+      {limit && <NowLine live={false}><span className="flex flex-wrap items-center gap-1">Waiting for your {pays ? `${SPACE[pays].name} ` : ''}{aiOf(task, task.step)} plan. Carries on by itself at {clock(limit)}.<Quiet onClick={() => send('POST', `/tasks/${task.id}/start`, {})}>Try now</Quiet>{other && <Quiet onClick={() => send('PATCH', `/projects/${task.projectId}`, { pays: other })}>Carry on with {SPACE[other].name}</Quiet>}</span></NowLine>}
       {task.heldBy && <NowLine live={false}>Waiting its turn. This task works in the same folder as “{task.heldBy}”, so it starts when that one is done. Turn on worktrees to let them run side by side.</NowLine>}
       {task.status === 'stopped' && <NowLine live={false}>Stopped. {canAnswer(task) && 'You can ask something first. '}“Continue” goes on from here, nothing is lost.</NowLine>}
       {task.status === 'upcoming' && <NowLine live={false}>Not started yet.</NowLine>}

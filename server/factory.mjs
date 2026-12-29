@@ -7,8 +7,8 @@ import { randomUUID } from 'node:crypto'
 import { HOME, accountEnv } from './home.mjs'
 import { chatFile } from './accounts.mjs'
 import { WINDOWS, endAll } from './run.mjs'
-import { NAMES, accountOf, activeTasks, addLog, factoryFor, getConfig, WORKS, getTask, line, listTasks, load, newId, removeTask, save, saveChanges, saveTask, stepsFor } from './store.mjs'
-import { agentsIn, bringChat, git, isRepo, userAgents } from './project.mjs'
+import { NAMES, SIDES, accountFor, accountOf, activeTasks, addLog, factoryFor, getConfig, WORKS, getTask, know, line, listTasks, load, newId, payerOf, removeTask, save, saveChanges, saveTask, sidesOf, stepsFor } from './store.mjs'
+import { agentsIn, bringChat, bringMemory, git, isRepo, passChat, userAgents } from './project.mjs'
 import { changedFiles, snapshot } from './changes.mjs'
 import { TOOL, artifactPath, artifactsFrom, linkArtifact, listArtifacts, remember } from './artifacts.mjs'
 import { notesFolder, savePlanNote } from './machine.mjs'
@@ -108,6 +108,47 @@ export const forOthers = (config, project, related) => ({
   closed: [...closedTo(config, project, related), ...['orkovo.db', 'orkovo.db-wal', 'orkovo.db-shm', 'server.json'].map((name) => ({ path: path.join(HOME, name) }))],
 })
 
+// ---- a folder on both sides ------------------------------------------------
+// Claude saves chats, and what it remembers of a folder, with the account. So for such a folder they are kept in both.
+// A copy that fails stops nothing.
+const notCopied = (error) => console.error(now(), 'The other side could not be brought up to date:', error.message)
+
+/** Before Claude starts: its account gets what Claude remembers of the folder from the other one. */
+export function shareBefore(project, cwd, account) {
+  if (!project.both) return
+  try {
+    bringMemory(cwd, account)
+  } catch (error) {
+    notCopied(error)
+  }
+}
+
+/**
+ * After it: the other side gets the chat too, and both get the whole memory, so an editor or a terminal that uses either
+ * account has them.
+ */
+export function shareAfter(projectId, chat, cwd, account) {
+  try {
+    const config = getConfig()
+    const project = config.projects.find((item) => item.id === projectId)
+    if (!project?.both) return
+    if (chat) know(chat, { side: sidesOf(project).find((side) => accountOf(config, side) === account) })
+    for (const other of sidesOf(project).map((side) => accountOf(config, side))) {
+      if (chat && other !== account) passChat(chat, cwd, account, other)
+      bringMemory(cwd, other)
+    }
+  } catch (error) {
+    notCopied(error)
+  }
+}
+
+// Which plan ran out. Of a folder on both sides it can be either side's, so that side is named.
+function planName(config, project, plan) {
+  const [provider, account] = plan.split(':')
+  const side = project?.both && sidesOf(project).find((one) => accountOf(config, one, provider) === account)
+  return [SIDES[side], NAMES[provider], 'plan'].filter(Boolean).join(' ')
+}
+
 // What a step may read outside its own folder: related projects, the person's notes, and what Orkovo keeps for the task.
 const foldersFor = (task, related, notes, diff) => [
   ...related.map((item) => item.path), ...(diff ? [path.dirname(diff)] : []), ...(notes ? [notes] : []),
@@ -138,7 +179,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   const resting = load('resting', {})
   const planOf = (config, task, run) => {
     const provider = providerOf(task, run.step)
-    return `${provider}:${accountOf(config, projectOf(config, task)?.space, provider)}`
+    return `${provider}:${accountFor(config, projectOf(config, task), provider)}`
   }
   const restsUntil = (plan) => (new Date(resting[plan] ?? 0) > new Date() ? resting[plan] : undefined)
   // When a plan that has run out can be used again. Undefined when the AI gives no reason to think that it can.
@@ -502,6 +543,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     const out = {}
     let failure
     let late
+    let plan // whose plan answers, as it was when it started
+    let chat // where Claude writes the answer
     try {
       await check()
       if (entry.stopped) throw new Error('Stopped')
@@ -523,12 +566,20 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         const related = relatedTo(config, project, task)
         const provider = providerOf(task, run.step)
         const claudes = provider === 'claude'
-        const account = accountOf(config, project.space, provider)
+        const account = accountFor(config, project, provider)
+        plan = `${provider}:${account}`
         const cwd = task.worktree?.path ?? project.path
         update(taskId, (item) => unread(item).forEach((one) => entry.takes.has(one.id) && (one.seen = true)))
         entry.activity = 'Answering you'
-        if (claudes) bringChat(run.sessionId, cwd, account)
-        const keep = (sessionId) => update(taskId, (item) => (item.runs.find((one) => one.id === runId).sessionId = sessionId))
+        if (claudes) {
+          bringChat(run.sessionId, cwd, account)
+          shareBefore(project, cwd, account)
+          chat = { id: run.sessionId, projectId: project.id, cwd, account }
+        }
+        const keep = (sessionId) => {
+          if (chat) chat.id = sessionId
+          update(taskId, (item) => (item.runs.find((one) => one.id === runId).sessionId = sessionId))
+        }
         const { done, stop } = runAI({
           provider, cwd, schema: TALK,
           prompt: talkText(mine, step.kind, taskId),
@@ -556,6 +607,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       failure = entry.late ? new Error('It took longer than 10 minutes.') : error
     } finally {
       clearTimeout(late)
+      if (chat) shareAfter(chat.projectId, chat.id, chat.cwd, chat.account)
     }
 
     const task = getTask(taskId)
@@ -571,7 +623,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       }
       // A pause stays a pause. It would else go on by itself after the reset.
       if (failure?.limit && held?.kind !== 'pause') {
-        const [provider, account] = planOf(getConfig(), task, run).split(':')
+        const [provider, account] = plan.split(':')
+        failure.plan = plan
         failure.until = await untilReset(provider, account, failure.limit).catch(() => undefined)
         if (held) update(taskId, (item) => (item.runs.find((one) => one.id === runId).next ??= UNSETTLED))
         return settle(taskId, runId, failure)
@@ -601,7 +654,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
           // The person is told, or they would wait for an answer that does not come.
           if (still && !entry.stopped) {
             const from = providerOf(item, run.step)
-            const why = failure.limit ? `Your ${NAMES[from]} plan has run out for now.` : sentence(failure.message)
+            const config = getConfig()
+            const why = failure.limit ? `Your ${planName(config, projectOf(config, item), plan)} has run out for now.` : sentence(failure.message)
             item.comments.push({ id: newId(), from, step: run.step, text: `That could not be answered: ${why} Your message is kept. Say “continue” to carry on, or write again to try once more.`, at: now(), talk: true })
           }
           return
@@ -874,13 +928,14 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     }
     const out = {}
     let late
+    let plan
     try {
       await check()
       const config = getConfig()
       const project = projectOf(config, task)
       const related = relatedTo(config, project, task)
-      const account = accountOf(config, project.space, to)
-      const plan = `${to}:${account}`
+      const account = accountFor(config, project, to)
+      plan = `${to}:${account}`
       if (restsUntil(plan)) throw Object.assign(new Error(), { limit: true, known: true })
       if (one.stopped) throw new Error(UNANSWERED)
       const { done, stop } = runAI({
@@ -910,9 +965,9 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       if (!out.answer) throw new Error('It came back without an answer.')
     } catch (error) {
       delete out.answer
-      out.error = one.stopped ? UNANSWERED : one.late ? 'It took longer than 10 minutes.' : error.limit ? `Your ${NAMES[to]} plan has run out for now.` : line(error.message, 1000).replace(/[^.!?]$/, '$&.')
+      const config = getConfig()
+      out.error = one.stopped ? UNANSWERED : one.late ? 'It took longer than 10 minutes.' : error.limit ? `Your ${planName(config, projectOf(config, task), plan)} has run out for now.` : line(error.message, 1000).replace(/[^.!?]$/, '$&.')
       if (error.limit && !error.known && !one.stopped) {
-        const plan = `${to}:${accountOf(getConfig(), projectOf(getConfig(), task)?.space, to)}`
         const until = await untilReset(...plan.split(':'), error.limit).catch(() => undefined)
         if (until) save('resting', Object.assign(resting, { [plan]: until }))
       }
@@ -939,10 +994,14 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     const halted = () => !entry.stopped && Boolean(entry.paused || entry.hold)
     let diff = ''
     let service
+    let plan // whose plan the run uses, as it was when it started
+    let chat // where Claude writes it
     try {
       await check()
       config = getConfig()
       let task = mustFind(taskId)
+      // As it is now: whose plan does the work can have changed since this run was lined up.
+      project = projectOf(config, task) ?? project
       let run = task.runs.find((item) => item.id === runId)
       const step = stepOf(task, run.step)
       const readOnly = READ_ONLY.includes(step.kind)
@@ -957,9 +1016,14 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const related = relatedTo(config, project, task)
       const provider = providerOf(task, step.id)
       const claudes = provider === 'claude'
-      const account = accountOf(config, project.space, provider)
+      const account = accountFor(config, project, provider)
+      plan = `${provider}:${account}`
       // Agents are Claude's. The plan can give a part to one if Claude is who builds it.
-      const agents = providerOf(task, step.kind === 'plan' ? task.steps.find((item) => item.kind === 'build')?.id : step.id) !== 'claude' ? [] : [...new Set([...agentsIn(path.join(project.path, '.claude/agents')), ...userAgents(accountOf(config, project.space))])]
+      const agentsWith = (from) => [...new Set([...agentsIn(path.join(project.path, '.claude/agents')), ...userAgents(from)])]
+      const agents = providerOf(task, step.kind === 'plan' ? task.steps.find((item) => item.kind === 'build')?.id : step.id) !== 'claude' ? [] : agentsWith(accountFor(config, project))
+      // Of a folder on both sides, a step can name an agent that only the other side's Claude has. Claude would not start
+      // with it, so it is left out.
+      const elsewhere = project.both && step.agent && !agentsWith(account).includes(step.agent) && sidesOf(project).some((side) => userAgents(accountOf(config, side)).includes(step.agent))
       const artifacts = (task.artifacts ?? []).map((item) => ({ ...item, path: artifactPath(item.slug) }))
       const notes = notesFolder(config.spaces[project.space].obsidian, project)
       const design = designFor(project)
@@ -1014,14 +1078,18 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       // Shown whole, so the person says yes to what really runs and not to Claude's own description of it.
       const onAsk = (request) => askPerson(`${NAMES[provider]} wants to do this: ${describe(request.tool_name, request.input)}`, request.tool_name === 'Bash' ? String(request.input.command) : JSON.stringify(request.input, null, 2))
       if (!claudes) update(taskId, (item) => (item.runs.find((one) => one.id === runId).chat = run.chat ??= randomUUID()))
-      else if (run.next) bringChat(run.sessionId, cwd, account)
+      else {
+        if (run.next) bringChat(run.sessionId, cwd, account)
+        shareBefore(project, cwd, account)
+        chat = { cwd, account }
+      }
       const { done, stop, say } = runAI({
         provider,
         cwd,
         prompt,
         resume: run.next ? run.sessionId : undefined,
         // "Let Claude choose" on Build means the plan's pick, if that agent exists.
-        agent: step.agent || (agents.includes(run.agent) ? run.agent : ''),
+        agent: (!elsewhere && step.agent) || (agents.includes(run.agent) ? run.agent : ''),
         model: step.model,
         effort: step.effort,
         schema: schemaFor(step.kind, task.work, provider, sums(task, step), mayAnswer(task, step)),
@@ -1033,6 +1101,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         deny: ['Agent', 'Task', 'Workflow', 'AskUserQuestion', ...(readOnly || step.kind === 'try' ? ['Edit', 'Write', 'NotebookEdit'] : []), ...fences(config, project, related)],
         addDirs: foldersFor(task, related, notes, diff),
         onSession: (sessionId) => {
+          if (chat) chat.id = sessionId
           const item = update(taskId, (item) => {
             const one = item.runs.find((other) => other.id === runId)
             one.sessionId = sessionId
@@ -1046,7 +1115,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
           if (item && unread(item).length) soon(taskId)
         },
         onActivity: note,
-        env: { ...(config.spaces[project.space].claudeAi && CLAUDE_AI), ...accountEnv(account) },
+        env: { ...(config.spaces[payerOf(project)].claudeAi && CLAUDE_AI), ...accountEnv(account) },
         // What Claude makes on claude.ai goes to this task and its project at once.
         onToolResult: (answer, input, name) => {
           const made = TOOL.test(name) ? artifactsFrom(name, input, answer).filter((item) => item.made) : []
@@ -1075,12 +1144,14 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       if (!halted()) {
         const task = getTask(taskId)
         if (error.limit && task && !entry.stopped) {
-          const [provider, account] = planOf(config, task, task.runs.find((item) => item.id === runId)).split(':')
+          error.plan = plan ?? planOf(config, task, task.runs.find((item) => item.id === runId))
+          const [provider, account] = error.plan.split(':')
           error.until = await untilReset(provider, account, error.limit).catch(() => undefined)
         }
         settle(taskId, runId, error)
       }
     } finally {
+      if (chat) shareAfter(project.id, chat.id, chat.cwd, chat.account)
       stopAsked(runId)
       service?.end()
       if (diff) fs.rmSync(diff, { force: true })
@@ -1132,8 +1203,10 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         rest(run, 'queued')
         run.limit = error.until
         if (run.sessionId) run.next ??= CARRY_ON
-        save('resting', Object.assign(resting, { [planOf(config, task, run)]: error.until }))
-        return notify(`Your ${NAMES[providerOf(task, run.step)]} plan has run out for now`, `${task.title} carries on by itself after the reset.`)
+        // The plan it ran on, also when the person has chosen the other one meanwhile.
+        const plan = error.plan ?? planOf(config, task, run)
+        save('resting', Object.assign(resting, { [plan]: error.until }))
+        return notify(`Your ${planName(config, projectOf(config, task), plan)} has run out for now`, `${task.title} carries on by itself after the reset.`)
       }
       if (error) {
         rest(run, stopped ? 'stopped' : 'failed')

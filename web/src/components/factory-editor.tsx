@@ -48,8 +48,9 @@ export function AddStep({ steps, listed, order = ORDER, onAdd }: { steps: Step[]
 }
 
 /** The steps for each kind of work. */
-export function FactoryEditor({ title, about, action, factory, follows, agents, onChange: save }: { title: string; about: ReactNode; action?: ReactNode; factory: Factory; /** The side whose steps a project follows, when these are the steps of one project. */ follows?: SpaceId; agents: string[]; onChange: (change: { steps: Step[] } | { works: Partial<Record<Work, Step[]>> }) => void }) {
-  const { state, space } = useStore()
+export function FactoryEditor({ title, about, action, factory, follows, pays, agents, onChange: save }: { title: string; about: ReactNode; action?: ReactNode; factory: Factory; /** The side whose steps a project follows, when these are the steps of one project. */ follows?: SpaceId; /** And whose Claude plan does its work. */ pays?: SpaceId; agents: string[]; onChange: (change: { steps: Step[] } | { works: Partial<Record<Work, Step[]>> }) => void }) {
+  const { state, space: here } = useStore()
+  const space = follows ?? here
   const [work, setWork] = useState<Work>('code')
   const steps = stepsOf(factory, work)
   const theirs = follows && stepsOf(state.spaces[follows].factory, work)
@@ -93,7 +94,7 @@ export function FactoryEditor({ title, about, action, factory, follows, agents, 
               {isOpen && (
                 <StepForm
                   key={JSON.stringify(step)}
-                  step={step} before={steps.slice(0, at)} agents={agents} code={work === 'code'}
+                  step={step} before={steps.slice(0, at)} agents={agents} code={work === 'code'} space={space} pays={pays ?? space}
                   options={state.options}
                   onChange={(change) => onChange(steps.with(at, { ...step, ...change }))}
                 >
@@ -114,10 +115,13 @@ export function FactoryEditor({ title, about, action, factory, follows, agents, 
 }
 
 /** Choices save at once. Text saves when you leave the field. */
-function StepForm({ step, before, agents, code, options, onChange, children }: { step: Step; before: Step[]; agents: string[]; code: boolean; options: { models: string[] }; onChange: (change: Partial<Step>) => void; children: ReactNode }) {
+function StepForm({ step, before, agents, code, space, pays, options, onChange, children }: { step: Step; before: Step[]; agents: string[]; code: boolean; space: SpaceId; pays: SpaceId; options: { models: string[] }; onChange: (change: Partial<Step>) => void; children: ReactNode }) {
   const id = useId()
-  const { state, space } = useStore()
-  const { ai, provider: first } = state.spaces[space]
+  const { state } = useStore()
+  const { ai: own, provider: first } = state.spaces[space]
+  // Claude is that of whoever pays, which for a folder on both sides can be the other side.
+  const ai = { ...own, claude: state.spaces[pays].ai.claude }
+  const sideOf = (provider: Provider) => (provider === 'claude' ? pays : space)
   // Someone who is not signed in can be looked at, but does not get the step yet.
   const [wanted, setWanted] = useState<Provider>()
   const { provider: now = first, effort, ask } = asRun(state, space, step)
@@ -161,7 +165,7 @@ function StepForm({ step, before, agents, code, options, onChange, children }: {
               <h4 className="font-medium">{ai[provider].signingIn ? 'Sign in on the page that opened in your browser' : ai[provider].installed ? `Sign in to ${AI[provider].name} first` : `First get ${AI[provider].program}, then sign in here`}</h4>
               <p className="text-[13px] text-muted-foreground">{provider === now ? 'This step cannot start until then.' : 'Then you can choose it for this step.'} It counts towards your own plan there.</p>
             </div>
-            <SignIn space={space} provider={provider} />
+            <SignIn space={sideOf(provider)} provider={provider} />
           </div>
         ) : (
           <div className="flex flex-wrap gap-x-8 gap-y-3.5">
@@ -184,9 +188,9 @@ function StepForm({ step, before, agents, code, options, onChange, children }: {
             {PROVIDERS.filter((other) => other !== now).map((other) => <Pick key={other} on={other === (missing ?? ask)} onClick={() => (setHelper(other), ai[other].signedIn && other !== ask && onChange({ ask: other }))}>{aiName(other)}</Pick>)}
           </div>
           <p role="status" className="text-[13px] leading-5 text-muted-foreground">
-            {missing ? `${aiName(missing)} is not signed in for ${SPACE[space].name}. Sign in first, then you can choose it here.`
+            {missing ? `${aiName(missing)} is not signed in for ${SPACE[sideOf(missing)].name}. Sign in first, then you can choose it here.`
               : !ask ? `${aiName(now)} does this step alone. Nothing goes to another AI.`
-              : !ai[ask].signedIn ? `${aiName(ask)} is not signed in for ${SPACE[space].name}, so ${aiName(now)} gets no answer. Sign in first.`
+              : !ai[ask].signedIn ? `${aiName(ask)} is not signed in for ${SPACE[sideOf(ask)].name}, so ${aiName(now)} gets no answer. Sign in first.`
               : `${aiName(now)} can ask ${aiName(ask)} up to ${MOST_ASKS} questions in this step. ${aiName(ask)} can read this project but cannot change it. The answers count towards your ${aiName(ask)} plan.`}
           </p>
         </div>

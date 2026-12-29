@@ -1,14 +1,15 @@
 import { useState } from 'react'
 import { CalendarClockIcon, ChevronRightIcon, ChevronsUpDownIcon, FolderIcon, HouseIcon, LayoutDashboardIcon, ListChecksIcon, MessageSquareIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunIcon, TagIcon } from 'lucide-react'
 import { useTheme } from 'next-themes'
+import { Chip } from '@/components/bits'
 import { openFind } from '@/components/find'
 import { Edge } from '@/components/resize'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from '@/components/ui/sidebar'
-import { useStore, withSteps, type Limit, type Provider, type SpaceId } from '@/lib/api'
-import { AI, aiName, isOpen, planLines, plural, SPACE, waits, when } from '@/lib/format'
+import { payerOf, SIDES, useStore, viewsOf, withSteps, type Limit, type Project, type Provider, type View } from '@/lib/api'
+import { AI, aiName, isOpen, planLines, plural, SPACE, VIEW, waits, when } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const PAGES = [
@@ -24,20 +25,26 @@ const PARTS = [['chat', 'Chats'], ['tasks', 'Tasks'], ['artifacts', 'Artifacts']
 const needs = (count: number) => `${count} ${count === 1 ? 'needs' : 'need'} you`
 export const keys = (letter: string) => (/Mac/.test(navigator.userAgent) ? `⌘${letter}` : `Ctrl ${letter}`)
 
-/** You are always in Work or in Personal. The menu at the top changes sides. */
-export function AppSidebar({ path, onSwap, width, onWidth }: { path: string; onSwap: (space: SpaceId) => void; /** How wide it was dragged. */ width?: number; onWidth: (width?: number) => void }) {
-  const { state, here, projects, tasks, space, tag, setTag } = useStore()
+/** You are in Work, in Personal or in Combined, which has the folders that are on both. The menu at the top changes that. */
+export function AppSidebar({ path, onSwap, width, onWidth }: { path: string; onSwap: (view: View) => void; /** How wide it was dragged. */ width?: number; onWidth: (width?: number) => void }) {
+  const { state, here, projects, tasks, view, tag, setTag } = useStore()
   // Which projects were opened or closed by hand. The others show their parts while you are in them.
   const [folded, setFolded] = useState<Record<string, boolean | undefined>>({})
   const { resolvedTheme, setTheme } = useTheme()
   const needYou = waits(tasks)
   const isOn = (to: string) => (to === '/tasks' ? path === '/tasks' : to === '/' ? path === '/' : path.startsWith(to))
-  const { name: side, icon: Side } = SPACE[space]
-  const sides = (Object.keys(SPACE) as SpaceId[]).map((id) => {
-    const ids = state.projects.filter((project) => project.space === id).map((project) => project.id)
-    return { id, ...SPACE[id], count: ids.length, waiting: id === space ? 0 : waits(state.tasks.filter((task) => task.kind === 'task' && ids.includes(task.projectId))) }
+  const { name: side, icon: Side } = VIEW[view]
+  // Combined is there once it can have something in it.
+  const combined = view === 'both' || state.projects.some((project) => project.both) || Boolean(state.spaces.work.ready && state.spaces.personal.ready)
+  const visible = new Set(here.map((project) => project.id))
+  const views = (combined ? [...SIDES, 'both' as const] : SIDES).map((id) => {
+    const all = state.projects.filter((project) => viewsOf(project).includes(id))
+    // What waits in a folder that this view has too is not somewhere else.
+    const elsewhere = new Set(all.filter((project) => !visible.has(project.id)).map((project) => project.id))
+    const count = id === 'both' ? `${plural(all.length, 'folder')} in both` : plural(all.length, 'project')
+    return { id, ...VIEW[id], count, waiting: waits(state.tasks.filter((task) => task.kind === 'task' && elsewhere.has(task.projectId))) }
   })
-  const other = sides.find((item) => item.waiting)
+  const other = views.find((item) => item.waiting)
   // Before there were two sides, people used tags with these names.
   const tags = [...new Set(here.flatMap((project) => project.tags))].filter((name) => !(name.toLowerCase() in SPACE)).sort((a, b) => a.localeCompare(b))
   const dark = resolvedTheme === 'dark'
@@ -63,18 +70,18 @@ export function AppSidebar({ path, onSwap, width, onWidth }: { path: string; onS
                     {other && <span className="absolute -top-1 -right-1 size-2.5 rounded-full border-2 border-sidebar bg-tone-amber" />}
                   </span>
                   <span className="min-w-0 flex-1 truncate font-semibold">{side}{tag && <span className="font-normal text-muted-foreground">, {tag}</span>}</span>
-                  <span className="sr-only">Switch between Work and Personal{other && `. ${needs(other.waiting)} in ${other.name}`}</span>
+                  <span className="sr-only">Switch between {combined ? 'Work, Personal and Combined' : 'Work and Personal'}{other && `. ${needs(other.waiting)} in ${other.name}`}</span>
                   <ChevronsUpDownIcon className="text-muted-foreground" />
                 </SidebarMenuButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-60">
-                <DropdownMenuRadioGroup aria-label="Work or Personal" value={space} onValueChange={(id) => onSwap(id as SpaceId)}>
-                  {sides.map(({ id, name, icon: Icon, count, waiting }) => (
+                <DropdownMenuRadioGroup aria-label={combined ? 'Work, Personal or Combined' : 'Work or Personal'} value={view} onValueChange={(id) => onSwap(id as View)}>
+                  {views.map(({ id, name, icon: Icon, count, waiting }) => (
                     <DropdownMenuRadioItem key={id} value={id} className="gap-2.5 py-1.5">
                       <span className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-background"><Icon className="size-3.5" /></span>
                       <span className="grid leading-tight">
                         <span className="font-medium">{name}</span>
-                        <span className="text-xs text-muted-foreground">{waiting > 0 ? <span className="text-tone-amber-fg">{needs(waiting)}</span> : plural(count, 'project')}</span>
+                        <span className="text-xs text-muted-foreground">{waiting > 0 ? <span className="text-tone-amber-fg">{needs(waiting)}</span> : count}</span>
                       </span>
                     </DropdownMenuRadioItem>
                   ))}
@@ -154,7 +161,7 @@ export function AppSidebar({ path, onSwap, width, onWidth }: { path: string; onS
       </SidebarContent>
 
       <SidebarFooter className="gap-1">
-        <PlanMeter />
+        <PlanMeter project={state.projects.find((project) => project.id === current)} />
         <div className="flex items-center gap-1">
           <SidebarMenuButton asChild isActive={path.startsWith('/settings')} className="flex-1"><a href="#/settings"><SettingsIcon />Settings</a></SidebarMenuButton>
           <Button variant="ghost" size="icon-sm" className="rounded-[9px] text-muted-foreground" title={dark ? 'Light mode' : 'Dark mode'} aria-label={dark ? 'Light mode' : 'Dark mode'} onClick={() => setTheme(dark ? 'light' : 'dark')}>{dark ? <SunIcon /> : <MoonIcon />}</Button>
@@ -171,43 +178,80 @@ const Meter = ({ label, used, className }: { label: string; used: number; classN
 const limitName = (provider: Provider, limit: Limit) => `${aiName(provider)}, ${limit.name[0].toLowerCase() + limit.name.slice(1)}`
 
 /** A line for each signed-in AI that tells how much of its plan is used: the limit it is closest to. Press to see every limit. Or that someone has to sign in first. */
-function PlanMeter() {
-  const { state, space } = useStore()
+function PlanMeter({ project }: { /** The one that is open. */ project?: Project }) {
+  const { state, view, space, here } = useStore()
   const { ai, provider } = state.spaces[space]
-  const account = ai[provider]
-  const signIn = !account.signedIn && !account.checking
-  const all = planLines(ai)
+  // A folder on both sides can work with either Claude plan, so both of those are shown.
+  const two = view === 'both' || Boolean(project?.both)
+  const inUse = !two ? [] : project?.both ? [payerOf(project)] : here.filter((item) => item.both).map(payerOf)
+  const claude = !two ? [] : SIDES.map((side) => {
+    const account = state.spaces[side].ai.claude
+    return { side, account, used: inUse.includes(side), line: planLines(state.spaces[side].ai).find(({ id }) => id === 'claude') }
+  })
+  const others = planLines(ai).filter(({ id }) => !two || id !== 'claude')
+  // Who has to sign in: the default AI of this side, and where that is Claude, whoever pays for it.
+  const signIn = (provider === 'claude' && inUse.length ? SIDES.filter((side) => inUse.includes(side)) : [space])
+    .map((side) => ({ side, account: state.spaces[side].ai[provider] }))
+    .filter(({ account }) => !account.signedIn && !account.checking)
   return (
     <>
-      {signIn && <a href={SPACE[space].settings} className="flex min-h-8 items-center rounded-md px-2 text-[13px] text-tone-amber-fg outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">{account.installed ? `Sign in to ${aiName(provider)}` : `${AI[provider].program} not found`}</a>}
-      {all.length > 0 && (
+      {signIn.map(({ side, account }) => <a key={side} href={SPACE[side].settings} className="flex min-h-8 items-center rounded-md px-2 text-[13px] text-tone-amber-fg outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">{account.installed ? `Sign in to ${aiName(provider)}${two ? ` for ${SPACE[side].name}` : ''}` : `${AI[provider].program} not found`}</a>)}
+      {(two || others.length > 0) && (
         <Popover>
           <PopoverTrigger asChild>
-            <button type="button" className="@container rounded-md px-2 py-1.5 text-left text-xs outline-none hover:bg-sidebar-accent focus-visible:ring-3 focus-visible:ring-ring/50">
-              <span className="grid grid-cols-[minmax(0,auto)_minmax(1.5rem,1fr)_auto] items-center gap-1.5">
-                {all.map(({ id, most }) => (
-                  <span key={id} className="contents">
-                    <span className="truncate">{limitName(id, most).replace('this week', 'week')}</span>
-                    <Meter label={limitName(id, most)} used={most.used} />
-                    {/* A menu that was dragged narrow has no room for the word. */}
-                    <span className="text-right text-muted-foreground tabular-nums">{most.used}%<span className="@max-[13rem]:hidden"> used</span></span>
-                  </span>
-                ))}
-              </span>
+            <button type="button" className="@container flex flex-col gap-1.5 rounded-md px-2 py-1.5 text-left text-xs outline-none hover:bg-sidebar-accent focus-visible:ring-3 focus-visible:ring-ring/50">
+              {two && (
+                <span className="grid grid-cols-[minmax(0,auto)_auto_minmax(1.5rem,1fr)_auto] items-center gap-1.5">
+                  <span className="col-span-4 text-muted-foreground">Claude plans</span>
+                  {claude.map(({ side, account, used, line }) => (
+                    <span key={side} className="contents">
+                      <span className={cn('truncate', used && 'font-medium')}>{SPACE[side].name}</span>
+                      <span className="whitespace-nowrap text-muted-foreground">{used && 'in use'}</span>
+                      {line ? (
+                        <>
+                          <Meter label={`${SPACE[side].name}, ${limitName('claude', line.most)}`} used={line.most.used} />
+                          <span className="text-right text-muted-foreground tabular-nums">{line.most.used}%<span className="@max-[15rem]:hidden"> used</span></span>
+                        </>
+                      ) : <span className="col-span-2 truncate text-right text-muted-foreground">{account.signedIn ? 'No figures' : account.checking ? 'Looking' : 'Not signed in'}</span>}
+                    </span>
+                  ))}
+                </span>
+              )}
+              {others.length > 0 && (
+                <span className="grid grid-cols-[minmax(0,auto)_minmax(1.5rem,1fr)_auto] items-center gap-1.5">
+                  {others.map(({ id, most }) => (
+                    <span key={id} className="contents">
+                      <span className="truncate">{limitName(id, most).replace('this week', 'week')}</span>
+                      <Meter label={limitName(id, most)} used={most.used} />
+                      {/* A menu that was dragged narrow has no room for the word. */}
+                      <span className="text-right text-muted-foreground tabular-nums">{most.used}%<span className="@max-[13rem]:hidden"> used</span></span>
+                    </span>
+                  ))}
+                </span>
+              )}
             </button>
           </PopoverTrigger>
-          <PopoverContent side="top" align="start" className="w-80 gap-4 p-4 text-[13px]">
-            {all.flatMap(({ id, limits }) => limits.map((limit) => (
-              <div key={id + limit.name} className="flex flex-col gap-1.5">
-                <div className="flex justify-between gap-3"><span className="font-medium">{limitName(id, limit)}</span><span className="text-muted-foreground tabular-nums">{limit.used}% used</span></div>
-                <Meter label={limitName(id, limit)} used={limit.used} className="h-[5px]" />
-                {limit.resets && <span className="text-muted-foreground">Starts again {when(limit.resets)}</span>}
+          <PopoverContent side="top" align="start" className="max-h-(--radix-popover-content-available-height) w-80 gap-4 overflow-y-auto p-4 text-[13px]">
+            {claude.map(({ side, account, used, line }) => (
+              <div key={side} className="flex flex-col gap-3 border-b pb-4">
+                <div className="flex items-center justify-between gap-3"><span className="min-w-0"><span className="block font-medium">{SPACE[side].name}</span>{account.email && <span className="block truncate text-muted-foreground">{account.email}</span>}</span>{used && <Chip>In use</Chip>}</div>
+                {line ? line.limits.map((limit) => <LimitRow key={limit.name} provider="claude" limit={limit} />)
+                  : <span className="text-muted-foreground">{account.signedIn ? 'Claude tells nothing about this plan now.' : account.checking ? 'Looking for your account' : 'Claude is not signed in.'}</span>}
               </div>
-            )))}
-            <p className="border-t pt-3 leading-5 text-muted-foreground">When a plan runs out, your tasks wait and carry on by themselves once it starts again.</p>
+            ))}
+            {others.flatMap(({ id, limits }) => limits.map((limit) => <LimitRow key={id + limit.name} provider={id} limit={limit} />))}
+            <p className={cn('leading-5 text-muted-foreground', (others.length > 0 || !two) && 'border-t pt-3')}>When a plan runs out, your tasks wait and carry on by themselves once it starts again.{two && ' Orkovo never changes plans by itself.'}</p>
           </PopoverContent>
         </Popover>
       )}
     </>
   )
 }
+
+const LimitRow = ({ provider, limit }: { provider: Provider; limit: Limit }) => (
+  <div className="flex flex-col gap-1.5">
+    <div className="flex justify-between gap-3"><span className="font-medium">{limitName(provider, limit)}</span><span className="text-muted-foreground tabular-nums">{limit.used}% used</span></div>
+    <Meter label={limitName(provider, limit)} used={limit.used} className="h-[5px]" />
+    {limit.resets && <span className="text-muted-foreground">Starts again {when(limit.resets)}</span>}
+  </div>
+)

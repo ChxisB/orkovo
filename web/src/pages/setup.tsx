@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { SidebarTrigger } from '@/components/ui/sidebar'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
-import { useStore, type Provider, type SpaceId, type State, type Step } from '@/lib/api'
+import { sidesOf, useStore, type Provider, type SpaceId, type State, type Step } from '@/lib/api'
 import { aiName, modelName, plural, PROVIDERS, SPACE } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -23,7 +23,7 @@ const SIDES: { name: string; about: string; icon: typeof HouseIcon; sides: Space
 ]
 const and = new Intl.ListFormat('en-GB')
 
-type Folders = { path: string; folders: { path: string; name: string; about: string; /** It is a project there already. */ side?: SpaceId }[] }
+type Folders = { path: string; folders: { path: string; name: string; about: string; /** It is a project there already. */ side?: SpaceId; /** And on the other side too. */ both?: boolean }[] }
 /** What was chosen for a side. It is saved after its last step. The AI accounts are saved at once. */
 type Chosen = { root?: Folders; projects: string[]; steps?: Step[]; same: boolean }
 const NOTHING: Chosen = { projects: [], same: true }
@@ -79,7 +79,7 @@ export default function Setup({ side, onSaved, onClose }: { side?: SpaceId; /** 
             const { ready, factory } = state.spaces[id]
             const { name, icon } = SPACE[id]
             const { on } = firstAi(state.spaces[id])
-            const projects = state.projects.filter((project) => project.space === id).length
+            const projects = state.projects.filter((project) => sidesOf(project).includes(id)).length
             return (
               <Row key={id} className="not-first:border-t">
                 <Tile icon={icon} />
@@ -243,10 +243,10 @@ function Projects({ root, space, picked, onPick, onChange }: { root: Folders; sp
       {free.length > 0 && <label className={cn(line, 'border-t bg-muted/55')}><Checkbox checked={all} onCheckedChange={() => onPick(all ? [] : free)} /><span className="flex-1 font-medium">Select all</span><span role="status" className="text-[13px] text-muted-foreground tabular-nums">{picked.length} of {free.length} chosen</span></label>}
       {root.folders.length ? (
         <Rows>
-          {root.folders.map(({ path, name, about, side }) => (
+          {root.folders.map(({ path, name, about, side, both }) => (
             <label key={path} className={line}>
-              <Checkbox disabled={Boolean(side)} checked={side ? side === space : picked.includes(path)} onCheckedChange={(on) => onPick(on ? [...picked, path] : picked.filter((other) => other !== path))} />
-              <span className="min-w-0 flex-1 truncate">{name}</span><span className="text-[13px] text-muted-foreground">{side ? `Already in ${SPACE[side].name}` : about}</span>
+              <Checkbox disabled={Boolean(side)} checked={side ? both || side === space : picked.includes(path)} onCheckedChange={(on) => onPick(on ? [...picked, path] : picked.filter((other) => other !== path))} />
+              <span className="min-w-0 flex-1 truncate">{name}</span><span className="text-[13px] text-muted-foreground">{side ? `Already in ${both ? 'Work and Personal' : SPACE[side].name}` : about}</span>
             </label>
           ))}
         </Rows>

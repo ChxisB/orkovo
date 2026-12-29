@@ -6,7 +6,7 @@ import { QuietTrigger } from '@/components/message-box'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
-import { useStore, type Provider, type Space, type SpaceId } from '@/lib/api'
+import { otherSide, useStore, type Provider, type Space, type SpaceId } from '@/lib/api'
 import { AI, PROVIDERS, SPACE } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -17,9 +17,9 @@ export const AiTile = ({ provider = 'claude', big }: { provider?: Provider; big?
 )
 
 /** Choose who does it, out of who is signed in. */
-export function AiSelect({ label, value, onChange, quiet }: { label: string; value: Provider; onChange: (provider: Provider) => void; /** Only words, inside a message box. */ quiet?: boolean }) {
+export function AiSelect({ label, value, onChange, quiet, accounts }: { label: string; value: Provider; onChange: (provider: Provider) => void; /** Only words, inside a message box. */ quiet?: boolean; /** Those of a project. Without them, of the side you are on. */ accounts?: Space['ai'] }) {
   const { state, space } = useStore()
-  const { ai } = state.spaces[space]
+  const ai = accounts ?? state.spaces[space].ai
   return (
     <Select value={value} onValueChange={(next) => onChange(next as Provider)}>
       {quiet ? <QuietTrigger aria-label={label}><SelectValue /></QuietTrigger> : <SelectTrigger aria-label={label} className="min-w-36 bg-card"><SelectValue /></SelectTrigger>}
@@ -58,7 +58,7 @@ export function Account({ space, provider, simple }: { space: SpaceId; provider:
   const { state, send } = useStore()
   const { installed, signedIn, email, plan, own, holder, problem, signingIn, checking, withKey } = state.spaces[space].ai[provider]
   const { name, program, planName } = AI[provider]
-  const other = SPACE[space === 'work' ? 'personal' : 'work'].name
+  const other = SPACE[otherSide(space)].name
   const about = signingIn
     ? 'Sign in on the page that opened in your browser. Check which account it shows before you agree.'
     : checking && !signedIn ? 'Looking for your account'

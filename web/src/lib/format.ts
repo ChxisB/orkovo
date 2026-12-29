@@ -1,10 +1,12 @@
-import { BookOpenIcon, BriefcaseIcon, CircleQuestionMarkIcon, CodeXmlIcon, FileTextIcon, FlagIcon, FlaskConicalIcon, HammerIcon, HouseIcon, ListIcon, NotebookPenIcon, PenLineIcon, RocketIcon, ScanEyeIcon, SearchIcon, ShieldCheckIcon, SparklesIcon, WandSparklesIcon, type LucideIcon } from 'lucide-react'
-import type { Activity, AiAccount, Part, Provider, Run, SpaceId, Stats, Step, Task, Work } from './api'
+import { BookOpenIcon, BriefcaseIcon, CircleQuestionMarkIcon, CodeXmlIcon, FileTextIcon, FlagIcon, FlaskConicalIcon, HammerIcon, HouseIcon, LayersIcon, ListIcon, NotebookPenIcon, PenLineIcon, RocketIcon, ScanEyeIcon, SearchIcon, ShieldCheckIcon, SparklesIcon, WandSparklesIcon, type LucideIcon } from 'lucide-react'
+import type { Activity, AiAccount, Part, Provider, Run, SpaceId, Stats, Step, Task, View, Work } from './api'
 
 export const SPACE: Record<SpaceId, { name: string; icon: LucideIcon; settings: string }> = {
   work: { name: 'Work', icon: BriefcaseIcon, settings: '#/settings/work' },
   personal: { name: 'Personal', icon: HouseIcon, settings: '#/settings/personal' },
 }
+/** What the menu at the top can show: a side, or the folders that are on both. */
+export const VIEW: Record<View, { name: string; icon: LucideIcon }> = { ...SPACE, both: { name: 'Combined', icon: LayersIcon } }
 
 const capital = (word: string) => word && word[0].toUpperCase() + word.slice(1)
 /** Who can do the work. `program` is what Orkovo starts for it, `get` is where it comes from. */

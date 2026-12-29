@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { HOME, SPACES, claudeDir, holds, readServer, saveServer } from './home.mjs'
-import { EFFORTS, LEVELS, MODELS, MORE_STEPS, NAMES, PROVIDERS, WORK_STEPS, accountOf, accountsInUse, cleanFactory, cleanTags, copyFactory, factoryFor, firstLevel, getConfig, getTask, line, listTasks, load, newId, overrideFactory, saveConfig, savedChanges, splitShared } from './store.mjs'
+import { EFFORTS, LEVELS, MODELS, MORE_STEPS, NAMES, PROVIDERS, SIDES, WORK_STEPS, accountOf, accountsInUse, cleanFactory, cleanTags, copyFactory, factoryFor, firstLevel, getConfig, getTask, line, listTasks, load, newId, overrideFactory, payerOf, saveConfig, savedChanges, sidesOf, splitShared } from './store.mjs'
 import { foldersIn, knownFolders, pickFolder, projectContext, projectFiles, readContextFile, userAgents, watchProject } from './project.mjs'
 import { addedFile } from './transcript.mjs'
 import { addSchedule, changeSchedule, getCloud, getSchedules, removeSchedule, runDue, syncCloud } from './schedules.mjs'
@@ -121,7 +121,6 @@ function soon(check) {
 }
 // ---- one sign-in for one side ----------------------------------------------
 // Work and Personal never use the same Claude, OpenAI or Google account. An account is told apart by its email.
-const SIDES = { work: 'Work', personal: 'Personal' }
 const otherSide = (space) => SPACES.find((other) => other !== space)
 // shortcut: a sign-in that gives no email can't be compared, and one email with two plans counts as one account.
 const sameAs = (a, b) => Boolean(a?.signedIn && b?.signedIn && a.email && a.email.toLowerCase() === b.email?.toLowerCase())
@@ -189,7 +188,12 @@ const folderAt = (input) => {
   return fs.realpathSync(dir)
 }
 
-const newProject = (dir, space, tags = []) => ({ id: newId(), name: path.basename(dir), path: dir, space, tags, tagsOff: [], overrides: {}, links: {}, notes: '' })
+// On both sides, the Claude plan that does the work starts as the one of the side whose settings it follows.
+const share = (project) => Object.assign(project, { both: true, pays: project.pays ?? project.space })
+const newProject = (dir, space, tags = [], both = false) => {
+  const project = { id: newId(), name: path.basename(dir), path: dir, space, tags, tagsOff: [], overrides: {}, links: {}, notes: '' }
+  return both ? share(project) : project
+}
 
 const routes = {
   'GET /api/state': async () => {
@@ -287,7 +291,7 @@ const routes = {
   'POST /api/spaces/:id/sign-out': async ({ id, body }) => {
     const space = spaceNamed(id)
     const provider = providerNamed(body.provider)
-    if (getConfig().projects.some((project) => project.space === space && isBusy(project))) throw new Error('Work is going on with this account. Wait until it is done, or stop it first.')
+    if (getConfig().projects.some((project) => sidesOf(project).includes(space) && isBusy(project))) throw new Error('Work is going on with this account. Wait until it is done, or stop it first.')
     const holder = getConfig().computer[provider] === space
     // The sign-in of this computer stays, other programs use it: the side only stops using it. Google's is signed out,
     // as there is no other way to change it.
@@ -327,18 +331,38 @@ const routes = {
   'POST /api/folders/inside': ({ body }) => {
     const dir = folderAt(body.path)
     const { projects } = getConfig()
-    return { path: dir, folders: foldersIn(dir).map((folder) => ({ ...folder, side: projects.find((project) => project.path === folder.path)?.space })) }
+    const folders = foldersIn(dir).map((folder) => {
+      const { space, both } = projects.find((project) => project.path === folder.path) ?? {}
+      return { ...folder, side: space, both }
+    })
+    return { path: dir, folders }
   },
+  // With `both`, a folder that is a project on one side becomes one on both. Its settings stay on the side it was on.
   'POST /api/projects': ({ body }) =>
     configChange((config) => {
       const real = folderAt(body.path)
-      if (config.projects.some((project) => project.path === real)) throw new Error('That folder is already a project.')
-      const project = newProject(real, spaceNamed(body.space ?? 'work'), cleanTags(body.tags))
+      const space = spaceNamed(body.space ?? 'work')
+      const there = config.projects.find((project) => project.path === real)
+      if (there) {
+        if (there.both || (!body.both && there.space === space)) throw new Error('That folder is already a project.')
+        if (!body.both) throw new Error(`That folder is already a project on ${SIDES[there.space]}. Choose Both to use it on both sides.`)
+        there.tags = cleanTags([...there.tags, ...cleanTags(body.tags)])
+        return share(there)
+      }
+      const project = newProject(real, space, cleanTags(body.tags), body.both)
       config.projects.push(project)
       return project
     }),
-  'PATCH /api/projects/:id': ({ id, body }) =>
-    configChange((config) => {
+  'PATCH /api/projects/:id': async ({ id, body }) => {
+    // Looking up who is signed in takes a moment, so that is done before anything changes.
+    if (body.pays !== undefined) {
+      const config = getConfig()
+      const project = projectOf(config, id)
+      const pays = spaceNamed(body.pays)
+      if (!(body.both ?? project.both)) throw new Error('Only a project on both sides can use the other plan. Choose Both first.')
+      if (pays !== payerOf(project) && !(await AI.claude.account(accountOf(config, pays, 'claude'))).signedIn) throw new Error(`Claude is not signed in on ${SIDES[pays]}. Sign in there under Settings first.`)
+    }
+    return configChange((config) => {
       const project = projectOf(config, id)
       if (body.name !== undefined) project.name = String(body.name).trim().slice(0, 80) || project.name
       if (body.space !== undefined && body.space !== project.space) {
@@ -357,7 +381,15 @@ const routes = {
       if (body.standardsOff) project.standardsOff = cleanTags(body.standardsOff)
       if (body.design !== undefined) project.design = getDesigns().some((item) => item.id === body.design && item.space === project.space) ? body.design : ''
       if (body.overrides) project.overrides = overrideFactory(config.spaces[project.space].factory, project.overrides, cleanFactory(body.overrides, true))
-    }),
+      // After a move, so that a project which now goes on both sides starts with the plan of where it is.
+      if (body.both) share(project)
+      else if (body.both !== undefined) {
+        delete project.both
+        delete project.pays
+      }
+      if (project.both && body.pays !== undefined) project.pays = body.pays
+    })
+  },
   'POST /api/projects/:id/artifacts': ({ id, body }) =>
     configChange((config) => {
       const project = projectOf(config, id)

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { PlusIcon, RefreshCwIcon, SettingsIcon, Undo2Icon, XIcon } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { LayersIcon, PlusIcon, RefreshCwIcon, SettingsIcon, Undo2Icon, XIcon } from 'lucide-react'
 import { Chip, Nothing, Quiet, Row, Rows, Section, Setting, StateWord, Stepper } from '@/components/bits'
 import { Confirm } from '@/components/confirm'
 import { Strip } from '@/components/design'
@@ -11,6 +11,7 @@ import { ProjectArtifacts } from '@/components/project-artifacts'
 import { ProjectChat } from '@/components/project-chat'
 import { ContextFacts, ProjectOverview } from '@/components/project-overview'
 import { RelatedProjects } from '@/components/related'
+import { ConfirmShare, SharedSettings } from '@/components/sides'
 import { PlanBar } from '@/components/task-extras'
 import { TaskViews, useView } from '@/components/task-views'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -20,7 +21,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
-import { asRun, go, stepsOf, useRead, useStore, withSteps, type Context, type Project, type SpaceId } from '@/lib/api'
+import { asRun, go, payerOf, SIDES, stepsOf, useRead, useStore, withSteps, type Context, type Project, type View } from '@/lib/api'
 import { ago, plural, SPACE, WORKS } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -83,14 +84,23 @@ function Tasks({ project, view, onAll }: { project: Project; view: string; onAll
 function About({ project }: { project: Project }) {
   const { state, send } = useStore()
   const save = (change: object) => send('PATCH', `/projects/${project.id}`, change)
+  const [asking, setAsking] = useState(false)
+  const select = useRef<HTMLButtonElement>(null)
+  const choose = (next: View) => (next === 'both' ? setAsking(true) : save(project.both ? { both: false, space: next } : { space: next }))
   return (
     <Section title={project.name} about={<span className="font-mono text-xs wrap-anywhere">{project.path}</span>}>
-      <Setting title="Work or Personal" about="This decides which settings and accounts it uses. If you change it, projects on the other side lose access to it.">
-        <Select value={project.space} onValueChange={(space) => save({ space })}>
-          <SelectTrigger aria-label="Work or Personal" className="w-44"><SelectValue /></SelectTrigger>
-          <SelectContent>{(Object.keys(SPACE) as SpaceId[]).map((space) => { const { name, icon: Icon } = SPACE[space]; return <SelectItem key={space} value={space}><Icon />{name}</SelectItem> })}</SelectContent>
+      <Setting title="Work, Personal or Both" about={project.both ? 'It shows in Work, Personal and Combined. Choose one side to end that. Chats that were copied already stay in both accounts.' : 'This decides which settings and accounts it uses. If you change it, projects on the other side lose access to it.'}>
+        <Select value={project.both ? 'both' : project.space} onValueChange={choose}>
+          <SelectTrigger ref={select} aria-label="Work, Personal or Both" className="w-44"><SelectValue /></SelectTrigger>
+          {/* The Enter that picks Both must not go on to press Cancel in the question it opens. */}
+          <SelectContent onKeyDown={(event) => event.key === 'Enter' && event.preventDefault()}>
+            {SIDES.map((side) => { const { name, icon: Icon } = SPACE[side]; return <SelectItem key={side} value={side}><Icon />{name}</SelectItem> })}
+            <SelectItem value="both"><LayersIcon />Both</SelectItem>
+          </SelectContent>
         </Select>
+        <ConfirmShare name={project.name} open={asking} onOpenChange={setAsking} back={select} onYes={() => save({ both: true })} />
       </Setting>
+      {project.both && <SharedSettings project={project} />}
       <Setting title="Tags" htmlFor="tag" about="To show only the projects that belong together.">
         <span className="flex flex-wrap items-center justify-end gap-1.5">
           {project.tags.map((tag) => <Chip key={tag} className="h-7 pr-1 pl-2.5">{tag}<button type="button" aria-label={`Remove tag ${tag}`} className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => save({ tags: project.tags.filter((other) => other !== tag) })}><XIcon className="size-3" /></button></Chip>)}
@@ -132,7 +142,7 @@ function ContextTab({ project }: { project: Project }) {
       <Section title="What the AI follows">
         <Standards project={project} />
         <Design project={project} />
-        <Setting title="Notes from Obsidian" about={obsidian.on ? 'The AI also reads this folder in your vault.' : <>Not connected. <a className="underline underline-offset-4" href="#/settings">Connect Obsidian</a></>}>
+        <Setting title="Notes from Obsidian" about={obsidian.on ? 'The AI also reads this folder in your vault.' : <>Not connected. <a className="underline underline-offset-4" href={SPACE[project.space].settings}>Connect Obsidian</a></>}>
           {obsidian.on && (
             <Select value={context.notes || '-'} onValueChange={(notes) => send('PATCH', `/projects/${project.id}`, { notes: notes === '-' ? '' : notes })}>
               <SelectTrigger aria-label="Notes folder" className="w-52"><SelectValue /></SelectTrigger>
@@ -169,13 +179,15 @@ function ContextTab({ project }: { project: Project }) {
 
 /** Which kinds of standards count in this project. */
 function Standards({ project }: { project: Project }) {
-  const { state, standards, send } = useStore()
+  const { state, send, setView } = useStore()
   const [open, setOpen] = useState(false)
+  // Those of the side whose settings count. The page in Settings shows the side you are on, so go there with it.
+  const standards = state.standards.filter((item) => item.space === project.space)
   const off = project.standardsOff ?? []
   const mine = standards.filter((item) => !item.readBy || project.tags.includes(item.readBy))
   const kinds = [...new Set([...state.standardKinds, ...mine.map((item) => item.kind)])].filter((kind) => mine.some((item) => item.kind === kind))
   const count = mine.filter((item) => !off.includes(item.kind)).length
-  if (!kinds.length) return <Setting title="Standards" about={<>{standards.length ? 'None of your standards are for this project.' : 'No standards yet.'} <a className="underline underline-offset-4" href="#/settings/standards">{standards.length ? 'See standards' : 'Add them in Settings'}</a></>}>{null}</Setting>
+  if (!kinds.length) return <Setting title="Standards" about={<>{standards.length ? 'None of your standards are for this project.' : 'No standards yet.'} <a className="underline underline-offset-4" href="#/settings/standards" onClick={() => setView(project.space)}>{standards.length ? 'See standards' : 'Add them in Settings'}</a></>}>{null}</Setting>
   return (
     <>
       <Setting title="Standards" about={`${count} of your ${plural(standards.length, 'standard')} ${count === 1 ? 'counts' : 'count'} here. Build follows them and Review checks them.`}><Button variant="outline" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Close' : 'Choose'}</Button></Setting>
@@ -194,9 +206,10 @@ function Standards({ project }: { project: Project }) {
 }
 
 function Design({ project }: { project: Project }) {
-  const { state, designs, send } = useStore()
+  const { state, send, setView } = useStore()
+  const designs = state.designs.filter((item) => item.space === project.space)
   const design = state.designs.find((item) => item.id === project.design)
-  if (!designs.length && !design) return <Setting title="Design system" about={<>None yet, so the AI follows the look that is already in the code. <a className="underline underline-offset-4" href="#/settings/design">Add one in Settings</a></>}>{null}</Setting>
+  if (!designs.length && !design) return <Setting title="Design system" about={<>None yet, so the AI follows the look that is already in the code. <a className="underline underline-offset-4" href="#/settings/design" onClick={() => setView(project.space)}>Add one in Settings</a></>}>{null}</Setting>
   return (
     <Setting title="Design system" about={design ? <><a className="underline underline-offset-4" href={`#/settings/design/${design.id}`}>See {design.name}</a><Strip design={design} className="mt-2 h-5 max-w-64 rounded-md border" /></> : 'The AI follows the look that is already in the code.'}>
       <Select value={design?.id ?? '-'} onValueChange={(next) => send('PATCH', `/projects/${project.id}`, { design: next === '-' ? '' : next })}>
@@ -231,7 +244,6 @@ function FactoryTab({ project }: { project: Project }) {
   const { state, send } = useStore()
   const { data: context } = useRead<Context>(`/projects/${project.id}/context`)
   const { overrides, factory } = project
-  const space = state.spaces[project.space]
   const { name: side, settings } = SPACE[project.space]
   const kinds = [overrides, ...Object.values(overrides.works ?? {})]
   const own = kinds.reduce((sum, { steps }) => sum + Object.keys(steps ?? {}).length, 0)
@@ -253,7 +265,8 @@ function FactoryTab({ project }: { project: Project }) {
         }
         factory={factory}
         follows={project.space}
-        agents={[...new Set([...(context?.agents ?? []), ...space.agents])]}
+        pays={payerOf(project)}
+        agents={[...new Set([...(context?.agents ?? []), ...state.spaces[payerOf(project)].agents])]}
         onChange={save}
       />
       <Section title="Limits">

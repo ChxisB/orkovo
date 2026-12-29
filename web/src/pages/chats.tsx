@@ -17,14 +17,14 @@ function groupOf({ state, at }: Chat) {
 }
 
 export default function ChatsPage({ id = '', projectId }: { id?: string; projectId?: string }) {
-  const { state, setSpace } = useStore()
+  const { setChatProject } = useStore()
   const { chats, chat, again } = useChats(id === 'new' ? '' : id)
-  // Opening a chat of the other side takes you there.
-  const projectOf = id && chats?.find((item) => item.id === id)?.projectId
-  const side = state.projects.find((project) => project.id === projectOf)?.space
+  // The app has to know the project of the open chat: opening one that this view does not have takes you there.
+  const projectOf = (id && chats?.find((item) => item.id === id)?.projectId) || ''
   useEffect(() => {
-    if (side) setSpace(side)
-  }, [id, side, setSpace])
+    setChatProject(projectOf)
+    return () => setChatProject('')
+  }, [projectOf, setChatProject])
 
   if (!id) return <List chats={chats} />
   if (id === 'new') return <NewChat wanted={projectId ?? chats?.[0]?.projectId} />
@@ -36,7 +36,7 @@ const TRAIL: [string, string][] = [['Chats', '/chats']]
 
 /** Every chat in your projects, wherever it was started, the newest first. */
 function List({ chats }: { chats?: Chat[] }) {
-  const { projects, tag, space } = useStore()
+  const { projects, tag, view } = useStore()
   const [search, setSearch] = useState('')
   useClock()
   const mine = chats?.filter((item) => projects.some((project) => project.id === item.projectId))
@@ -47,7 +47,7 @@ function List({ chats }: { chats?: Chat[] }) {
       <div className="relative"><SearchIcon aria-hidden className="absolute top-3 left-3.5 size-4 text-muted-foreground" /><Input type="search" aria-label="Search chats" placeholder="Search chats and projects" value={search} onChange={(event) => setSearch(event.target.value)} className="h-10 rounded-xl pl-10" /></div>
       {!mine && <Spinner aria-label="Loading" className="mx-auto mt-10 size-5" />}
       {[...Map.groupBy(shown ?? [], groupOf)].map(([name, items]) => <section key={name} aria-label={name}><SmallHead>{name}</SmallHead><ul>{items.map((item) => <li key={item.id}><ChatRow chat={item} /></li>)}</ul></section>)}
-      {shown?.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">{mine?.length ? 'No chats have these words.' : `No chats in your ${tag || space} projects yet.`}</p>}
+      {shown?.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">{mine?.length ? 'No chats have these words.' : view === 'both' && !tag ? 'No chats in your folders on both sides yet.' : `No chats in your ${tag || view} projects yet.`}</p>}
     </Page>
   )
 }

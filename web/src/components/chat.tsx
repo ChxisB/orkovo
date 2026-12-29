@@ -12,8 +12,8 @@ import { Bar } from '@/components/page'
 import { Foot, keepPlace, Log, Mine, NowLine, SideButton, Split, useEnd, useSide, Who } from '@/components/story'
 import { Button } from '@/components/ui/button'
 import { useViewer } from '@/components/viewer'
-import { go, keepSame, request, useStore, type Chat, type ChatItem, type ChatPicture, type ChatQuestion, type ChatState, type OpenChat, type Provider } from '@/lib/api'
-import { aiName, clock, guessWork, plural, type Tone } from '@/lib/format'
+import { aiFor, go, keepSame, request, useStore, type Chat, type ChatItem, type ChatPicture, type ChatQuestion, type ChatState, type OpenChat, type Provider } from '@/lib/api'
+import { aiName, clock, guessWork, plural, SPACE, type Tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const STATE: Record<ChatState, [string, Tone]> = { ask: ['Needs your answer', 'amber'], work: ['Working', 'blue'], open: ['Nothing running', 'plain'], stop: ['Stopped', 'plain'], done: ['Finished', 'green'] }
@@ -92,6 +92,8 @@ export function ChatRow({ chat, at = '/chats', short, current }: { chat: Chat; /
     <LineRow className={cn(current && 'bg-muted hover:bg-muted')}>
       <a href={`#${at}/${chat.id}`} title={chat.title} aria-current={current ? 'page' : undefined} className={cn('min-w-0 truncate font-medium outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-3 focus-visible:after:ring-ring/50', short && 'mr-auto')}>{chat.title}</a>
       {!short && <span className="mr-auto min-w-24 shrink-0 truncate text-[13px] text-muted-foreground">{chat.project}{chat.provider && `, ${aiName(chat.provider)}`}</span>}
+      {/* A folder on both sides: whose plan it last worked with. */}
+      {chat.side && !chat.foreign && <span className="shrink-0 text-xs text-muted-foreground"><span className="sr-only">Plan: </span>{SPACE[chat.side].name}</span>}
       {chat.state === 'ask' ? <Word tone="amber">Answer</Word> : chat.state === 'work' ? <Word tone="blue" live>Working</Word> : <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{timeOf(chat)}</span>}
     </LineRow>
   )
@@ -100,7 +102,10 @@ export function ChatRow({ chat, at = '/chats', short, current }: { chat: Chat; /
 /** Before a chat has started: the question, and the box to write in. `draft` names what was typed and not sent. */
 export function ChatStart({ draft, project, at, left }: { draft: string; project: { id: string; name: string }; /** The address the chats live under. */ at?: string; left?: ReactNode }) {
   const { state, space, send } = useStore()
-  const [provider, setProvider] = useState<Provider>(state.spaces[space].provider)
+  // Who it starts with is up to the side of the project, not the one you are on.
+  const full = state.projects.find((item) => item.id === project.id)
+  const [picked, setProvider] = useState<Provider>()
+  const provider = picked ?? state.spaces[full?.space ?? space].provider
   const name = aiName(provider)
   return (
     <>
@@ -112,7 +117,7 @@ export function ChatStart({ draft, project, at, left }: { draft: string; project
         <MessageBox
           id={draft} label={`Message ${name}`} placeholder="Ask anything, or say what to make" project={project}
           left={left}
-          modes={{ normal: <AiSelect quiet label="Who you chat with" value={provider} onChange={setProvider} /> }}
+          modes={{ normal: <AiSelect quiet label="Who you chat with" accounts={full && aiFor(state, full)} value={provider} onChange={setProvider} /> }}
           onSend={(message) => begin(message, { project: project.id, provider, send, at })}
         />
       </Foot>
@@ -186,7 +191,7 @@ export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { c
     <>
       <Top
         title={chat.title} trail={[[chat.project, `/projects/${chat.projectId}`]]}
-        badge={<><Word tone={tone} live={chat.state === 'work'}>{status}</Word>{away && <span className="text-xs text-muted-foreground">{chat.state === 'done' || chat.state === 'stop' ? 'Was' : live ? 'Also' : ''} {live || chat.state === 'done' || chat.state === 'stop' ? 'open' : 'Open'} in {where}</span>}{chat.provider && <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><AiTile provider={chat.provider} />{name}</span>}</>}
+        badge={<><Word tone={tone} live={chat.state === 'work'}>{status}</Word>{away && <span className="text-xs text-muted-foreground">{chat.state === 'done' || chat.state === 'stop' ? 'Was' : live ? 'Also' : ''} {live || chat.state === 'done' || chat.state === 'stop' ? 'open' : 'Open'} in {where}</span>}{chat.provider && <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><AiTile provider={chat.provider} />{name}</span>}{chat.side && !chat.foreign && <span className="text-xs text-muted-foreground">{SPACE[chat.side].name} plan</span>}</>}
         actions={(
           <>
             {chat.task && <Quiet asChild><a href={`#/tasks/${chat.task.id}`}>Open task</a></Quiet>}
@@ -219,7 +224,7 @@ export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { c
       <MessageBox
         id={chat.id} label={`Message ${name}`} project={chat.projectId ? { id: chat.projectId, name: chat.project } : undefined}
         placeholder={chat.question ? `Type your own answer, or tell ${name} something else` : `Message ${name}`} modes={modes} start="normal"
-        hint={chat.state === 'open' && chat.foreign ? `Open in ${where} with an account that this side does not use, so sending from here carries on in a copy.`
+        hint={chat.state === 'open' && chat.foreign ? `Open in ${where} with an account that this project does not use, so sending from here carries on in a copy.`
             : (live || chat.state === 'open') && away && !chat.synced && !state.joinChats
           ? <>{live ? `Claude is working in ${where}. When it is done, you can carry on here in a copy.` : `Open in ${where}, so sending from here carries on in a copy.`} <a href="#/settings/computer" className="underline underline-offset-4 hover:text-foreground">Keep one chat instead</a></>
           : live ? `${away ? `Open in ${where}. ` : ''}${name} reads your message ${nextRead}.` : chat.state === 'open' ? (chat.synced ? `Open in ${where}. Your message goes into the same chat.` : `Open in ${where} since before you let Orkovo write there, so sending from here carries on in a copy. Reopen it there to keep one chat.`) : chat.state === 'stop' ? 'Stopped. Send a message to carry on.' : modes ? undefined : 'Send a message to carry on with this chat.'}

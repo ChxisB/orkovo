@@ -128,13 +128,91 @@ export function readContextFile(dir, wanted) {
 
 export const sessionsFolder = (dir, account) => path.join(claudeDir(account), 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'))
 
+// The copy keeps the time of what it is a copy of, so the newest one is still the one that was written to last.
+function copy(source, target) {
+  const { atimeMs, mtimeMs } = fs.statSync(source)
+  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 })
+  fs.copyFileSync(source, target)
+  fs.utimesSync(target, atimeMs / 1000, mtimeMs / 1000)
+}
+const chatIn = (account, dir, id) => path.join(sessionsFolder(dir, account), `${id}.jsonl`)
+// A chat is only ever added to. So one that is how another one begins has nothing that the other one lacks.
+function begins(part, whole) {
+  const start = fs.readFileSync(part)
+  return fs.readFileSync(whole).subarray(0, start.length).equals(start)
+}
+
 /** Claude Code only goes on with a chat that is in the folder of the account it runs with. So when a project changes accounts, its chat comes along. */
 export function bringChat(id, dir, account) {
-  const at = (from) => path.join(sessionsFolder(dir, from), `${id}.jsonl`)
-  const [newest] = claudeAccounts().map(at).filter((target) => fs.existsSync(target)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
-  if (!newest || newest === at(account)) return
-  fs.mkdirSync(path.dirname(at(account)), { recursive: true, mode: 0o700 })
-  fs.copyFileSync(newest, at(account))
+  const target = chatIn(account, dir, id)
+  const [newest] = claudeAccounts().map((from) => chatIn(from, dir, id)).filter((source) => fs.existsSync(source)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+  if (!newest || newest === target) return
+  // One that went on by itself here is kept beside it. Its name does not end in .jsonl, so it is not taken for a chat.
+  if (fs.existsSync(target) && !begins(target, newest)) {
+    let kept = `${target}.old`
+    for (let next = 2; fs.existsSync(kept); next++) kept = `${target}.${next}.old`
+    fs.renameSync(target, kept)
+  }
+  copy(newest, target)
+}
+
+/** Gives another account the chat too, as it is in `from`. One that went on by itself there is left alone. */
+export function passChat(id, dir, from, to) {
+  const [source, target] = [chatIn(from, dir, id), chatIn(to, dir, id)]
+  if (source === target || !fs.existsSync(source) || (fs.existsSync(target) && !begins(target, source))) return
+  copy(source, target)
+}
+
+// Claude keeps what it remembers of a folder by the Git repository that it is in, and for a worktree by the main checkout.
+function memoryRoot(dir) {
+  for (let at = dir; at !== path.dirname(at); at = path.dirname(at)) {
+    const dot = path.join(at, '.git')
+    const found = fs.statSync(dot, { throwIfNoEntry: false })
+    if (!found) continue
+    if (found.isDirectory()) return at
+    // In a worktree this is a file. It says where the worktree's part of the repository is, and that says where the rest is.
+    try {
+      const own = path.resolve(at, read(dot).match(/^gitdir: (.+)$/m)[1].trim())
+      const common = path.resolve(own, fs.readFileSync(path.join(own, 'commondir'), 'utf8').trim())
+      return path.basename(common) === '.git' ? path.dirname(common) : at
+    } catch {
+      return at // a submodule has a repository of its own
+    }
+  }
+  return dir
+}
+
+// MEMORY.md is the list of what is remembered. A line is told apart by the file it points to, so one that was worded anew
+// is not listed twice.
+const entry = (line) => line.match(/^\s*[-*] \[.*?\]\(([^)]+)\)/)?.[1] ?? line.trim()
+function addLines(source, target) {
+  const mine = read(target)
+  const known = new Set(mine.split('\n').map(entry))
+  const more = read(source).split('\n').filter((line) => line.trim() && !known.has(entry(line)))
+  if (more.length) fs.appendFileSync(target, `${mine && !mine.endsWith('\n') ? '\n' : ''}${more.join('\n')}\n`)
+}
+
+// Links are left out on both ends, so nothing outside these two folders is read or written.
+function merge(from, to) {
+  const at = (target) => fs.lstatSync(target, { throwIfNoEntry: false })
+  if (!at(from)?.isDirectory() || at(to)?.isDirectory() === false) return
+  fs.mkdirSync(to, { recursive: true, mode: 0o700 })
+  for (const found of list(from)) {
+    const [source, target] = [path.join(from, found.name), path.join(to, found.name)]
+    if (found.isDirectory()) merge(source, target)
+    if (!found.isFile()) continue
+    const mine = at(target)
+    if (mine && !mine.isFile()) continue
+    if (mine && found.name === 'MEMORY.md') addLines(source, target)
+    else if (!mine || fs.statSync(source).mtimeMs > mine.mtimeMs) copy(source, target)
+  }
+}
+
+/** Brings what the other accounts remember of a folder to this one. Of each file the newest stays, and nothing is deleted. */
+export function bringMemory(dir, account) {
+  const root = memoryRoot(dir)
+  const at = (from) => path.join(sessionsFolder(root, from), 'memory')
+  for (const from of claudeAccounts()) if (at(from) !== at(account)) merge(at(from), at(account))
 }
 
 function recentSessions(dir) {

@@ -1,15 +1,41 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { AiAbilities, AiAccounts } from '@/components/ai'
-import { Chip, Row, Rows, Section, Setting, Stepper } from '@/components/bits'
+import { Chip, Nothing, Row, Rows, Section, Setting, Stepper } from '@/components/bits'
 import { FactoryEditor } from '@/components/factory-editor'
+import { Page } from '@/components/page'
 import { SettingsPage } from '@/components/settings-tabs'
+import { SharedSettings } from '@/components/sides'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { request, useStore, type SpaceId } from '@/lib/api'
+import { otherSide, request, SIDES, useStore, type SpaceId } from '@/lib/api'
 import { AI, folderName, gigabytes, plural, SPACE } from '@/lib/format'
+
+/** In Combined: the folders on both sides, and the way to the settings of each side. */
+export function CombinedPage() {
+  const { here } = useStore()
+  return (
+    <Page title="Combined settings" className="max-w-[760px]" about="Each folder on both sides takes its settings from one side, and Claude works on it with one of your two plans. Running work finishes on the plan it started with. Orkovo never changes plans by itself.">
+      {here.map((project) => (
+        <Section key={project.id} title={project.name} about={<span className="font-mono text-xs wrap-anywhere">{project.path}</span>} action={<Button asChild variant="ghost" size="sm"><a href={`#/projects/${project.id}/factory`}>Project settings<span className="sr-only"> of {project.name}</span></a></Button>}>
+          <Rows><SharedSettings project={project} brief /></Rows>
+        </Section>
+      ))}
+      {!here.length && <Section aria-label="Folders on both sides"><Nothing>No folder is on both sides yet. <a className="underline underline-offset-4" href="#/add">Add one</a> as Both, or set a project to Both in its settings.</Nothing></Section>}
+      <Section title="Work and Personal settings" about="Everything else is set for one side at a time.">
+        <Rows>
+          {SIDES.map((side) => (
+            <Setting key={side} title={SPACE[side].name} about="AI accounts, factory, standards and design systems.">
+              <Button asChild variant="outline" size="sm"><a href={SPACE[side].settings}>Open<span className="sr-only"> {SPACE[side].name} settings</span></a></Button>
+            </Setting>
+          ))}
+        </Rows>
+      </Section>
+    </Page>
+  )
+}
 
 /** Work and Personal each have their own accounts and connections. */
 export const AccountsPage = ({ space }: { space: SpaceId }) => <SettingsPage part="" className="max-w-[760px]"><AiAccounts space={space} /><ClaudeCode space={space} /><Connections space={space} /><AiAbilities /></SettingsPage>
@@ -139,7 +165,7 @@ export function ComputerPage() {
 function Obsidian({ space }: { space: SpaceId }) {
   const { state, send } = useStore()
   const { obsidian } = state.spaces[space]
-  const theirs = state.spaces[space === 'work' ? 'personal' : 'work'].obsidian
+  const theirs = state.spaces[otherSide(space)].obsidian
   const [typing, setTyping] = useState(false)
   const save = (change: object) => send('PATCH', `/spaces/${space}/obsidian`, change)
   const connect = async (vault: string) => { if (vault && (await save({ vault, on: true }))) setTyping(false) }

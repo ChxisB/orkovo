@@ -107,6 +107,7 @@ export const LEVELS = ['none', 'look', 'change']
 // Who can do a step or a chat. A step that names nobody is done by the one that its side, Work or Personal, starts with.
 export const NAMES = { claude: 'Claude', openai: 'OpenAI', google: 'Google' }
 export const PROVIDERS = Object.keys(NAMES)
+export const SIDES = { work: 'Work', personal: 'Personal' }
 // What a task can be about. Each has steps of its own.
 export const WORKS = ['code', 'document', 'research', 'other']
 
@@ -186,6 +187,18 @@ export function getConfig() {
  */
 export const accountOf = (config, space, provider = 'claude') => (config.computer[provider] === space ? '' : space)
 export const accountsInUse = (config, provider) => SPACES.map((space) => accountOf(config, space, provider))
+
+// A project is on one side, `space`, whose settings it follows. With `both` it is on the other side too, and then `pays`
+// says whose Claude plan does its work. OpenAI and Google stay with the side of the settings.
+export const sidesOf = (project) => (project.both ? SPACES : [project.space])
+export const payerOf = (project) => (project?.both && project.pays) || project?.space
+export const accountFor = (config, project, provider = 'claude') => accountOf(config, provider === 'claude' ? payerOf(project) : project?.space, provider)
+
+/** What Orkovo notes about a chat, by its id. */
+export const know = (id, more) => {
+  const chats = load('chats', {})
+  save('chats', { ...chats, [id]: { ...chats[id], ...more } })
+}
 
 const shared = (a, b) => a.tags.filter((tag) => b.tags.includes(tag) && !a.tagsOff?.includes(tag) && !b.tagsOff?.includes(tag))
 // Between Work and Personal nothing is open until the person says so.

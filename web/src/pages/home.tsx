@@ -12,7 +12,7 @@ import { goingOf, nearlyFull, SPACE, statusOf, when, WORK, WORKS } from '@/lib/f
 import { peek } from '@/lib/peek'
 
 export default function HomePage() {
-  const { state, tasks, projects, projectName, send, space } = useStore()
+  const { state, tasks, projects, projectName, send, view } = useStore()
   useClock()
 
   if (!projects.length) return <Start />
@@ -33,7 +33,7 @@ export default function HomePage() {
     <Scroll className="max-w-[720px] gap-10 pt-[76px] pb-7">
       <div className="flex flex-col gap-5">
         <h1 className="text-center text-2xl font-semibold tracking-tight">What should we work on?</h1>
-        <NewTask key={space} />
+        <NewTask key={view} />
       </div>
 
       {needs.length > 0 ? <NeedsYou tasks={needs} /> : !look.length && (
@@ -120,11 +120,13 @@ function NewTask() {
 
 /** Nothing here yet. */
 export function Start({ title = 'Home' }: { title?: string }) {
-  const { state, space } = useStore()
+  const { state, view } = useStore()
+  const both = view === 'both'
+  const other = both ? ', or open a project and set it to Both' : `, or open a project of the other side and set it to ${SPACE[view].name} or Both`
   return (
     <Page title={title} className="max-w-[720px] pt-[76px]">
-      <h2 className="text-2xl font-semibold tracking-tight">No {space} projects yet</h2>
-      <p className="-mt-3 text-sm text-muted-foreground">Add a project folder here{state.projects.length ? `, or open a project of the other side and set it to ${SPACE[space].name}` : ', and your first task can start'}.</p>
+      <h2 className="text-2xl font-semibold tracking-tight">{both ? 'No folders on both sides yet' : `No ${view} projects yet`}</h2>
+      <p className="-mt-3 text-sm text-muted-foreground">{both ? 'Add a project folder as Both' : 'Add a project folder here'}{state.projects.length ? other : ', and your first task can start'}.</p>
       <div><Button asChild size="lg"><a href="#/add"><PlusIcon />Add a project</a></Button></div>
     </Page>
   )
