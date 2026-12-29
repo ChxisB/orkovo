@@ -456,7 +456,7 @@ window it starts closed.
 | --- | --- |
 | **Context** | The lines added and removed, the cost, the tokens read and written, and how many tokens the chat holds now |
 | **Plan used** | How much of your plan's limits is used, for 5 hours and for this week, what was used today, and how much of each was this chat |
-| **MCP** | The MCP servers it has, and whether each is connected |
+| **MCP** | The MCP servers that the chat used, and those you set up yourself, each with whether it is connected |
 | **TODOs** | The tasks of this chat, each with how many of its sub-tasks are done |
 
 - **The cost is an estimate**, not a bill: what the same tokens would cost at
@@ -471,6 +471,8 @@ window it starts closed.
 - **What is not known says so.** OpenAI and Google do not keep tokens or a cost,
   and Google keeps no changes either.
 - **A Normal chat** of Claude starts without MCP servers.
+- **Connectors of claude.ai and servers of plugins** show once the chat uses
+  them.
 
 In a chat, the TODOs are the tasks that were made from it, and the numbers count
 their work too. What a TODO asks pops up in the chat. On a task, they are the task

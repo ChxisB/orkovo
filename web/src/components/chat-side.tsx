@@ -75,7 +75,7 @@ export function ChatSide({ at, stamp, changes }: { at: string; stamp: string; ch
 
       <section aria-label="MCP servers">
         <SmallHead className="text-foreground">MCP</SmallHead>
-        {!data.servers?.length ? <p className="text-muted-foreground">{data.servers ? 'None so far.' : 'Quick chats start without MCP servers.'}</p> : (
+        {!data.servers?.length ? <p className="text-muted-foreground">{data.servers ? 'None used so far.' : 'Quick chats start without MCP servers.'}</p> : (
           <ul className="flex flex-col gap-1.5">
             {data.servers.map(({ name, status }) => {
               const [word, tone] = SERVER[status] ?? [status, 'plain']

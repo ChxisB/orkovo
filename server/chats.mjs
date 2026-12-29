@@ -21,6 +21,8 @@ const TREES = path.join(HOME, 'worktrees')
 const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}$/
 const PROGRAMS = { 'claude-vscode': 'VS Code', 'claude-desktop': 'the Claude app' }
 const STATES = { busy: 'work', shell: 'work', idle: 'open', waiting: 'ask' }
+// Where Claude Code says a server comes from, when the person or their project set it up. The rest come with plugins and claude.ai.
+const OWN_SERVERS = ['user', 'local', 'project']
 // What a chat in Normal mode runs with, so that an answer comes at once. It can read the project, and change nothing.
 const QUICK = { claude: { model: 'sonnet', effort: 'low', tools: 'Read,Grep,Glob', quick: true }, openai: { effort: 'low' }, google: { effort: 'low' } }
 // How long Claude stays for the next message of such a chat.
@@ -484,6 +486,9 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     }
     know(known)
     for (const name of used) if (!servers.has(name)) servers.set(name, { name, status: 'used' })
+    // Only what was used, and what the person set up. One that was still connecting at the start had connected by the time it was used.
+    const shown = [...servers].flatMap(([key, { name, status, source }]) =>
+      used.has(key) || OWN_SERVERS.includes(source) ? [{ name, status: used.has(key) && status === 'pending' ? 'used' : status }] : [])
 
     const tokens = others && !sum.answers ? null : sum
     const code = blind && !lines ? null : sum
@@ -493,7 +498,7 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       context: main?.provider === 'claude' && main.target ? (await numbersOf([main.target])).context : null,
       provider, account,
       // A Normal chat of Claude starts without any.
-      servers: quick && !servers.size ? null : [...servers.values()],
+      servers: quick && !shown.length ? null : shown,
       todos: [...new Set([...listed, ...tasks].map((task) => task.id))],
     }
   }

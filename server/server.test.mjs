@@ -4883,7 +4883,7 @@ test('the page gets the chat of a run and the pictures over the server, without 
   const env = { ...process.env, ORKOVO_HOME: home, ORKOVO_PORT: '47918', ORKOVO_NO_SCAN: '1', CLAUDE_CONFIG_DIR: claudeHome }
   // The server has its own database, so another process writes the task into it first.
   const id = IDS[3]
-  const task = { id: 't', projectId: 'p', kind: 'task', title: 'Build', status: 'done', createdAt: minute(0), updatedAt: minute(0), steps: [{ id: 'build', kind: 'build' }], runs: [{ id: 'r', step: 'build', status: 'done', sessionId: id, startedAt: minute(0), musts: [{ at: minute(1), command: 'npm test' }], servers: [{ name: 'jira', status: 'connected' }] }] }
+  const task = { id: 't', projectId: 'p', kind: 'task', title: 'Build', status: 'done', createdAt: minute(0), updatedAt: minute(0), steps: [{ id: 'build', kind: 'build' }], runs: [{ id: 'r', step: 'build', status: 'done', sessionId: id, startedAt: minute(0), musts: [{ at: minute(1), command: 'npm test' }], servers: [{ name: 'jira', status: 'connected', source: 'local' }] }] }
   const project = { id: 'p', name: 'Code', path: dir, space: 'work', tags: [], tagsOff: [], overrides: {}, links: {}, notes: '' }
   const fill = `const store = await import(${JSON.stringify(import.meta.resolve('./store.mjs'))})
 store.saveConfig({ ...store.getConfig(), projects: [${JSON.stringify(project)}] })
@@ -5665,13 +5665,19 @@ test('the MCP servers of a chat come from the start of Claude, and from the call
   const told = []
   const events = [{ type: 'system', subtype: 'init', session_id: 's', mcp_servers: [{ name: 'jira', status: 'connected', source: 'user' }] }]
   await runClaude({ cwd: folder(), prompt: 'x', schema: {}, permissionMode: 'dontAsk', env: { FAKE_EVENTS: JSON.stringify(events) }, onServers: (servers) => told.push(servers) }).done
-  assert.deepEqual(told, [[{ name: 'jira', status: 'connected' }]])
+  assert.deepEqual(told, [[{ name: 'jira', status: 'connected', source: 'user' }]])
 
   const { chats, calls, dir } = setupChats()
   const { id } = chats.start({ project: 'p', text: 'hi' })
-  calls[0].onServers([{ name: 'claude.ai Docs', status: 'connected' }, { name: 'broken', status: 'failed' }])
+  calls[0].onServers([
+    { name: 'claude.ai Docs', status: 'pending', source: 'claudeai' },
+    { name: 'broken', status: 'failed', source: 'user' },
+    { name: 'plugin:lint:lint', status: 'connected', source: 'plugin' },
+    { name: 'claude.ai Slack', status: 'needs-auth', source: 'claudeai' },
+    { name: 'old', status: 'connected' }, // saved before the source was kept
+  ])
   saveChat(dir, id, [me('hi'), uses('1', 'mcp__claude_ai_Docs__read', {}), uses('2', 'mcp__browser__look', {})])
-  assert.deepEqual((await chats.side(id)).servers, [{ name: 'claude.ai Docs', status: 'connected' }, { name: 'broken', status: 'failed' }, { name: 'browser', status: 'used' }])
+  assert.deepEqual((await chats.side(id)).servers, [{ name: 'claude.ai Docs', status: 'used' }, { name: 'broken', status: 'failed' }, { name: 'browser', status: 'used' }])
   // A chat from another program only has the calls.
   saveChat(dir, IDS[1], [me('Look'), uses('1', 'mcp__browser__look', {})])
   assert.deepEqual((await chats.side(IDS[1])).servers, [{ name: 'browser', status: 'used' }])
@@ -5687,7 +5693,7 @@ test('the sidebar counts the work of the tasks too, with their lines from Git an
   const dir = store.getConfig().projects[0].path
   engine.add({ projectId: 'p', title: 'Search', start: true })
   await settled()
-  calls[0].onServers([{ name: 'jira', status: 'connected' }])
+  calls[0].onServers([{ name: 'jira', status: 'connected', source: 'local' }])
   await calls[0].reply({ status: 'done', plan: '# Plan', subtasks: [] })
   engine.answer(task().id, waiting().id, CHOICE.build)
   await until(() => calls.length === 2)
