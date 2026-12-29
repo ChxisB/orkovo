@@ -1,14 +1,14 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowUpRightIcon, CheckIcon, LayersIcon, PlayIcon, PlusIcon, XIcon } from 'lucide-react'
+import { ArrowUpRightIcon, CheckIcon, LayersIcon, PlayIcon, PlusIcon, SquareIcon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import { AgentsAtOnce, Chip } from '@/components/bits'
+import { AgentsAtOnce, Chip, Quiet } from '@/components/bits'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { useStore, type Project, type Task } from '@/lib/api'
-import { planAgentsOf, SPACE, WORK } from '@/lib/format'
+import { planAgentsOf, questionsOf, SPACE, WORK } from '@/lib/format'
 import { peek } from '@/lib/peek'
 
 /** The names of the plans that these tasks are part of. */
@@ -64,6 +64,32 @@ export function useDismiss() {
   }
 }
 
+/** What matters now for the task, as buttons. */
+export function Main({ task }: { task: Task }) {
+  const { send } = useStore()
+  const [busy, setBusy] = useState(false)
+  const act = (what: string, body = {}) => send('POST', `/tasks/${task.id}/${what}`, body)
+  // A task that waits after your question is told to go on, as if you wrote it.
+  const paused = questionsOf(task).some((run) => run.question!.kind === 'pause')
+  const goOn = async () => {
+    setBusy(true)
+    await (paused ? act('comment', { text: 'Continue' }) : act('start'))
+    setBusy(false)
+  }
+  const good = async () => {
+    if (await act('checked', { on: true })) toast('Done. It moves out of your list.', { action: { label: 'Undo', onClick: () => act('checked', { on: false }) } })
+  }
+  return (
+    <>
+      {task.status === 'active' && <Quiet type="button" onClick={() => act('stop')}><SquareIcon />Stop</Quiet>}
+      {(paused || ['stopped', 'failed'].includes(task.status)) && <Button type="button" size="sm" disabled={busy} onClick={goOn}>Continue</Button>}
+      {task.status === 'upcoming' && <Button type="button" size="sm" onClick={() => act('start')}>Start now</Button>}
+      {task.status === 'dismissed' && <Button type="button" size="sm" onClick={() => act('restore')}>Bring back</Button>}
+      {task.status === 'done' && task.ready && <Button type="button" size="sm" onClick={good}>Looks good</Button>}
+    </>
+  )
+}
+
 const ALL = '*'
 /** Shows the tasks of one plan, lets that plan run by itself, and says how many agents it may have at work. */
 export function PlanBar({ project, tasks, value, onChange }: { project: Project; tasks: Task[]; value: string; onChange: (plan: string) => void }) {
@@ -78,7 +104,7 @@ export function PlanBar({ project, tasks, value, onChange }: { project: Project;
       <Select value={value || ALL} onValueChange={(plan) => onChange(plan === ALL ? '' : plan)}>
         <SelectTrigger aria-label="Plan" className="h-8 w-auto max-w-72 gap-1.5 text-[13px]"><LayersIcon aria-hidden className="text-muted-foreground" /><span className="min-w-0 flex-1 truncate text-left"><SelectValue /></span></SelectTrigger>
         <SelectContent>
-          <SelectItem value={ALL}>Every task</SelectItem>
+          <SelectItem value={ALL}>Choose a plan</SelectItem>
           {plans.map((plan) => <SelectItem key={plan} value={plan}>{plan}</SelectItem>)}
         </SelectContent>
       </Select>

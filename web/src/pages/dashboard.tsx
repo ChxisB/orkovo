@@ -60,9 +60,9 @@ export default function DashboardPage() {
       </Hero>
       <Figures items={[
         { label: 'Needs you', value: now.you, tone: 'amber', icon: HandIcon, href: '#/' },
-        { label: 'Working now', value: now.working, icon: LoaderIcon, href: '#/tasks' },
+        { label: 'Working now', value: now.working, icon: LoaderIcon, href: '#/chats' },
         { label: 'Ready to check', value: now.check, tone: 'green', icon: CircleCheckIcon, href: '#/' },
-        { label: 'Done in 7 days', value: reading ? <Skeleton className="h-9 w-12" /> : total?.week, icon: FlagIcon, href: '#/tasks', note:reading ? <Skeleton className="h-4 w-36 max-w-full" /> : total ? weekChange(total.perDay) : 'Could not be read' },
+        { label: 'Done in 7 days', value: reading ? <Skeleton className="h-9 w-12" /> : total?.week, icon: FlagIcon, href: '#/chats', note:reading ? <Skeleton className="h-4 w-36 max-w-full" /> : total ? weekChange(total.perDay) : 'Could not be read' },
       ]} />
       <section aria-labelledby="dashboard-projects" className="flex shrink-0 flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2 px-1">

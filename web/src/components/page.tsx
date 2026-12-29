@@ -41,7 +41,7 @@ export function Page({ title, about, trail, icon, badge, actions, className, chi
   return (
     <>
       <Bar title={title} trail={trail} badge={badge} actions={actions} />
-      <Scroll className={cn('max-w-[1120px] gap-5 pt-2 pb-8 has-[[data-fill]]:h-full has-[[data-fill]]:max-w-none has-[[data-fill]]:pb-3', className)}>
+      <Scroll className={cn('max-w-[1120px] gap-5 pt-2 pb-8', className)}>
         {(about || icon) && <div className="flex items-center gap-3 px-1 text-sm text-muted-foreground">{icon}<div className="min-w-0 flex-1">{about}</div></div>}
         {children}
       </Scroll>

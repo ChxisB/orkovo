@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState, useSyncExternalStore, type ReactNode } fro
 import { ChevronRightIcon, Columns2Icon, FileCodeIcon, Maximize2Icon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import type { ChatItem } from '@/lib/api'
 import { plural } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -164,6 +165,15 @@ export function CodeBox({ file, title, lines, nav, className, inline, cut }: { f
 const hasTwo = (lines: CodeLine[]) => new Set(lines.map(({ kind = 'same' }) => kind).filter((kind) => kind !== 'gap')).size > 1
 
 export type DiffFile = { path: string; added: number; removed: number; lines: CodeLine[]; /** Why there is nothing to show. */ note?: string }
+/** The changes of a whole chat, one time each file. */
+export function changesOf(items: ChatItem[]): DiffFile[] {
+  const files = new Map<string, DiffFile>()
+  for (const { file, lines, added, removed } of items.flatMap((item) => (item.kind === 'step' && item.change ? [item.change] : []))) {
+    const before = files.get(file)
+    files.set(file, { path: file, lines: before ? [...before.lines, { text: '', kind: 'gap' }, ...lines] : lines, added: (before?.added ?? 0) + added, removed: (before?.removed ?? 0) + removed })
+  }
+  return [...files.values()]
+}
 /** Every changed file, one below the other. The first ones are open. */
 export function Diff({ files }: { files: DiffFile[] }) {
   const split = useSplit()
@@ -184,7 +194,7 @@ function DiffPart({ file, split, start }: { file: DiffFile; split: boolean; star
   const [open, setOpen] = useState(start)
   return (
     <div className="border-t">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-[42px] w-full items-center gap-2 px-5 py-1.5 text-left text-[13px] outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset">
+      <button type="button" data-file={file.path} aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-[42px] w-full items-center gap-2 px-5 py-1.5 text-left text-[13px] outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset">
         <ChevronRightIcon aria-hidden className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
         <span className="min-w-0 flex-1 truncate font-mono" title={file.path}>{file.path}</span><Added {...file} />
       </button>

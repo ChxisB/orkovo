@@ -1,20 +1,14 @@
 import { useEffect, useState } from 'react'
-import { PlusIcon, SearchIcon } from 'lucide-react'
-import { SmallHead, useClock } from '@/components/bits'
-import { ChatRow, ChatStart, Conversation, daysAgo, useChats } from '@/components/chat'
+import { ListChecksIcon, PlusIcon, SearchIcon } from 'lucide-react'
+import { ChatStart, Conversation, useChats } from '@/components/chat'
 import { QuietTrigger } from '@/components/message-box'
 import { Bar, Page } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
+import { WorkList } from '@/components/work-list'
 import { useStore, type Chat } from '@/lib/api'
-
-function groupOf({ state, at }: Chat) {
-  if (state !== 'done') return 'Going on now'
-  const days = daysAgo(at)
-  return days < 1 ? 'Today' : days < 2 ? 'Yesterday' : days < 7 ? 'Last 7 days' : 'Older'
-}
 
 export default function ChatsPage({ id = '', projectId }: { id?: string; projectId?: string }) {
   const { state, setSpace } = useStore()
@@ -34,20 +28,19 @@ export default function ChatsPage({ id = '', projectId }: { id?: string; project
 }
 const TRAIL: [string, string][] = [['Chats', '/chats']]
 
-/** Every chat in your projects, wherever it was started, the newest first. */
+/** Every chat and task in your projects, wherever it was started. */
 function List({ chats }: { chats?: Chat[] }) {
-  const { projects, tag, space } = useStore()
+  const { projects, tasks, tag, space } = useStore()
   const [search, setSearch] = useState('')
-  useClock()
   const mine = chats?.filter((item) => projects.some((project) => project.id === item.projectId))
-  const words = search.trim().toLowerCase()
-  const shown = mine?.filter((item) => `${item.title} ${item.project}`.toLowerCase().includes(words))
   return (
-    <Page title="Chats" className="max-w-[720px]" actions={<Button asChild size="sm" variant="outline"><a href="#/chats/new"><PlusIcon />New chat</a></Button>}>
-      <div className="relative"><SearchIcon aria-hidden className="absolute top-3 left-3.5 size-4 text-muted-foreground" /><Input type="search" aria-label="Search chats" placeholder="Search chats and projects" value={search} onChange={(event) => setSearch(event.target.value)} className="h-10 rounded-xl pl-10" /></div>
-      {!mine && <Spinner aria-label="Loading" className="mx-auto mt-10 size-5" />}
-      {[...Map.groupBy(shown ?? [], groupOf)].map(([name, items]) => <section key={name} aria-label={name}><SmallHead>{name}</SmallHead><ul>{items.map((item) => <li key={item.id}><ChatRow chat={item} /></li>)}</ul></section>)}
-      {shown?.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">{mine?.length ? 'No chats have these words.' : `No chats in your ${tag || space} projects yet.`}</p>}
+    <Page
+      title="Chats" className="max-w-[720px]"
+      actions={<><Button asChild size="sm" variant="ghost"><a href="#/tasks/new"><ListChecksIcon />New task</a></Button><Button asChild size="sm" variant="outline"><a href="#/chats/new"><PlusIcon />New chat</a></Button></>}
+    >
+      <div className="relative"><SearchIcon aria-hidden className="absolute top-3 left-3.5 size-4 text-muted-foreground" /><Input type="search" aria-label="Search chats and tasks" placeholder="Search chats, tasks and projects" value={search} onChange={(event) => setSearch(event.target.value)} className="h-10 rounded-xl pl-10" /></div>
+      {!chats && <Spinner aria-label="Loading" className="mx-auto mt-4 size-5" />}
+      <WorkList chats={mine} tasks={tasks} search={search} none={`No chats or tasks in your ${tag || space} projects yet.`} />
     </Page>
   )
 }

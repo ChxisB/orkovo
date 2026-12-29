@@ -46,7 +46,7 @@ export type Project = {
   jira?: JiraLink; jiraSync: { busy?: boolean; at?: string; error?: string } | null
 }
 
-export type Question = { kind: 'claude' | 'plan' | 'ship' | 'problem' | 'permission' | 'pause' | 'other'; text: string; options: string[]; detail?: string; /** A pause that all of the task waits for. */ all?: boolean }
+export type Question = { kind: 'claude' | 'plan' | 'ship' | 'problem' | 'permission' | 'pause' | 'other'; text: string; options: string[]; detail?: string; /** One line that says what it is for. */ about?: string; /** The change to a file it wants to make. */ change?: { file: string; before: string; after: string }; /** A pause that all of the task waits for. */ all?: boolean }
 export type Run = {
   id: string; step: string; kind: string; round: number; title: string; /** It only answered. */ answered?: boolean; /** The sub-task of the plan that it does. */ part?: string; /** The agent that does it, if one does. */ by?: AgentName
   status: 'queued' | 'running' | 'waiting' | 'done' | 'stopped' | 'failed'
@@ -150,12 +150,34 @@ export function keepSame<T>(before: T[], next: T[]) {
   const known = new Map(before.map((item) => [JSON.stringify(item), item]))
   return next.map((item) => known.get(JSON.stringify(item)) ?? item)
 }
-export type ChatQuestion = { id: string; kind: string; text: string; about?: string; detail?: string; change?: { file: string; before: string; after: string }; options: { label: string; about?: string }[]; many?: boolean }
+export type ChatQuestion = { id: string; kind: string; text: string; about?: string; detail?: string; change?: { file: string; before: string; after: string }; options: { label: string; about?: string }[]; many?: boolean; /** The run of a task that asks, when this is the chat of one. */ run?: string }
 /** `text` is what Claude is writing now. `waiting` are messages it has not read, and never will when they are `lost`. */
 export type OpenChat = Chat & {
   version: string; from: number; items: ChatItem[]; doing: string; text: string; question: ChatQuestion | null
   waiting: { text: string; files?: string[]; documents?: ChatFile[]; pictures?: ChatPicture[]; lost?: boolean }[]; problem: string
+  /** The TODOs made from this chat. What they ask is asked here too. */ todos: string[]
 }
+
+/** An MCP server of a chat. `status` is what Claude Code said, such as `connected` or `failed`, or `used` when only calls of its tools are known. */
+export type McpServer = { name: string; status: string }
+/**
+ * What the sidebar shows beside a chat or a task: its own work, and that of its TODOs. Tokens and `cost` (US dollars) are null
+ * when nothing keeps them (OpenAI and Google), and the lines when nothing keeps those (Google). `context` is how many tokens
+ * the last answer held. `provider` and `account` say which plan limits in the state apply. `servers` is null for a Normal
+ * chat, which starts without MCP servers. `todos` are ids of tasks, whose checklists are in the state.
+ */
+export type Side = {
+  added: number | null; removed: number | null; cost: number | null; read: number | null; written: number | null; unpriced: number | null; context: number | null
+  provider: Provider; account: string; servers: McpServer[] | null; todos: string[]
+}
+/**
+ * What the work beside the sidebar used of the plan, in percent of each limit, by the limit's name. It is an estimate: this
+ * work's share of what the chats on this computer cost in the same time. `today` is in percent of the week, as no limit is
+ * for a day: `all` of the account and `own` of this work.
+ */
+export type PlanPart = { limits: Record<string, number>; today: { all: number; own: number } | null }
+/** The plan of a task and its mini tasks. `file` is the name of the file to open it with, and empty while there is no plan. */
+export type Todo = { title: string; plan: string; file: string; items: { title: string; details: string; state: Part['state']; file: string }[] }
 
 export type Schedule = { id: string; title: string; kind: 'remind' | 'task'; projectId: string; on: boolean; repeat: boolean; days?: number[]; time?: string; at?: string; next: string | null; last?: string | null }
 export type CloudSchedule = { id: string; title: string; days?: number[]; time?: string; next: string | null; on: boolean; account?: string }

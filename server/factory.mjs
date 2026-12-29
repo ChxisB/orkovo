@@ -13,18 +13,19 @@ import { agentsOf } from './agents.mjs'
 import { changedFiles, snapshot } from './changes.mjs'
 import { TOOL, artifactPath, artifactsFrom, linkArtifact, listArtifacts, remember } from './artifacts.mjs'
 import { notesFolder, savePlanNote } from './machine.mjs'
-import { describe } from './claude.mjs'
 import { ASKED, ASKS, CHECKED, TALK, askedFor, askedTasks, checkedText, cleanProblems, cleanResult, schemaFor, commentsText, promptFor, spotText, sums, talkText, toldText } from './prompts.mjs'
 import { dueInPlans } from './next.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
 import { createLive, liveDir } from './live.mjs'
 import { phonesHere, startFiles } from './phones.mjs'
-import { FILES } from './transcript.mjs'
+import { FILES, firstLine } from './transcript.mjs'
+import { ALWAYS, alwaysOf, permissionOf } from './asks.mjs'
+import { detailsOf, readTodo, removeTodo, tickTodo, todoPath, writeTodo } from './todos.mjs'
 
 export const CHOICE = {
   build: 'Build it', leave: 'Leave the changes as they are', carryOn: 'Carry on anyway', fix: 'Fix these',
-  allow: 'Allow', refuse: 'No', yes: 'Yes, do it', skip: 'No, skip it',
+  allow: 'Yes', refuse: 'No', yes: 'Yes, do it', skip: 'No, skip it',
   good: 'Looks good, go ahead', keep: 'Keep it in the project folder', continue: 'Continue', stop: 'Stop here, keep the plan',
 }
 const isCode = (task) => (task.work ?? 'code') === 'code'
@@ -199,6 +200,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   const store = (task) => {
     task.updatedAt = now()
     saveTask(task)
+    // The ticks in its plan.md follow the checklist.
+    if (task.subtasks?.length) tickTodo(task, checklistOf(task))
     changed()
   }
   const update = (taskId, edit) => {
@@ -225,20 +228,24 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     delete run.since
     run.status = status
   }
-  function ask(task, run, kind, text, options = []) {
+  function ask(task, run, kind, text, options = [], more) {
     rest(run, 'waiting')
-    run.question = { kind, text, options }
+    run.question = { kind, text, options, ...more }
     run.askedAt = now()
     popUp(task, run)
   }
+  // A permission is asked in the same words for every command, so where only one line is shown it says what it is about.
+  const inShort = ({ kind, text, about, change, detail }) => (kind === 'permission' ? [text, about || change?.file || firstLine(detail)].filter(Boolean).join(' ') : text)
   // One pop-up for each question, which names the task. One that comes back unchanged, as after a comment, has had its own.
   function popUp(task, run) {
-    const key = `${run.answers.length} ${run.question.text}`
+    const { text, detail, change } = run.question
+    // Two permission questions can be worded the same, and be about another command or file.
+    const key = [run.answers.length, text, detail, change?.file].filter((part) => part !== undefined).join(' ')
     if (run.popped === key) return
     run.popped = key
     const project = getConfig().projects.find((item) => item.id === task.projectId)
     const at = [project?.name, [stepOf(task, run.step)?.name, run.part].filter(Boolean).join(': ')].filter(Boolean).join(', ')
-    notify(task.title, `Your answer is needed. ${at}: ${run.question.text}`)
+    notify(task.title, `Your answer is needed. ${at}: ${inShort(run.question)}`)
   }
   function unask(run) {
     run.waited += since(run.askedAt)
@@ -264,10 +271,12 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const first = task.steps.find((item) => item.kind === 'build') === step
       if (!first) return [newRun(task, step, step.name, { details: step.about })]
       const list = task.subtasks?.length ? task.subtasks : [{ title: task.title, details: task.details }]
-      const runs = list.map((item) => {
+      const runs = list.map((item, at) => {
         const name = String(item.project ?? '').trim().toLowerCase()
         const other = name && name !== project.name.toLowerCase() && related.find((one) => one.name.toLowerCase() === name)
-        return newRun(task, step, item.title, { details: item.details, agent: item.agent ?? '', ...(task.subtasks?.length && { part: item.title }), ...(other && { projectId: other.id }) })
+        // What the person changed in the file of a mini task counts.
+        const details = task.subtasks?.length ? detailsOf(task.id, item, at) : item.details
+        return newRun(task, step, item.title, { details, agent: item.agent ?? '', ...(task.subtasks?.length && { part: item.title }), ...(other && { projectId: other.id }) })
       })
       // A subtask can only wait for one listed before it, so two can never wait for each other.
       runs.forEach((run, index) => {
@@ -822,6 +831,15 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     notify(task.kind === 'map' ? 'Map ready' : task.ready ? 'Ready to check' : task.answered && !kept ? 'Answered' : 'Task done', task.title)
   }
 
+  // The files of a new plan, for the person to read and change. The work goes on without them.
+  function writeFiles(task) {
+    try {
+      writeTodo(task, checklistOf(task), true)
+    } catch (error) {
+      console.error(now(), 'Could not write the files of the plan:', error.message)
+    }
+  }
+
   function writeNote({ spaces }, project, task) {
     const obsidian = project && spaces[project.space].obsidian
     if (!project || !obsidian.on || !obsidian.vault || !obsidian.savePlans || !task.plan) return
@@ -1117,7 +1135,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const said = open.length ? commentsText([...missed, ...open], step.kind, provider, taskId) : missed.length && toldText(missed, taskId)
       const tries = triesOut(task, step)
       const second = step.ask && { who: NAMES[step.ask], ask: (question) => askSecond(taskId, runId, provider, step.ask, cwd, question) }
-      if (tries || second) service = views.begin({ tries, second, taskId, runId, step: step.id, round: run.round, work: task.work, provider, who: NAMES[provider], projectId: project.id, servers: project.testServers, cwd, ask: (...question) => askPerson(...question) })
+      if (tries || second) service = views.begin({ tries, second, taskId, runId, step: step.id, round: run.round, work: task.work, provider, who: NAMES[provider], projectId: project.id, servers: project.testServers, cwd, ask: (text, detail) => askPerson({ text, detail }) })
       const prompt = run.next ? [run.next, said].filter(Boolean).join('\n\n') : promptFor(step.kind, {
         task, step, run, project, agents, profile: doer?.id ? { ...doer, skills } : undefined, diff, notes, artifacts, related, comments: comments(task).filter((item) => isFor(task, run, item)), provider,
         standards: standardsText(standardsFor(project)), design: design && designText(design),
@@ -1127,7 +1145,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       // Lines that name tasks only count when the person said something to this run. A comment can go to several runs, and
       // only the one whose answer is kept adds its tasks, so a run with one waits for that.
       entry.heard ||= open.length > 0 || run.answers.length > 0 || comments(task).some((item) => item.talk && item.tasks && item.step === step.id)
-      entry.adds = !open.length && run.answers.some(({ answer }) => !Object.values(CHOICE).includes(answer))
+      entry.adds = !open.length && run.answers.some(({ answer }) => !Object.values(CHOICE).includes(answer) && !answer.startsWith(ALWAYS))
       if (open.length) {
         entry.asked = true
         update(taskId, (item) => unread(item).forEach((one) => open.some((other) => other.id === one.id) && (one.seen = true)))
@@ -1149,17 +1167,13 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       }
       // One question at a time, even when Claude asks for several things at once.
       let asking = Promise.resolve()
-      const askPerson = (text, detail) => (asking = asking.then(() => new Promise((resolve) => {
+      // `always` is the option to not be asked again. Its rules stay here, and never go to the page.
+      const askPerson = ({ text, ...more }, always) => (asking = asking.then(() => new Promise((resolve) => {
         if (entry.stopped || entry.paused || entry.hold) return resolve(false)
-        update(taskId, (item) => {
-          const waiting = item.runs.find((one) => one.id === runId)
-          ask(item, waiting, 'permission', text, [CHOICE.allow, CHOICE.refuse])
-          waiting.question.detail = detail
-        })
-        entry.answer = resolve
+        update(taskId, (item) => ask(item, item.runs.find((one) => one.id === runId), 'permission', text, [CHOICE.allow, ...(always ? [always.label] : []), CHOICE.refuse], more))
+        Object.assign(entry, { answer: resolve, always })
       })))
-      // Shown whole, so the person says yes to what really runs and not to Claude's own description of it.
-      const onAsk = (request) => askPerson(`${NAMES[provider]} wants to do this: ${describe(request.tool_name, request.input)}`, request.tool_name === 'Bash' ? String(request.input.command) : JSON.stringify(request.input, null, 2))
+      const onAsk = (request) => askPerson(permissionOf(request, cwd, NAMES[provider]), alwaysOf(request))
       if (!claudes) update(taskId, (item) => (item.runs.find((one) => one.id === runId).chat = run.chat ??= randomUUID()))
       else if (run.next) bringChat(run.sessionId, cwd, account)
       const { done, stop, say } = runAI({
@@ -1193,6 +1207,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
           if (item && unread(item).length) soon(taskId)
         },
         onActivity: note,
+        // Orkovo's own one, for the live view, is not one of the person's.
+        onServers: (servers) => update(taskId, (item) => (item.runs.find((one) => one.id === runId).servers = servers.filter(({ name }) => name !== service?.name))),
         env: { ...(config.spaces[project.space].claudeAi && CLAUDE_AI), ...accountEnv(account) },
         // What Claude makes on claude.ai goes to this task and its project at once.
         onToolResult: (answer, input, name) => {
@@ -1325,6 +1341,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         task.plan = plan ?? summary
         task.subtasks = piecesOf(subtasks)
         task.listRound = task.round
+        // Before the OK, so the mini tasks can be changed first.
+        writeFiles(task)
         const project = projectOf(config, task)
         // The first one is what "continue" chooses.
         if (task.approve || factoryFor(config, project).approvePlan) return ask(task, run, 'plan', PLANNED[task.work ?? 'code'], [isCode(task) ? CHOICE.build : CHOICE.good, CHOICE.stop])
@@ -1450,10 +1468,12 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       tick()
     },
 
-    answer(taskId, runId, input) {
+    // `askedAt` is when the question that the page shows was asked. A page that has not caught up must not answer the next one.
+    answer(taskId, runId, input, askedAt) {
       const text = String(input ?? '').trim().slice(0, 10_000)
       if (!text) throw new Error('Choose an answer or write your own.')
       const pausing = getTask(taskId)?.runs.find((item) => item.id === runId)
+      if (askedAt && pausing?.askedAt !== askedAt) throw new Error('That question has already been answered.')
       if (pausing?.question?.kind === 'pause') {
         // Anything but "continue" is a comment like any other: it is answered first.
         if (!CONTINUE.test(text)) return addComment(taskId, text, '', undefined, pausing.question.all ? undefined : pausing.part)
@@ -1464,12 +1484,13 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         return tick()
       }
       const config = getConfig()
-      const reply = live.get(runId)?.answer
+      const entry = live.get(runId)
+      const reply = entry?.answer
       update(taskId, (task) => {
         const run = task.runs.find((item) => item.id === runId)
         if (run?.status !== 'waiting') throw new Error('That question has already been answered.')
         const { kind, text: asked } = run.question
-        run.answers.push({ question: asked, answer: text, at: now() })
+        run.answers.push({ question: inShort(run.question), answer: text, at: now() })
         unask(run)
         const again = (next) => Object.assign(run, { status: 'queued', next })
         if (kind === 'permission') begin(run)
@@ -1495,10 +1516,13 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         }
       })
       if (reply) {
-        delete live.get(runId).answer
-        reply(text === CHOICE.allow)
-        // From the Chats page the person can also say what to do instead.
-        if (![CHOICE.allow, CHOICE.refuse].includes(text)) engine.say(runId, text)
+        // The rules are the ones that Claude suggested for this question. The page only sends the words back.
+        const always = entry.always?.label === text ? entry.always.answer : undefined
+        delete entry.answer
+        delete entry.always
+        reply(always ?? text === CHOICE.allow)
+        // Other words are a no, and say what to do instead.
+        if (!always && ![CHOICE.allow, CHOICE.refuse].includes(text)) engine.say(runId, text)
       }
       tick()
     },
@@ -1613,6 +1637,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     remove(taskId) {
       engine.stop(taskId)
       removeTask(taskId)
+      removeTodo(taskId)
       views.forget(taskId)
       changed()
       tick()
@@ -1623,6 +1648,16 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const project = projectOf(getConfig(), task)
       if (task.status === 'done' || !project || !task.base) return null
       return changedFiles(task.worktree?.path ?? project.path, task.base)
+    },
+
+    /** The plan of a task and its mini tasks, with how far each one is. */
+    todo(taskId) {
+      const task = mustFind(taskId)
+      return readTodo(task, checklistOf(task))
+    },
+    todoFile(taskId, name) {
+      const task = mustFind(taskId)
+      return todoPath(task, checklistOf(task), name)
     },
 
     /** Where a file that a task made is on this computer. Its name came from an AI, so it has to be inside the folder of the task. */

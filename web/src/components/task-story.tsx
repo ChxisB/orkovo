@@ -7,13 +7,12 @@ import { Fold, LineRow, Quiet, Word } from '@/components/bits'
 import { Added, canAnswer, madeAt, Place, reading } from '@/components/comments'
 import { Said, type AiItem } from '@/components/lines'
 import { Markdown } from '@/components/markdown'
-import { QuestionCard } from '@/components/question'
 import { Did, FilesRow, keepPlace, Mine, NowLine, Trouble, Who } from '@/components/story'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useViewer } from '@/components/viewer'
 import { keepSame, MOST_ASKS, request, useStore, type Ask, type ChangedFile, type ChatPicture, type Comment, type FullTask, type Provider, type Result, type Run, type Task } from '@/lib/api'
-import { aiName, aiOf, busyRuns, clock, doerOf, duration, limitOf, plural, questionsOf, sentBack, statusOf, stepName, workedMs } from '@/lib/format'
+import { aiName, aiOf, busyRuns, clock, doerOf, duration, limitOf, plural, sentBack, statusOf, stepName, workedMs } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { written } from '@/lib/written'
 
@@ -211,7 +210,7 @@ function Lines({ task, run }: { task: Task; run: Run }) {
 }
 
 /** What happens at this moment, and what it waits for. */
-export function Now({ task, files, onPlan, onFiles, onDocument }: { task: Task; files: ChangedFile[]; onPlan?: () => void; onFiles: () => void; onDocument?: () => void }) {
+export function Now({ task, files, onFiles, onDocument }: { task: Task; files: ChangedFile[]; onFiles: () => void; onDocument?: () => void }) {
   const { send } = useStore()
   const busy = busyRuns(task)
   const limit = limitOf(task)
@@ -219,12 +218,6 @@ export function Now({ task, files, onPlan, onFiles, onDocument }: { task: Task; 
   return (
     <>
       <Work files={files} onFiles={onFiles} onDocument={onDocument} />
-      {questionsOf(task).map((run) => (
-        <div key={run.id + run.askedAt} id={run.question!.kind === 'ship' ? 'question' : undefined} className="flex flex-col gap-2">
-          {run.question!.kind === 'plan' && onPlan && <Quiet className="self-start" onClick={onPlan}>Read the plan<ChevronRightIcon /></Quiet>}
-          <QuestionCard task={task} run={run} />
-        </div>
-      ))}
       {busy.map((run) => <NowLine key={run.id}>{!run.childId && <By who={doerOf(task, run)} className="mr-2 font-medium text-foreground" />}{again && run === busy[0] && `Fixing what ${again.name} found. `}{busy.length > 1 && run.title && `${run.title}: `}{run.asks?.some((ask) => !ask.endedAt) ? `${aiOf(task, run.step)} waits for the answer, then carries on` : run.activity || 'Starting'}</NowLine>)}
       {limit && <NowLine live={false}><span className="flex flex-wrap items-center gap-1">Waiting for your {aiOf(task, task.step)} plan. Carries on by itself at {clock(limit)}.<Quiet onClick={() => send('POST', `/tasks/${task.id}/start`, {})}>Try now</Quiet></span></NowLine>}
       {task.heldBy && <NowLine live={false}>Waiting its turn. This task works in the same folder as “{task.heldBy}”, so it starts when that one is done. Turn on worktrees to let them run side by side.</NowLine>}
@@ -285,7 +278,6 @@ export function Outcome({ task, full, files, onFiles, onDocument, onShow, onFini
   const { send } = useStore()
   const last = task.runs.findLast((run) => run.summary && !run.found)
   const out: Result = task.result ?? { title: task.title, text: '', before: [], same: '', checks: [], asked: [] }
-  const questions = questionsOf(task)
   const steps = new Set(task.runs.filter((run) => run.startedAt).map((run) => `${run.step} ${run.round}`)).size
   // What was said about the finished work stays in view, under it. The rest is part of how it was made.
   const made = madeAt(task)
@@ -334,7 +326,6 @@ export function Outcome({ task, full, files, onFiles, onDocument, onShow, onFini
           </ul>
         </section>
       )}
-      {questions.map((run) => <div key={run.id + run.askedAt} id="question"><QuestionCard task={task} run={run} /></div>)}
       <section>
         {(files.length > 0 || onDocument) && (
           <LineRow><button type="button" onClick={onDocument ?? onFiles} className="flex-1 text-left font-medium outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-3 focus-visible:after:ring-ring/50">{onDocument ? 'Read the document' : plural(files.length, 'changed file')}</button><ChevronRightIcon aria-hidden className="size-4 text-muted-foreground" /></LineRow>
