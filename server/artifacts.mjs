@@ -179,7 +179,10 @@ export function remember(found) {
     if (item.made && !known?.made) linkArtifact(project ?? projectAt(folder), item.url)
     if (html) savePage(item.slug, html)
     // Keep the folder it was first made in. A later list from another folder says nothing about where it belongs.
-    saved.items[item.slug] = { title: 'Untitled', ...known, ...item, folder: known?.folder ?? (item.mine === undefined ? folder : undefined) }
+    // A chat can be saved in two accounts, so which file it was read from does not say whose the artifact is. A list from
+    // claude.ai does.
+    const account = item.mine === undefined ? (known?.account ?? item.account) : item.account
+    saved.items[item.slug] = { title: 'Untitled', ...known, ...item, ...(account !== undefined && { account }), folder: known?.folder ?? (item.mine === undefined ? folder : undefined) }
   }
   saved.scannedAt = new Date().toISOString()
   save('artifacts', saved)

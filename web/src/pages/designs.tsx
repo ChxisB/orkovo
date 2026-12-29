@@ -270,7 +270,7 @@ export function ImportDesignPage() {
                 <Label htmlFor="project" className="text-foreground">Used by</Label>
                 <Select value={project || NO_PROJECT} onValueChange={(next) => setProject(next === NO_PROJECT ? '' : next)}>
                   <SelectTrigger id="project" className="w-44 bg-background text-foreground"><SelectValue /></SelectTrigger>
-                  <SelectContent><SelectItem value={NO_PROJECT}>{NO_PROJECT}</SelectItem>{here.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent>
+                  <SelectContent><SelectItem value={NO_PROJECT}>{NO_PROJECT}</SelectItem>{here.filter((item) => item.space === space).map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent>
                 </Select>
                 <Button type="submit" disabled={open || saving || reading.length > 0}>Save design system</Button>
               </form>

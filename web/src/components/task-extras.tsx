@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { useStore, type Project, type Task } from '@/lib/api'
+import { otherSide, useStore, type Project, type Task } from '@/lib/api'
 import { planAgentsOf, questionsOf, SPACE, WORK } from '@/lib/format'
 import { peek } from '@/lib/peek'
 
@@ -122,11 +122,13 @@ export function PlanBar({ project, tasks, value, onChange }: { project: Project;
 
 /** A task that waits: may it start? In the corner, so you can go on with what you do. */
 export function AskToStart({ path }: { path: string }) {
-  const { state, space, send, projectName } = useStore()
+  const { state, space, here, send, projectName } = useStore()
   const dismiss = useDismiss()
   const [busy, setBusy] = useState('')
-  const task = state.tasks.find((item) => item.id === state.spaces[space].asking && item.status === 'upcoming')
+  // Each side asks about one task of its own. Either one counts when its project is in this view.
+  const task = [space, otherSide(space)].map((side) => state.tasks.find((item) => item.id === state.spaces[side].asking && item.status === 'upcoming')).find((item) => item && here.some((project) => project.id === item.projectId))
   if (!task || busy === task.id || path.startsWith(`/tasks/${task.id}`)) return null
+  const asks = here.find((project) => project.id === task.projectId)!.space
   const answer = async (act: () => Promise<unknown>) => { setBusy(task.id); await act(); setBusy('') }
   return (
     <section aria-label="Can I start this task?" className="fixed right-4 bottom-4 z-40 flex w-[352px] flex-col gap-3 rounded-2xl border bg-popover p-4 text-popover-foreground shadow-lg">
@@ -143,7 +145,7 @@ export function AskToStart({ path }: { path: string }) {
         <Button size="sm" variant="outline" title="Ask again in an hour or so" onClick={() => answer(() => send('POST', `/tasks/${task.id}/later`, {}))}>Not now</Button>
         <Button size="sm" variant="ghost" onClick={() => answer(() => dismiss(task))}>No longer needed</Button>
       </div>
-      <a href={`${SPACE[space].settings}/factory`} className="text-xs text-muted-foreground underline-offset-4 hover:underline">Stop asking me this</a>
+      <a href={`${SPACE[asks].settings}/factory`} className="text-xs text-muted-foreground underline-offset-4 hover:underline">Stop asking me this</a>
     </section>
   )
 }

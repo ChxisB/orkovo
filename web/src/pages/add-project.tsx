@@ -1,19 +1,23 @@
-import { useState } from 'react'
-import { CheckIcon, CircleCheckIcon, PlusIcon, SearchIcon } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { CheckIcon, CircleCheckIcon, LayersIcon, PlusIcon, SearchIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Chip, Choice, Label, Nothing, Pick, Row, Rows, Section } from '@/components/bits'
 import { FolderPick } from '@/components/folder-pick'
 import { Page } from '@/components/page'
+import { ConfirmShare } from '@/components/sides'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { useRead, useStore, type Context, type Project, type SpaceId } from '@/lib/api'
+import { go, otherSide, payerOf, SIDES, useRead, useStore, viewsOf, type Context, type Project, type SpaceId, type View } from '@/lib/api'
 import { aiName, folderName, plural, SPACE } from '@/lib/format'
 
 export default function AddProjectPage() {
-  const { state, space: here, setSpace: goTo, tags, send } = useStore()
-  // Until you choose here, it follows the side you are on.
-  const [picked, setSpace] = useState<SpaceId>()
-  const space = picked ?? here
+  const { state, view, space: here, setView, tags, send } = useStore()
+  // Until you choose here, it follows the view you are in.
+  const [picked, setPicked] = useState<View>()
+  const where = picked ?? view
+  const both = where === 'both'
+  /** With Both: whose settings it follows. */
+  const [from, setFrom] = useState<SpaceId>()
   const { data: folders } = useRead<{ path: string; name: string }[]>('/folders', state.projects.length)
   const [search, setSearch] = useState('')
   const [chosen, setChosen] = useState<{ path: string; context: Context }>()
@@ -28,10 +32,18 @@ export default function AddProjectPage() {
   }
   const start = () => { setChosen(undefined); setAdded(undefined); setMine([]) }
   const shown = folders?.filter((folder) => folder.path.toLowerCase().includes(search.trim().toLowerCase()))
-  const joins = mine.map((tag) => ({ tag, names: state.projects.filter((project) => project.id !== added?.id && project.space === space && project.tags.includes(tag)).map((project) => project.name) })).filter(({ names }) => names.length)
+  // A folder that is a project already keeps its settings where they are.
+  const there = chosen && state.projects.find((project) => project.path === chosen.path)
+  const space = added?.space ?? (where === 'both' ? (there?.space ?? from ?? here) : where)
+  const joins = mine.map((tag) => ({ tag, names: state.projects.filter((project) => project.id !== (added ?? there)?.id && project.space === space && project.tags.includes(tag)).map((project) => project.name) })).filter(({ names }) => names.length)
   const { name: side, settings } = SPACE[space]
-  const { ai, provider, relatedStart } = state.spaces[space]
+  const { provider, relatedStart } = state.spaces[space]
+  // Claude of a folder on both sides is that of whoever pays, which starts as the side of the settings.
+  const pays = added ? payerOf(added) : there ? payerOf(there) : space
+  const account = state.spaces[provider === 'claude' ? pays : space].ai[provider].email || `the account of your ${SPACE[provider === 'claude' ? pays : space].name} settings`
   const and = new Intl.ListFormat('en-GB')
+  // Projects that are not here, so that they can be added to this side too.
+  const rest = state.projects.filter((project) => !project.both && !viewsOf(project).includes(view))
 
   return (
     <Page title="Add a project" about="Choose its folder. Orkovo reads the rest from there." className="max-w-[720px]">
@@ -41,9 +53,15 @@ export default function AddProjectPage() {
             <div className="flex items-center gap-3.5"><span className="min-w-0 flex-1"><span className="block text-base font-medium wrap-anywhere">{folderName(chosen.path)}</span><span className="block font-mono text-[13px] text-muted-foreground wrap-anywhere">{chosen.path}</span></span>{!added && <Button variant="ghost" size="sm" onClick={start}>Change</Button>}</div>
             <div className="flex flex-col gap-2"><Label>Found in this folder</Label><Found context={chosen.context} /></div>
             <div className="flex flex-col gap-2">
-              <Label>Work or Personal</Label>
-              {added ? <p>{side}</p> : <Choice label="Work or Personal" value={space} onChange={setSpace} options={(Object.keys(SPACE) as SpaceId[]).map((id) => { const { name, icon: Icon } = SPACE[id]; return [id, <><Icon />{name}</>] })} />}
-              <p className="text-[13px] text-muted-foreground">{aiName(provider)} works on it with {ai[provider].email || `the account of your ${side} settings`}, and your <a className="underline underline-offset-4" href={settings}>{side} settings</a> and standards count for it. You can change any step for this project later.</p>
+              <Label>Work, Personal or Both</Label>
+              {added ? <p>{added.both ? 'Both' : side}</p> : <Choice label="Work, Personal or Both" value={where} onChange={setPicked} options={[...SIDES.map((id): [View, ReactNode] => { const { name, icon: Icon } = SPACE[id]; return [id, <><Icon />{name}</>] }), ['both', <><LayersIcon />Both</>]]} />}
+              {both && (
+                <div className="mt-1 flex flex-col gap-2">
+                  <Label>Settings from</Label>
+                  {added || there ? <p>{side}</p> : <Choice label="Settings from" value={space} onChange={setFrom} options={SIDES.map((id) => [id, SPACE[id].name])} />}
+                </div>
+              )}
+              <p className="text-[13px] text-muted-foreground">{both && 'It shows in Work, Personal and Combined. '}{aiName(provider)} works on it with {account}, and your <a className="underline underline-offset-4" href={settings}>{side} settings</a> and standards count for it. {both ? 'Its chats, and what Claude remembers about it, can go to both Claude accounts. In its settings you can choose the other Claude plan.' : 'You can change any step for this project later.'}</p>
             </div>
             <div className="flex flex-col gap-2">
               <Label>Tags</Label>
@@ -61,7 +79,7 @@ export default function AddProjectPage() {
           <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-muted/55 px-5 py-3.5">
             {added ? (
               <><span role="status" className="flex flex-1 items-center gap-2"><CircleCheckIcon aria-hidden className="size-4 text-tone-green-fg" />Added.</span><Button variant="outline" onClick={start}>Add another</Button><Button asChild><a href={`#/projects/${added.id}/context`}>Open project</a></Button></>
-            ) : <Button onClick={async () => { const project = await send<Project>('POST', '/projects', { path: chosen.path, tags: mine, space }); setAdded(project); if (project) goTo(space) }}>Add project</Button>}
+            ) : <Button onClick={async () => { const project = await send<Project>('POST', '/projects', { path: chosen.path, tags: mine, space, ...(both && { both }) }); setAdded(project); if (project) setView(where) }}>Add project</Button>}
           </div>
         </Section>
       ) : (
@@ -74,6 +92,18 @@ export default function AddProjectPage() {
               </Rows>
             ) : <Nothing>{!shown ? 'Looking for folders' : folders?.length ? 'No folder with that name.' : 'No other folders where you use Claude.'}</Nothing>}
           </Section>
+          {rest.length > 0 && (
+            <Section title={view === 'both' ? 'On one side only' : `Projects on ${SPACE[otherSide(view)].name}`} about="Use one of these on both sides.">
+              <Rows className="max-h-[320px] overflow-y-auto">
+                {rest.map((project) => (
+                  <Row key={project.id} className="py-2.5">
+                    <span className="min-w-0 flex-1"><span className="block truncate font-medium">{project.name}</span><span className="block truncate font-mono text-xs text-muted-foreground">{project.path}</span></span>
+                    <ConfirmShare name={project.name} onYes={async () => { if (await send('PATCH', `/projects/${project.id}`, { both: true })) go(`/projects/${project.id}`) }}><Button variant="ghost" size="sm" aria-label={`Use ${project.name} on both sides`}>Use on both sides</Button></ConfirmShare>
+                  </Row>
+                ))}
+              </Rows>
+            </Section>
+          )}
         </>
       )}
     </Page>

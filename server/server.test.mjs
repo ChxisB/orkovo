@@ -3747,6 +3747,319 @@ test('a chat goes on with the account of its side, also one that began with anot
   fs.rmSync(work, { recursive: true })
 })
 
+// ---- a folder on both sides -------------------------------------------------
+// Work has the sign-in of this computer, and Personal a folder of its own.
+const PERSONAL = path.join(HOME, 'accounts', 'personal')
+const inAccount = (account, dir) => path.join(account || process.env.CLAUDE_CONFIG_DIR, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'))
+const chatIn = (account, dir, id) => path.join(inAccount(account, dir), `${id}.jsonl`)
+const textOf = (target) => fs.readFileSync(target, 'utf8')
+const modified = (target, minutesAgo) => fs.utimesSync(target, new Date(), new Date(Date.now() - minutesAgo * 60_000))
+// Puts the project of setup() on both sides, or changes whose Claude plan does its work, as the page does.
+function onBothSides(t, pays = 'work') {
+  const config = store.getConfig()
+  Object.assign(config.projects[0], { both: true, pays })
+  store.saveConfig(config)
+  t.after(() => fs.rmSync(PERSONAL, { recursive: true, force: true }))
+}
+const limitIn = (minutes) => new Date(Date.now() + minutes * 60_000).toISOString()
+
+test('a project on both sides runs with the plan the person chose, and keeps the settings of its side', async (t) => {
+  const before = store.load('config', null)
+  t.after(() => store.save('config', { ...before, projects: [] }))
+  const { engine, calls } = setup({ approvePlan: false, steps: [step('build')] })
+  onBothSides(t, 'personal')
+  const config = store.getConfig()
+  Object.assign(config.spaces.work, { claudeAi: false })
+  config.spaces.work.factory.permissions = 'acceptEdits'
+  config.spaces.personal.factory.permissions = 'manual'
+  store.saveConfig(config)
+  engine.add({ projectId: 'p', title: 'T', start: true })
+  await settled()
+  assert.equal(calls[0].env.CLAUDE_CONFIG_DIR, PERSONAL)
+  assert.equal(calls[0].permissionMode, 'acceptEdits', 'the factory is that of Work')
+  // claude.ai is about the account, so Personal decides it.
+  assert.deepEqual(Object.keys(CLAUDE_AI).filter((name) => name in calls[0].env), Object.keys(CLAUDE_AI))
+  engine.stopAll()
+
+  const other = setup({ approvePlan: false, steps: [step('build', { provider: 'openai' })] })
+  onBothSides(t, 'personal')
+  other.engine.add({ projectId: 'p', title: 'T', start: true })
+  await settled()
+  assert.equal(other.calls[0].account, '', 'OpenAI keeps the account of Work')
+  other.engine.stopAll()
+})
+
+test('a task that waits for a plan carries on with the other one once the person chooses it', async (t) => {
+  store.save('resting', {})
+  t.after(() => store.save('resting', {}))
+  const { engine, calls, task, told } = setup({ approvePlan: false, steps: [step('build')] }, { plans: [] })
+  onBothSides(t)
+  engine.add({ projectId: 'p', title: 'T', start: true })
+  await settled()
+  const { cwd } = calls[0]
+  saveChat(cwd, 's', [me('Build it')])
+  await calls[0].fail('You have hit your limit', limitIn(60))
+  assert.equal(told.at(-1), 'Your Work Claude plan has run out for now')
+  assert.equal(calls.length, 1, 'it does not switch by itself')
+  fs.rmSync(PERSONAL, { recursive: true, force: true })
+  onBothSides(t, 'personal')
+  engine.tick()
+  await settled()
+  assert.deepEqual([calls[1].resume, calls[1].env.CLAUDE_CONFIG_DIR, task().runs[0].limit], ['s', PERSONAL, undefined])
+  assert.equal(textOf(chatIn(PERSONAL, cwd, 's')), textOf(chatIn('', cwd, 's')), 'its chat came along')
+  await calls[1].reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+})
+
+test('a plan that ran out is the one the run started with, also when the person chose the other one meanwhile', async (t) => {
+  store.save('resting', {})
+  t.after(() => store.save('resting', {}))
+  const { engine, calls, told } = setup({ approvePlan: false, steps: [step('build')] }, { plans: [] })
+  onBothSides(t)
+  engine.add({ projectId: 'p', title: 'T', start: true })
+  await settled()
+  onBothSides(t, 'personal')
+  engine.tick()
+  await calls[0].fail('You have hit your limit', limitIn(60))
+  assert.deepEqual(Object.keys(store.load('resting')), ['claude:'], 'Work’s, not Personal’s')
+  assert.equal(told.at(-1), 'Your Work Claude plan has run out for now')
+  await until(() => calls.length === 2)
+  assert.equal(calls[1].env.CLAUDE_CONFIG_DIR, PERSONAL, 'so it carries on at once')
+  engine.stopAll()
+})
+
+test('each side gets the chat after a run, and a copy that went on by itself is not lost', async (t) => {
+  const { engine, calls, task, waiting } = setup({ approvePlan: false, steps: [step('build')] })
+  onBothSides(t)
+  engine.add({ projectId: 'p', title: 'T', start: true })
+  await settled()
+  const { cwd } = calls[0]
+  const [work, personal] = [chatIn('', cwd, 's'), chatIn(PERSONAL, cwd, 's')]
+  saveChat(cwd, 's', [me('Build it')])
+  await calls[0].reply({ status: 'question', question: 'Red?', options: [] })
+  assert.equal(textOf(personal), textOf(work))
+  assert.ok(fs.statSync(personal).mtimeMs <= fs.statSync(work).mtimeMs, 'and it is not taken for the newer one')
+
+  // The answer to a comment is a turn too.
+  append(work, me('What was asked'))
+  engine.comment(task().id, { text: 'Why red?' })
+  await until(() => calls.length === 2)
+  append(work, claude('It was asked for.'))
+  await calls[1].reply({ summary: 'It was asked for.', next: 'wait' })
+  assert.equal(textOf(personal), textOf(work), 'one that is how the other began is written over')
+
+  append(work, me('In a terminal'))
+  append(personal, me('In VS Code'))
+  modified(personal, 5)
+  engine.answer(task().id, waiting().id, 'Yes')
+  await until(() => calls.length === 3)
+  await calls[2].reply({ status: 'question', question: 'Blue?', options: [] })
+  assert.match(textOf(personal), /In VS Code/, 'after a run, one that went on by itself is left alone')
+  assert.doesNotMatch(textOf(personal), /In a terminal/)
+
+  modified(work, 0)
+  onBothSides(t, 'personal')
+  engine.answer(task().id, waiting().id, 'Yes')
+  await until(() => calls.length === 4)
+  assert.equal(textOf(personal), textOf(work), 'before a run, the newest one comes along')
+  assert.match(textOf(`${personal}.old`), /In VS Code/, 'and what it takes the place of is kept')
+
+  // A second time, the first one that was kept stays.
+  append(work, me('Work again'))
+  append(personal, me('Personal again'))
+  modified(personal, 5)
+  await calls[3].reply({ status: 'question', question: 'Green?', options: [] })
+  onBothSides(t, 'work')
+  append(personal, me('And newest'))
+  engine.answer(task().id, waiting().id, 'Yes')
+  await until(() => calls.length === 5)
+  assert.match(textOf(`${work}.old`), /Work again/)
+  assert.match(textOf(work), /And newest/)
+  assert.match(textOf(`${personal}.old`), /In VS Code/)
+  await calls[4].reply({ status: 'done' })
+})
+
+test('a project on both sides has one memory, and nothing of it is deleted', async (t) => {
+  const { engine, calls } = setup({ approvePlan: false, worktrees: true, steps: [step('build')] }, { repo: true })
+  onBothSides(t)
+  // In full, as Git names it for a worktree. Windows can give the temp folder by its short name.
+  const dir = fs.realpathSync.native(store.getConfig().projects[0].path)
+  const [work, personal] = ['', PERSONAL].map((account) => path.join(inAccount(account, dir), 'memory'))
+  putIn(work, 'MEMORY.md', '# Memory\n- [One](one.md) — from Work\n- [Same](same.md) — as Work says it')
+  putIn(work, 'one.md', 'one')
+  putIn(work, 'same.md', 'old')
+  modified(path.join(work, 'same.md'), 10)
+  putIn(personal, 'MEMORY.md', '# Memory\n- [Two](two.md) — from Personal\n- [Same](same.md) — as Personal says it\n')
+  putIn(personal, 'two.md', 'two')
+  putIn(personal, 'same.md', 'new')
+  putIn(personal, 'team/three.md', 'three')
+  if (process.platform !== 'win32') {
+    const outside = path.join(folder(), 'secret.md')
+    fs.writeFileSync(outside, 'secret')
+    fs.symlinkSync(outside, path.join(personal, 'link.md'))
+    fs.symlinkSync(path.dirname(outside), path.join(personal, 'linked'))
+  }
+  engine.add({ projectId: 'p', title: 'T', start: true })
+  await until(() => calls.length)
+  assert.notEqual(calls[0].cwd, dir, 'a worktree, which has the memory of the main checkout')
+  const read = (from, name) => textOf(path.join(from, name))
+  assert.deepEqual(['one.md', 'two.md', 'same.md', 'team/three.md'].map((name) => read(work, name)), ['one', 'two', 'new', 'three'])
+  assert.equal(read(work, 'MEMORY.md'), '# Memory\n- [One](one.md) — from Work\n- [Same](same.md) — as Work says it\n- [Two](two.md) — from Personal\n')
+  assert.deepEqual([fs.existsSync(path.join(work, 'link.md')), fs.existsSync(path.join(work, 'linked'))], [false, false], 'links are not followed')
+
+  putIn(work, 'four.md', 'four')
+  fs.appendFileSync(path.join(work, 'MEMORY.md'), '- [Four](four.md)\n')
+  fs.rmSync(path.join(work, 'two.md'))
+  await calls[0].reply({ status: 'done' })
+  assert.deepEqual(['one.md', 'two.md', 'four.md', 'same.md'].map((name) => read(personal, name)), ['one', 'two', 'four', 'new'])
+  assert.equal(read(personal, 'MEMORY.md'), '# Memory\n- [Two](two.md) — from Personal\n- [Same](same.md) — as Personal says it\n- [One](one.md) — from Work\n- [Four](four.md)\n')
+  assert.equal(read(work, 'two.md'), 'two', 'what one side lacks comes back, and nothing is deleted')
+})
+
+test('a chat on the other account is not foreign to a project on both sides, and shows whose it is', async (t) => {
+  const { chats, calls, dir, look } = setupChats()
+  t.after(() => (openChat(null), fs.rmSync(PERSONAL, { recursive: true, force: true })))
+  const personal = chatIn(PERSONAL, dir, IDS[1])
+  putIn(path.dirname(personal), path.basename(personal), JSON.stringify({ cwd: dir, ...me('In the editor') }) + '\n')
+  openChat(IDS[1], 'idle')
+  assert.deepEqual([look(IDS[1]).foreign, look(IDS[1]).side], [true, undefined])
+  onBothSides(t)
+  assert.deepEqual([look(IDS[1]).foreign, look(IDS[1]).side], [undefined, 'personal'])
+  openChat(null)
+
+  const { id } = chats.start({ project: 'p', text: 'Hello' })
+  assert.equal(calls[0].env.CLAUDE_CONFIG_DIR, process.env.CLAUDE_CONFIG_DIR)
+  const work = saveChat(dir, id, [me('Hello')])
+  await calls[0].end()
+  assert.equal(textOf(chatIn(PERSONAL, dir, id)), textOf(work))
+  assert.equal(look(id).side, 'work', 'the copy does not make it Personal’s')
+
+  onBothSides(t, 'personal')
+  chats.send(id, { text: 'Go on' })
+  assert.deepEqual([calls[1].resume, calls[1].env.CLAUDE_CONFIG_DIR, look(id).side], [id, PERSONAL, 'personal'])
+  append(chatIn(PERSONAL, dir, id), claude('Going on.'))
+  await calls[1].end()
+  assert.equal(textOf(work), textOf(chatIn(PERSONAL, dir, id)))
+  assert.equal(look(id).side, 'personal')
+  // Carried on in a terminal, which uses Work.
+  append(work, me('In a terminal'))
+  assert.equal(look(id).side, 'work')
+
+  // One that stays for the next message is copied after each answer.
+  const quick = chats.start({ project: 'p', text: 'Quick one', mode: 'normal' }).id
+  saveChat(dir, quick, [me('Quick one')])
+  modified(chatIn('', dir, quick), 1)
+  fs.cpSync(chatIn('', dir, quick), chatIn(PERSONAL, dir, quick), { preserveTimestamps: true })
+  append(chatIn(PERSONAL, dir, quick), claude('Done.'))
+  calls[2].onTurn('Done.')
+  assert.equal(textOf(chatIn('', dir, quick)), textOf(chatIn(PERSONAL, dir, quick)).split('\n')[0] + '\n' + textOf(chatIn(PERSONAL, dir, quick)).split('\n')[1] + '\n')
+  assert.equal(chats.page({}).chats.filter((chat) => chat.id === quick).length, 1)
+  chats.stopAll()
+})
+
+test('a project on one side is left as it was: no copy for the other side, and no memory', async (t) => {
+  store.save('resting', {})
+  t.after(() => (store.save('resting', {}), fs.rmSync(PERSONAL, { recursive: true, force: true })))
+  fs.rmSync(PERSONAL, { recursive: true, force: true })
+  const { engine, calls, told } = setup({ approvePlan: false, steps: [step('build')] }, { plans: [] })
+  engine.add({ projectId: 'p', title: 'T', start: true })
+  await settled()
+  const { cwd } = calls[0]
+  saveChat(cwd, 's', [me('Build it')])
+  putIn(path.join(inAccount('', cwd), 'memory'), 'MEMORY.md', '- [One](one.md)\n')
+  await calls[0].fail('You have hit your limit', limitIn(60))
+  assert.equal(told.at(-1), 'Your Claude plan has run out for now')
+  assert.equal(fs.existsSync(PERSONAL), false)
+  engine.stopAll()
+})
+
+test('an agent that only the other side’s Claude has is left out', async (t) => {
+  putIn(PERSONAL, 'agents/mine.md', '---\nname: mine\n---\n')
+  for (const [pays, agent] of [['work', ''], ['personal', 'mine']]) {
+    const { engine, calls } = setup({ approvePlan: false, steps: [step('build', { agent: 'mine', provider: 'claude' })] })
+    onBothSides(t, pays)
+    putIn(PERSONAL, 'agents/mine.md', '---\nname: mine\n---\n')
+    engine.add({ projectId: 'p', title: 'T', start: true })
+    await settled()
+    assert.equal(calls[0].agent, agent)
+    engine.stopAll()
+    await settled()
+  }
+})
+
+test('an artifact keeps the account it was first read from, until claude.ai says whose it is', (t) => {
+  const before = store.load('artifacts', null)
+  t.after(() => store.save('artifacts', before))
+  const item = { slug: 'on-both-sides', url: 'https://claude.ai/artifact/on-both-sides' }
+  const account = (more) => (remember([{ ...item, ...more }]), store.load('artifacts').items[item.slug].account)
+  assert.deepEqual([account({ account: '' }), account({ account: 'personal' }), account({ account: 'personal', mine: true })], ['', '', 'personal'])
+})
+
+test('a folder of one side can be added to the other, and the person chooses its Claude plan', async () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(HOME, 'both-')))
+  const [shop, notes, other] = ['shop', 'notes', 'other'].map((name) => path.join(home, 'code', name))
+  for (const dir of [shop, notes, other]) fs.mkdirSync(dir, { recursive: true })
+  const env = { ORKOVO_HOME: home, ORKOVO_PORT: '47923', ORKOVO_NO_SCAN: '1', ORKOVO_APP: home, CLAUDE_CONFIG_DIR: path.join(home, 'computer-claude') }
+  const link = new URL((await runStart(['--app'], env)).split('\n').find((text) => text.startsWith('orkovo-app ')).slice('orkovo-app '.length))
+  const { pid } = JSON.parse(fs.readFileSync(path.join(home, 'server.json')))
+  try {
+    const cookie = (await fetch(link)).headers.get('set-cookie').split(';')[0]
+    const call = async (method, url, body) => (await fetch(link.origin + '/api/' + url, { method, headers: { cookie }, body: body && JSON.stringify(body) })).json()
+    const projectAt = async (dir) => (await call('GET', 'state')).projects.find((project) => project.path === dir)
+    const sides = async (dir) => { const { space, both, pays } = await projectAt(dir); return [space, both, pays] }
+
+    const { id } = await call('POST', 'projects', { path: shop, space: 'work' })
+    assert.equal((await call('POST', 'projects', { path: shop, space: 'personal' })).error, 'That folder is already a project on Work. Choose Both to use it on both sides.')
+    assert.equal((await call('POST', 'projects', { path: shop, space: 'work' })).error, 'That folder is already a project.')
+    const shared = await call('POST', 'projects', { path: shop, space: 'personal', both: true })
+    assert.deepEqual([shared.id, shared.space, shared.both, shared.pays], [id, 'work', true, 'work'])
+    for (const both of [true, false]) assert.equal((await call('POST', 'projects', { path: shop, space: 'personal', both })).error, 'That folder is already a project.')
+    // The Add a project page sends the side that the folder is on already.
+    await call('PATCH', `projects/${id}`, { both: false })
+    const again = await call('POST', 'projects', { path: shop, space: 'work', both: true, tags: ['shop'] })
+    assert.deepEqual([again.id, again.space, again.both, again.pays, again.tags], [id, 'work', true, 'work', ['shop']])
+    const made = await call('POST', 'projects', { path: notes, space: 'personal', both: true })
+    assert.deepEqual([made.space, made.both, made.pays], ['personal', true, 'personal'])
+    const inside = (await call('POST', 'folders/inside', { path: path.join(home, 'code') })).folders
+    assert.deepEqual(inside.map(({ name, side, both }) => [name, side, both]), [['notes', 'personal', true], ['other', undefined, undefined], ['shop', 'work', true]])
+
+    const single = (await call('POST', 'projects', { path: other, space: 'work' })).id
+    assert.match((await call('PATCH', `projects/${single}`, { pays: 'personal' })).error, /Choose Both first/)
+    assert.match((await call('PATCH', `projects/${id}`, { both: false, pays: 'personal' })).error, /Choose Both first/)
+    assert.match((await call('PATCH', `projects/${id}`, { pays: 'other' })).error, /Work or Personal/)
+    assert.match((await call('PATCH', `projects/${id}`, { pays: 'personal', name: 'Changed' })).error, /Claude is not signed in on Personal/)
+    assert.deepEqual([(await projectAt(shop)).name, ...(await sides(shop))], ['shop', 'work', true, 'work'], 'nothing changed')
+    assert.deepEqual(await call('PATCH', `projects/${id}`, { pays: 'work' }), {}, 'the plan it has is not looked up')
+
+    await call('POST', 'spaces/personal/sign-in')
+    for (let i = 0; i < 100 && !(await call('GET', 'state')).spaces.personal.ai.claude.signedIn; i++) await settled()
+    assert.deepEqual(await call('PATCH', `projects/${id}`, { pays: 'personal' }), {})
+    await call('PATCH', `projects/${id}`, { space: 'personal' })
+    assert.deepEqual(await sides(shop), ['personal', true, 'personal'])
+    await call('PATCH', `projects/${id}`, { space: 'work' })
+    assert.deepEqual(await sides(shop), ['work', true, 'personal'], 'the plan stays when the settings move')
+
+    await call('PATCH', `projects/${id}`, { both: false })
+    assert.deepEqual(await sides(shop), ['work', undefined, undefined])
+    await call('PATCH', `projects/${id}`, { both: true })
+    assert.deepEqual(await sides(shop), ['work', true, 'work'])
+    await call('PATCH', `projects/${id}`, { both: false, space: 'personal' })
+    assert.deepEqual(await sides(shop), ['personal', undefined, undefined])
+    await call('PATCH', `projects/${single}`, { both: true })
+    assert.deepEqual(await sides(other), ['work', true, 'work'])
+
+    // It runs with Work's plan, and asks before it runs a command, so it stays busy.
+    const chat = (await call('POST', 'chats', { project: single, text: 'List the files' })).id
+    for (const side of ['personal', 'work'])
+      assert.match((await call('POST', `spaces/${side}/sign-out`)).error ?? '', /Work is going on with this account/, side)
+    await call('POST', `chats/${chat}/stop`)
+    for (let i = 0; i < 300 && (await projectAt(other)) && (await (await fetch(link.origin + '/ping')).json()).busy; i++) await settled()
+    assert.deepEqual(await call('POST', 'spaces/personal/sign-out'), {})
+  } finally {
+    process.kill(pid)
+  }
+})
+
 test('each side can sign in to its own account, and out again', async () => {
   const home = fs.mkdtempSync(path.join(HOME, 'accounts-'))
   const link = new URL((await runStart(['--app'], { ORKOVO_HOME: home, ORKOVO_PORT: '47915', ORKOVO_NO_SCAN: '1', ORKOVO_APP: home })).split('\n').find((text) => text.startsWith('orkovo-app ')).slice('orkovo-app '.length))
@@ -5761,4 +6074,19 @@ test('a plan is written as files, ticked, read back after a change, replaced by 
   await settled()
   await calls[4].reply({ status: 'done', plan: 'Just do it.', subtasks: [] })
   assert.deepEqual(fs.readdirSync(path.join(HOME, 'todos', task().id)), ['plan.md'])
+})
+
+test('for a project on both sides, the sidebar and the skills of an agent follow the Claude plan in use', async (t) => {
+  noAgents()
+  t.after(noAgents)
+  putSkill(PERSONAL, 'lookup')
+  const { id } = addAgent({ name: 'Sam', skills: ['lookup'] })
+  const { engine, calls, task } = setup({ steps: [step('security', { who: id })] })
+  onBothSides(t, 'personal')
+  engine.add({ projectId: 'p', title: 'Check', start: true })
+  await until(() => calls.length === 1)
+  assert.ok(calls[0].allow.includes('Skill(lookup)'), 'the skill is only in the account that pays')
+  const chats = createChats({ factory: engine, notify() {}, runAI() {} })
+  assert.equal((await chats.taskSide(task().id)).account, 'personal')
+  await calls[0].reply({ status: 'done' })
 })
