@@ -31,6 +31,8 @@ export function whenRead(task: Task, part?: string) {
   if ((task.status === 'stopped' || task.status === 'failed') && canAnswer(task, part)) return `${who} answers. The work stays stopped until you say “continue”.`
   if (task.status !== 'active') return `${who} reads it when you let the task carry on.`
   if (task.heldBy) return `${who} reads it when its turn comes.`
+  // Then only a run that waits to go on in its chat answers, and not the chat of a sub-task that is done. The server goes by the same.
+  if (statusOf(task) === 'held') return runsFor(task, part).some((run) => run.status === 'queued' && run.sessionId && !run.limit) ? `${who} answers you.` : `${who} reads it when its turn comes.`
   const questions = questionsOf(task)
   if (questions.some((run) => run.question!.kind === 'ship')) return `${last} answers you. If you ask for a change, ${goesBack} first.`
   if (statusOf(task) === 'limit') return `${who} reads it when your plan starts again.`

@@ -212,7 +212,7 @@ came from. In research, every source is opened again to see if it really says so
 
 | Setting | Starts as | What it does |
 | --- | --- | --- |
-| Agents at once | 3 | The most that may work on one project together, from 1 to 20. A [plan or a task](#how-many-work-at-once) can have its own number |
+| Agents at once | 1 | The most that may work on one project together, from 1 to 20. With more, work is done sooner and your plan is used up faster. A [plan or a task](#how-many-work-at-once) can have its own number |
 | Worktrees | Off | Gives each task its own copy of the code, so tasks can run side by side |
 | Wait for my OK after the plan | On | Nothing is built until you agree with the plan |
 | Permissions | Only ask at Ship | Or ask before risky commands, or before every change |

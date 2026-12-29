@@ -100,7 +100,10 @@ export function statusOf(task: Task): Status {
   // The last question of a task is about its result, so answering it is the check.
   if (questions.length) return questions.every((run) => run.question?.kind === 'ship') ? 'check' : 'answer'
   if (task.heldBy) return 'held'
-  return limitOf(task) && !busyRuns(task).length ? 'limit' : 'working'
+  if (busyRuns(task).length) return 'working'
+  if (limitOf(task)) return 'limit'
+  // It could go on, but as many as may work on this project do so already.
+  return task.runs.some((run) => run.status === 'queued' && run.step === task.step && run.round === task.round) ? 'held' : 'working'
 }
 /** Not started, waiting for the person, or busy: everything that belongs in the list on the left. */
 export const isOpen = (task: Task) => ['active', 'stopped', 'failed'].includes(task.status) || statusOf(task) === 'check'
