@@ -9,6 +9,7 @@ import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { Spinner } from '@/components/ui/spinner'
 import { go, request, StoreContext, type SpaceId, type State } from '@/lib/api'
 import AddProjectPage from '@/pages/add-project'
+import AgentsPage from '@/pages/agents'
 import ChatsPage from '@/pages/chats'
 import CleanUpPage from '@/pages/clean-up'
 import DashboardPage from '@/pages/dashboard'
@@ -51,6 +52,8 @@ function Page({ path, space }: { path: string; space: SpaceId }) {
   if (name === 'projects' && id) return <ProjectPage key={id} id={id} tab={tab} part={artifact} />
   if (name === 'add') return <AddProjectPage />
   if (name === 'schedules') return <SchedulesPage />
+  // Each side has its own, so what is filled in does not go along to the other one.
+  if (name === 'agents') return <AgentsPage key={space} />
   if (name === 'clean-up') return <CleanUpPage />
   if (name === 'settings') return id === 'computer' ? <ComputerPage /> : id === 'factory' || tab === 'factory' ? <FactoryPage key={space} space={space} /> : <AccountsPage space={space} />
   return <HomePage />

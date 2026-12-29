@@ -4,11 +4,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { HOME, accountEnv } from './home.mjs'
+import { HOME, accountEnv, claudeDir } from './home.mjs'
 import { chatFile } from './accounts.mjs'
 import { WINDOWS, endAll } from './run.mjs'
-import { NAMES, accountOf, activeTasks, addLog, factoryFor, getConfig, WORKS, getTask, line, listTasks, load, newId, removeTask, save, saveChanges, saveTask, stepsFor } from './store.mjs'
-import { agentsIn, bringChat, git, hasChat, isRepo, repoRoot, sessionsFolder, userAgents } from './project.mjs'
+import { NAMES, accountOf, activeTasks, addLog, agentCount, factoryFor, getConfig, WORKS, getTask, line, listTasks, load, newId, planAgents, removeTask, save, saveChanges, saveTask, stepsFor } from './store.mjs'
+import { agentsIn, bringChat, git, hasChat, isRepo, repoRoot, sessionsFolder, skillsIn, userAgents } from './project.mjs'
+import { agentsOf } from './agents.mjs'
 import { changedFiles, snapshot } from './changes.mjs'
 import { TOOL, artifactPath, artifactsFrom, linkArtifact, listArtifacts, remember } from './artifacts.mjs'
 import { notesFolder, savePlanNote } from './machine.mjs'
@@ -70,16 +71,47 @@ const piecesOf = (list) => (Array.isArray(list) ? list : []).reduce((done, item,
   return [...done, { ...item, title }]
 }, [])
 
-/** The checklist of a task: the sub-tasks of its plan, how far each one is, and how many comments are about it. */
-export function checklistOf({ subtasks = [], runs = [], comments = [], status, listRound = 0 }) {
+/** The agents that Claude Code has in files for a project: its own, and those of its side's account. Only their names. */
+export const fileAgents = (config, project) => [...new Set([...agentsIn(path.join(project.path, '.claude/agents')), ...userAgents(accountOf(config, project.space))])]
+
+/**
+ * Who does a run: the step's own agent, else its agent of Claude Code, else the one the plan picked for the subtask.
+ * `mine` are the person's agents of the project's side, and `files` those of Claude Code: none when another AI does it.
+ * One of Claude Code is only a name, without an id. Undefined when there is nobody, or the one named is not there.
+ */
+function doerOf(step, run, mine, files) {
+  const own = mine.find((item) => item.id === step.who)
+  if (own) return own
+  if (step.agent) return { id: '', name: step.agent }
+  const pick = String(run.agent ?? '').trim()
+  return mine.find((item) => item.name.toLowerCase() === pick.toLowerCase()) ?? (files.includes(pick) ? { id: '', name: pick } : undefined)
+}
+
+// The skills of an agent that are there. Those of the project come first, then those of the side's Claude folder.
+function skillsFor(agent, config, project) {
+  if (!agent?.skills?.length) return []
+  const known = [path.join(project.path, '.claude'), claudeDir(accountOf(config, project.space))].flatMap((dir) => skillsIn(path.join(dir, 'skills')))
+  return agent.skills.flatMap((name) => known.find((item) => item.name === name) ?? [])
+}
+
+/**
+ * The checklist of a task: the sub-tasks of its plan, how far each one is, who does it and how many comments are about it.
+ * `mine` and `files` are the agents that could do it, as for a run.
+ */
+export function checklistOf({ subtasks = [], runs = [], comments = [], steps = [], status, listRound = 0 }, mine = [], files = []) {
   // A task from before the runs said which sub-task they do has only their names to go by.
   const old = !runs.some((run) => run.part)
   // A finished task ticks all of them, but not one that stopped at its plan.
   const all = status === 'done' && !planKept({ runs, listRound })
-  return subtasks.map(({ title }) => {
+  const build = steps.find((step) => step.kind === 'build')
+  const claudes = (build?.provider ?? 'claude') === 'claude'
+  return subtasks.map(({ title, agent: pick, project }) => {
     const run = runs.findLast((item) => item.round >= listRound && (old ? item.kind === 'build' && item.title : item.part) === title)
     const state = all || run?.status === 'done' ? 'done' : !run || run.status === 'queued' ? 'todo' : { running: 'now', waiting: 'you' }[run.status] ?? run.status
-    return { title, state, comments: comments.filter((item) => item.part === title).length }
+    // Who did it, or else who would. Nobody is named for one that ran without an agent, or is done in another project.
+    const none = state === 'done' || run?.sessionId || (run ? run.projectId : project)
+    const by = run?.by ?? (!none && build ? doerOf(build, { agent: pick }, mine, claudes ? files : []) : undefined)
+    return { title, state, comments: comments.filter((item) => item.part === title).length, ...(by && { agent: { id: by.id, name: by.name } }) }
   })
 }
 
@@ -215,11 +247,20 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     delete run.snooze
   }
 
+  // The name of the one agent that built all of this task, to make its fixes too. Empty when there were more, or none.
+  function onlyBuilder(task, project) {
+    const [first, ...rest] = task.runs.filter((run) => run.kind === 'build' && !run.projectId && !run.answered).map((run) => run.by)
+    const key = (by) => by?.id || by?.name
+    if (!first || rest.some((by) => key(by) !== key(first))) return ''
+    // One of the person's own is found by its id, as it may have another name by now.
+    return first.id ? (agentsOf(project.space).find((item) => item.id === first.id)?.name ?? '') : first.name
+  }
+
   function makeRuns(task, step, project, related) {
     const again = task.round > 0
     if (step.kind === 'build') {
       const planned = task.runs.some((run) => run.kind === 'plan' && run.round === task.round)
-      if (again && !planned && task.runs.some((run) => run.step === step.id)) return [newRun(task, step, 'Make fixes', { details: task.found })]
+      if (again && !planned && task.runs.some((run) => run.step === step.id)) return [newRun(task, step, 'Make fixes', { details: task.found, agent: onlyBuilder(task, project) })]
       const first = task.steps.find((item) => item.kind === 'build') === step
       if (!first) return [newRun(task, step, step.name, { details: step.about })]
       const list = task.subtasks?.length ? task.subtasks : [{ title: task.title, details: task.details }]
@@ -816,6 +857,16 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     return true
   }
 
+  // Whether there is no room for another run of this task. The closest number counts: the task's own, else that of its
+  // plan, else the factory's, for all that runs in the project.
+  function full(task, project, factory) {
+    const running = [...live.values()].filter((item) => item.projectId === project.id && !item.aside)
+    if (task.maxAgents) return running.filter((item) => item.taskId === task.id).length >= task.maxAgents
+    const most = planAgents(project, task.group)
+    if (most) return running.filter((item) => getTask(item.taskId)?.group === task.group).length >= most
+    return running.length >= factory.maxSubagents
+  }
+
   function tick() {
     const config = getConfig()
     let again = false
@@ -846,7 +897,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         if (until) run.limit = until
         else delete run.limit
         if (until) continue
-        if ([...live.values()].filter((item) => item.projectId === project.id && !item.aside).length >= factory.maxSubagents) break
+        if (full(task, project, factory)) break
         begin(run)
         live.set(run.id, { taskId: task.id, projectId: project.id, activity: 'Starting', stop() {} })
         starting.push(run.id)
@@ -1038,8 +1089,24 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const provider = providerOf(task, step.id)
       const claudes = provider === 'claude'
       const account = accountOf(config, project.space, provider)
-      // Agents are Claude's. The plan can give a part to one if Claude is who builds it.
-      const agents = providerOf(task, step.kind === 'plan' ? task.steps.find((item) => item.kind === 'build')?.id : step.id) !== 'claude' ? [] : [...new Set([...agentsIn(path.join(project.path, '.claude/agents')), ...userAgents(accountOf(config, project.space))])]
+      // The person's own agents of this side work with any AI. Those of Claude Code are Claude's.
+      const mine = agentsOf(project.space)
+      const files = fileAgents(config, project)
+      // The plan can give a part to any of them that whoever builds it can be.
+      const builder = providerOf(task, step.kind === 'plan' ? task.steps.find((item) => item.kind === 'build')?.id : step.id)
+      const others = (builder === 'claude' ? files : []).filter((name) => !mine.some((item) => item.name.toLowerCase() === name.toLowerCase()))
+      const agents = [...mine, ...others.map((name) => ({ name }))]
+      // One that goes on in its chat stays who it was, as it has been told that already.
+      const doer = (run.next && mine.find((item) => item.id === run.by?.id)) || doerOf(step, run, mine, claudes ? files : [])
+      // Kept with the run, so it is still named after the agent is renamed or removed.
+      if (!run.next) update(taskId, (item) => void (item.runs.find((one) => one.id === runId).by = doer && { id: doer.id, name: doer.name }))
+      const skills = skillsFor(doer, config, project)
+      const allow = [
+        // A step that only reads can't ask. Facts are checked where they came from, and packages in the public lists.
+        ...(readOnly && (!isCode(task) || step.kind === 'security') ? ['WebSearch', 'WebFetch'] : []),
+        // Its agent's skills are used without asking. What is denied below stays denied.
+        ...(claudes ? skills.flatMap(({ name }) => [`Skill(${name})`, `Skill(${name} *)`]) : []),
+      ]
       const artifacts = (task.artifacts ?? []).map((item) => ({ ...item, path: artifactPath(item.slug) }))
       const notes = notesFolder(config.spaces[project.space].obsidian, project)
       const design = designFor(project)
@@ -1052,7 +1119,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const second = step.ask && { who: NAMES[step.ask], ask: (question) => askSecond(taskId, runId, provider, step.ask, cwd, question) }
       if (tries || second) service = views.begin({ tries, second, taskId, runId, step: step.id, round: run.round, work: task.work, provider, who: NAMES[provider], projectId: project.id, servers: project.testServers, cwd, ask: (...question) => askPerson(...question) })
       const prompt = run.next ? [run.next, said].filter(Boolean).join('\n\n') : promptFor(step.kind, {
-        task, step, run, project, agents, diff, notes, artifacts, related, comments: comments(task).filter((item) => isFor(task, run, item)), provider,
+        task, step, run, project, agents, profile: doer?.id ? { ...doer, skills } : undefined, diff, notes, artifacts, related, comments: comments(task).filter((item) => isFor(task, run, item)), provider,
         standards: standardsText(standardsFor(project)), design: design && designText(design),
         sums: sums(task, step), answers: mayAnswer(task, step), live: tries && { command: provider === 'google' && service.command, phones: phonesHere(), starts: isCode(task) ? startFiles(cwd, liveDir(taskId)) : [] },
         second: second && { who: second.who, command: provider === 'google' && service.command },
@@ -1100,18 +1167,18 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         cwd,
         prompt,
         resume: run.next ? run.sessionId : undefined,
-        // "Let Claude choose" on Build means the plan's pick, if that agent exists.
-        agent: step.agent || (agents.includes(run.agent) ? run.agent : ''),
+        // Only an agent of Claude Code goes by its name. One of the person's own is in the prompt.
+        agent: doer && !doer.id ? doer.name : '',
         model: step.model,
         effort: step.effort,
         schema: schemaFor(step.kind, task.work, provider, sums(task, step), mayAnswer(task, step)),
         service,
         permissionMode: readOnly ? 'dontAsk' : factory.permissions,
-        // A step that only reads can't ask. Facts are checked where they came from, and packages in the public lists.
-        ...(readOnly && (!isCode(task) || step.kind === 'security') && { allow: ['WebSearch', 'WebFetch'] }),
-        // Without its own subagents, one run is one subagent, and the project's limit is exact.
+        ...(allow.length && { allow }),
+        // Without its own subagents, one run is one subagent, and the limit on them is exact.
         deny: ['Agent', 'Task', 'Workflow', 'AskUserQuestion', ...(readOnly || step.kind === 'try' ? ['Edit', 'Write', 'NotebookEdit'] : []), ...fences(config, project, related)],
-        addDirs: foldersFor(task, related, notes, diff),
+        // Claude finds skills by itself. The others read their files.
+        addDirs: [...foldersFor(task, related, notes, diff), ...(claudes ? [] : skills.map((skill) => path.dirname(skill.file)))],
         onSession: (sessionId) => {
           const item = update(taskId, (item) => {
             const one = item.runs.find((other) => other.id === runId)
@@ -1286,12 +1353,13 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   // `from` is the task in another project that this one is a part of, `jira` the issue it was made from, and `scheduled`
   // says that nobody typed it just now. With `approve`, the person did not ask for the Factory in so many words, so nothing
   // is built before they say OK to the plan.
-  function add({ projectId, title, details, artifacts, related, kind, work, group, tryOut, start: startNow }, { from, jira, scheduled, approve } = {}) {
+  function add({ projectId, title, details, artifacts, related, kind, work, group, tryOut, agents, start: startNow }, { from, jira, scheduled, approve } = {}) {
     if (!getConfig().projects.some((project) => project.id === projectId)) throw new Error('Choose a project first.')
     const name = String(title ?? '').trim().slice(0, 300)
     if (!name) throw new Error('Say what you want done.')
+    const most = agentCount(agents)
     const task = {
-      id: newId(), projectId, kind: kind === 'map' ? 'map' : 'task', work: kind !== 'map' && !tryOut && WORKS.includes(work) ? work : 'code', title: name, details: String(details ?? '').slice(0, 50_000),
+      id: newId(), projectId, kind: kind === 'map' ? 'map' : 'task', work: kind !== 'map' && !tryOut && WORKS.includes(work) ? work : 'code', title: name, details: String(details ?? '').slice(0, 50_000), ...(most && { maxAgents: most }),
       artifacts: (Array.isArray(artifacts) ? artifacts : []).slice(0, 20).map(({ slug, title: label, url }) => ({ slug: String(slug), title: String(label), url: String(url) })),
       ...(Array.isArray(related) && { related: related.map(String) }), ...(tryOut === true && { tryOut }), ...(from && { from }), ...(jira && { jira }), ...(scheduled && { scheduled }), ...(approve && { approve: true }), group: line(group, 80),
       status: 'upcoming', step: '', steps: [], round: 0, loops: {}, runs: [], createdAt: now(), updatedAt: now(),
@@ -1455,10 +1523,17 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       addComment(taskId, text, step, undefined, part)
     },
 
-    // The plan a task belongs to. Tasks with the same name here are one group.
-    setPlan(taskId, group) {
+    // The plan a task belongs to, where tasks with the same name are one group, and how many agents may work on it at
+    // once. Each changes only when it is given. A number of null takes it away.
+    setPlan(taskId, group, agents) {
       mustFind(taskId)
-      update(taskId, (task) => (task.group = line(group, 80)))
+      update(taskId, (task) => {
+        if (group !== undefined) task.group = line(group, 80)
+        if (agents === undefined) return
+        const most = agentCount(agents)
+        if (most) task.maxAgents = most
+        else delete task.maxAgents
+      })
       tick()
     },
     // "Not now": the others get their turn first, and this project is not asked about for a while.

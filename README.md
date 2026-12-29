@@ -23,6 +23,7 @@
 <p align="center">
   <a href="#get-started"><b>Get started</b></a> ·
   <a href="#the-factory"><b>The factory</b></a> ·
+  <a href="#agents"><b>Agents</b></a> ·
   <a href="#live-view"><b>Live view</b></a> ·
   <a href="#dashboard"><b>Dashboard</b></a> ·
   <a href="#tasks"><b>Tasks</b></a> ·
@@ -61,6 +62,8 @@ a part and do it later.
 | What does it cost? | Work counts towards [your own plan](#how-it-works). No API key is asked for or used |
 | Where is my data? | On your computer, in [`~/.orkovo`](#how-it-works) |
 | Can I change how the work is done? | Yes. [Add, change and repeat steps](#the-factory), for every project or for one |
+| Can I set up agents of my own? | Yes, if you want to. [Each has its own knowledge and skills](#agents), and it works without them too |
+| Can I choose how many work at once? | Yes. For each [side, project, plan or task](#how-many-work-at-once) |
 | Can I watch it try out the work? | Yes. The [live view](#live-view) shows the website, app, API or document while it is checked, and you can take over |
 | Can I keep work and my own projects apart? | Yes. [Work and Personal each have their own](#work-and-personal) accounts and settings, and share none |
 | Can I just ask something? | Yes. [Press Tab for Normal](#normal-factory-and-test) |
@@ -177,6 +180,8 @@ These are the steps for code you start with:
 - **Each step has its own settings:** who does it, the model, the effort from low
   to max, and a command that must pass. A step where you chose nobody follows your
   [default AI](#claude-openai-and-google).
+- **An agent for a step**, if you want one. Choose one of [your own](#agents), or
+  one of Claude Code. Without one, the AI does the step by itself.
 - **A second opinion.** A step can
   [ask the AI of another company](#ask-another-ai-while-it-works) in the middle
   of its work.
@@ -207,7 +212,7 @@ came from. In research, every source is opened again to see if it really says so
 
 | Setting | Starts as | What it does |
 | --- | --- | --- |
-| Subagents at once | 3 | The most that may work on one project together, from 1 to 20 |
+| Agents at once | 3 | The most that may work on one project together, from 1 to 20. A [plan or a task](#how-many-work-at-once) can have its own number |
 | Worktrees | Off | Gives each task its own copy of the code, so tasks can run side by side |
 | Wait for my OK after the plan | On | Nothing is built until you agree with the plan |
 | Permissions | Only ask at Ship | Or ask before risky commands, or before every change |
@@ -216,6 +221,52 @@ Whatever you already allow in your own Claude settings stays allowed. If you
 allow every command there, Orkovo will not ask about commands either.
 
 </details>
+
+### How many work at once
+
+When a plan splits a task into [sub-tasks](#sub-tasks), several can be worked on
+side by side. You choose how many, from 1 to 20. The closest number counts:
+
+| Where you set it | What it limits |
+| --- | --- |
+| **The task**: when you write it, or under **Details** in its menu, also while it works | That task alone |
+| **The plan**: beside the plan, on the Tasks page of a project | All tasks of that [plan](#plans) together |
+| **The project**: in its settings | Everything that works in that project |
+| **The side**: in **Settings**, **Factory** | Every project of Work or Personal that has no number of its own |
+
+A task or a plan with its own number uses that one, also when it is higher than
+the project's. The planner is told the number of a task or a plan, so it splits
+the work to match when it can.
+
+## Agents
+
+An agent is a helper that you set up once and use again, such as a tester or a
+writer. Make them on the **Agents** page. They are an extra: without any, Claude,
+or the AI you chose, does everything.
+
+| In a profile | What it is for |
+| --- | --- |
+| **Name** and a face or picture of your own | So you see on each task who works on it |
+| **What it is good at** | The planner reads this to choose who does what |
+| **How it works** | Instructions for the way it does its job |
+| **What it should know** | Facts and rules, and files you add for it to read |
+| **Skills** | Skills of Claude Code, from your own folder or your projects. It uses them without asking |
+
+- **Give one to a step** in your factory, and it does that step every time.
+- **Or let the planner choose.** For each sub-task it picks the agent that fits
+  best, or none. That is what **The plan chooses** means on Build.
+- **The AI and the model stay with the step.** An agent says who does the work and
+  what it knows, not which AI runs it. Claude, OpenAI and Google can all work as
+  one of your agents.
+- **An agent gets no new permissions.** It can do what its step can do, and its
+  skills.
+- **Work and Personal each have their own** agents. One side never gets those of
+  the other.
+- **You see who works on what.** The faces are on the cards on the board, in the
+  list, in the checklist and in the story of a task. Where no agent did it, you
+  see the AI.
+- **Removing an agent** puts its steps back to no agent. Finished work still shows
+  its name.
 
 ## Live view
 
@@ -321,6 +372,10 @@ same for that project.
 | **List** | Finding a task, with search and filters |
 | **Flow** | Seeing how many tasks are in each step, and where one waits for you |
 
+Small faces show who is on a task: the [agents](#agents) working on it now, or else
+the ones that did. Where there is no agent, it is the letter of the AI. Point at
+them to see the names. A task that has not started shows none.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/board-dark.webp">
@@ -387,7 +442,8 @@ If that plan runs by itself, they start when their turn comes.
 
 ### Sub-tasks
 
-When the plan splits a task into pieces, the task shows them as a **checklist**.
+When the plan splits a task into pieces, the task shows them as a **checklist**,
+with the agent for each one, also before it starts.
 The board shows each one as a ticket of its own too, with a tag above it with the
 name of its task. It waits in **Up next** until it starts, then goes through the
 steps with its task. One that is done moves to **Done**, also while the rest of the
@@ -473,7 +529,8 @@ it, so one can build and another can review.
 | Asks when it needs a yes | While it works | While it works | Skips that part, then tells you |
 | Answers you while it works | Yes | Yes | Yes |
 | Same chat in VS Code | Yes | No | No |
-| Claude agents, and artifacts on claude.ai | Yes | No | No |
+| [Your own agents](#agents) | Yes | Yes | Yes |
+| Agents of Claude Code, and artifacts on claude.ai | Yes | No | No |
 
 Install the program, open Settings and press **Sign in** under **AI accounts**.
 You sign in on the page of that company, and Orkovo never sees your password or
@@ -533,6 +590,7 @@ Chats and the list of projects then show only that side. If something on the oth
 side needs you, the menu says so.
 
 Nothing is shared between the two. Each side has its own factory, limits,
+[agents](#agents),
 [AI accounts](#claude-openai-and-google), claude.ai connection, Obsidian vault,
 Jira, standards and design systems.
 

@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import { CheckIcon, CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleDotIcon, CirclePauseIcon, CircleSlashIcon, ClockIcon, ListChecksIcon, ListTreeIcon, MessageSquareIcon, PlayIcon, PlusIcon, type LucideIcon } from 'lucide-react'
+import { Faces, type Doer } from '@/components/agent-face'
 import { Chip, Fold, PageTabs, Quiet, SmallHead, useClock, Word } from '@/components/bits'
 import { useStore, type Step, type Task, type Work } from '@/lib/api'
-import { ago, boardParts, duration, guessWork, PART, plural, progressText, roundOf, statusOf, stepIcon, stepNow, stepSetup, wordOf, workedMs, type Status, type Tone } from '@/lib/format'
+import { ago, boardParts, duration, guessWork, PART, plural, progressText, roundOf, statusOf, stepIcon, stepNow, stepSetup, whoOn, whoOnPart, wordOf, workedMs, type Status, type Tone } from '@/lib/format'
 import { peek } from '@/lib/peek'
 import { cn } from '@/lib/utils'
 
@@ -50,6 +51,11 @@ function Doing({ task }: { task: Task }) {
 }
 /** Opens the task in the drawer. With `part`, at that sub-task. */
 const Name = ({ task, part, className }: { task: Task; part?: string; className?: string }) => <a href={`#/tasks/${task.id}`} onClick={peek(task.id, part)} className={cn('font-medium outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-3 focus-visible:after:ring-ring/50', className)}>{part ?? task.title}</a>
+/**
+ * The faces on a ticket or a line. They lie above the link that covers all of it, so that pointing at them says who they
+ * are, and pressing them opens the same.
+ */
+const On = ({ task, part, who }: { task: Task; part?: string; who: Doer[] }) => who.length > 0 && <a href={`#/tasks/${task.id}`} onClick={peek(task.id, part)} tabIndex={-1} className="relative z-10 flex shrink-0"><Faces who={who} /></a>
 /** How many of its sub-tasks are done, with a bar that fills up. */
 function Ticked({ task, className }: { task: Task; className?: string }) {
   const list = task.checklist ?? []
@@ -82,9 +88,9 @@ function Board(props: Props) {
         {about(task) && <span className="truncate text-xs text-muted-foreground" title={about(task)}>{about(task)}</span>}
         <Name task={task} className="line-clamp-3 leading-5 wrap-anywhere" />
         <Ticked task={task} />
-        <span className="flex min-h-[22px] items-center gap-3">
+        <span className="flex min-h-[22px] flex-wrap items-center gap-x-3 gap-y-1.5">
           {round && <span className="text-xs text-muted-foreground">Round {round.round} of {round.max}</span>}
-          <Doing task={task} />
+          <span className="ml-auto flex items-center gap-2"><Doing task={task} /><On task={task} who={whoOn(task)} /></span>
         </span>
       </li>
     )
@@ -128,9 +134,12 @@ function PartCard({ task, part, held }: ReturnType<typeof boardParts>[number]) {
       {/* Above the link of the sub-task, which covers the whole ticket. */}
       <a href={`#/tasks/${task.id}`} onClick={peek(task.id)} title={`Go to the task “${task.title}”`} className="relative z-10 flex max-w-full self-start rounded-full outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"><Chip className="max-w-full min-w-0 shrink bg-muted/60 text-muted-foreground"><ListTreeIcon aria-hidden className="shrink-0" /><span className="sr-only">Sub-task of </span><span className="truncate">{task.title}</span></Chip></a>
       <Name task={task} part={part.title} className="line-clamp-3 leading-5 wrap-anywhere" />
-      <span className="flex min-h-[22px] items-center gap-3">
+      <span className="flex min-h-[22px] flex-wrap items-center gap-x-3 gap-y-1.5">
         <Chip tone={tone} dot={part.state === 'now' ? 'live' : true}>{label}</Chip>
-        {part.comments > 0 && <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground tabular-nums" title={plural(part.comments, 'comment')}><MessageSquareIcon aria-label="Comments" className="size-3.5" />{part.comments}</span>}
+        <span className="ml-auto flex items-center gap-3">
+          {part.comments > 0 && <span className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums" title={plural(part.comments, 'comment')}><MessageSquareIcon aria-label="Comments" className="size-3.5" />{part.comments}</span>}
+          <On task={task} part={part.title} who={whoOnPart(task, part)} />
+        </span>
       </span>
     </li>
   )
@@ -166,7 +175,7 @@ const MARK: Record<Status, [LucideIcon, string]> = {
   stopped: [CirclePauseIcon, 'text-muted-foreground'], done: [CheckIcon, 'text-muted-foreground'], dismissed: [CircleSlashIcon, 'text-muted-foreground'],
 }
 /** Some lines in one frame. */
-const Lines = ({ children }: { children: ReactNode }) => <div className="lined overflow-hidden rounded-xl border bg-card shadow-xs dark:bg-muted/40">{children}</div>
+const Lines = ({ children }: { children: ReactNode }) => <div className="lined @container overflow-hidden rounded-xl border bg-card shadow-xs dark:bg-muted/40">{children}</div>
 function Line({ task, about, step = true }: { task: Task; about: string; /** Says where it is. */ step?: boolean }) {
   const [Icon, tone] = MARK[statusOf(task)]
   const under = [about, step && ['active', 'stopped', 'failed'].includes(task.status) && progressText(task)].filter(Boolean).join(' · ')
@@ -178,6 +187,8 @@ function Line({ task, about, step = true }: { task: Task; about: string; /** Say
         {under && <span className="truncate text-xs text-muted-foreground">{under}</span>}
       </span>
       <Ticked task={task} className="w-28 max-sm:hidden" />
+      {/* The room is kept also without faces, so the bars stay under each other. A narrow list has no room for it. */}
+      <span className="flex w-24 shrink-0 justify-end @max-xl:hidden"><On task={task} who={whoOn(task)} /></span>
       <span className="flex w-28 shrink-0 justify-end max-sm:w-auto"><Doing task={task} /></span>
     </div>
   )

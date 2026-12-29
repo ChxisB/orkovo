@@ -1,5 +1,6 @@
 import { BookOpenIcon, BriefcaseIcon, CircleQuestionMarkIcon, CodeXmlIcon, FileTextIcon, FlagIcon, FlaskConicalIcon, HammerIcon, HouseIcon, ListIcon, NotebookPenIcon, PenLineIcon, RocketIcon, ScanEyeIcon, SearchIcon, ShieldCheckIcon, SparklesIcon, WandSparklesIcon, type LucideIcon } from 'lucide-react'
-import type { Activity, AiAccount, Part, Provider, Run, SpaceId, Stats, Step, Task, Work } from './api'
+import type { Doer } from '@/components/agent-face'
+import type { Activity, AiAccount, Part, Project, Provider, Run, SpaceId, Stats, Step, Task, Work } from './api'
 
 export const SPACE: Record<SpaceId, { name: string; icon: LucideIcon; settings: string }> = {
   work: { name: 'Work', icon: BriefcaseIcon, settings: '#/settings/work' },
@@ -61,7 +62,8 @@ export const stepIcon = ({ id, kind }: { id: string; kind: string }) => ICONS[id
 export const EFFORT: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' }
 /** gpt-6.3-astra becomes GPT-6.3 Astra. */
 export const modelName = (model: string) => (model ? model.split('-').map(capital).join(' ').replace(/^Gpt /, 'GPT-') : 'Default model')
-export const stepSetup = (step: Step) => [aiName(step.provider), step.agent, step.model && modelName(step.model), EFFORT[step.effort]].filter(Boolean).join(' · ')
+/** `agent` is the name of the one that does the step. */
+export const stepSetup = (step: Step, agent = step.agent) => [aiName(step.provider), agent, step.model && modelName(step.model), EFFORT[step.effort]].filter(Boolean).join(' · ')
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 /** The first line names a task; everything goes to the AI. */
 export function titleOf(text: string) {
@@ -103,6 +105,24 @@ export function statusOf(task: Task): Status {
 /** Not started, waiting for the person, or busy: everything that belongs in the list on the left. */
 export const isOpen = (task: Task) => ['active', 'stopped', 'failed'].includes(task.status) || statusOf(task) === 'check'
 export const busyRuns = (task: Task) => task.runs.filter((run) => run.status === 'running')
+/** Whose face a run shows: its agent, or else the AI of its step. */
+export const doerOf = (task: Task, run: Run): Doer => run.by ?? { provider: task.steps.find((step) => step.id === run.step)?.provider }
+/** Whose faces a task shows: who works on it now, or else who did. Nobody before it starts. `Faces` shows each one once. */
+export function whoOn(task: Task) {
+  // A step that went on in a related project has its faces on the task there.
+  const started = task.runs.filter((run) => run.startedAt && !run.childId)
+  const busy = started.filter((run) => run.status === 'running')
+  return (busy.length ? busy : started).map((run) => doerOf(task, run))
+}
+/** The same for one sub-task: its agent, also before it starts. Without one, the AI that built it, once it has started. */
+export function whoOnPart(task: Task, part: Part): Doer[] {
+  if (part.agent) return [part.agent]
+  // A task from before the runs said which sub-task they do has only their names to go by.
+  const run = task.runs.findLast((item) => item.kind === 'build' && item.startedAt && (item.part ?? item.title) === part.title)
+  return run && !run.childId ? [doerOf(task, run)] : []
+}
+/** The number of agents that a plan has of its own. A plan can have any name, so only what was saved under it counts. */
+export const planAgentsOf = (project: Project, plan: string) => (plan && Object.hasOwn(project.planAgents ?? {}, plan) ? project.planAgents![plan] : undefined)
 /** Who does the step that this run is for. */
 export const aiOf = (task: Task, step: string) => aiName(task.steps.find((item) => item.id === step)?.provider)
 const chatIn = (runs: Run[]) => runs.map((run) => run.chat ?? run.sessionId).findLast(Boolean)
