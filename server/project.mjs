@@ -45,12 +45,14 @@ export async function projectFiles(dir, query) {
   return { files: all.filter((name) => name.toLowerCase().includes(wanted)).slice(0, 50) }
 }
 
-export function isRepo(dir) {
+/** The folder of the repository that a folder is in, or empty. */
+export function repoRoot(dir) {
   for (let at = dir; ; at = path.dirname(at)) {
-    if (fs.existsSync(path.join(at, '.git'))) return true
-    if (at === path.dirname(at)) return false
+    if (fs.existsSync(path.join(at, '.git'))) return at
+    if (at === path.dirname(at)) return ''
   }
 }
+export const isRepo = (dir) => Boolean(repoRoot(dir))
 
 const STACK = {
   'pubspec.yaml': 'Flutter', 'pyproject.toml': 'Python', 'requirements.txt': 'Python', 'go.mod': 'Go', 'Cargo.toml': 'Rust',
@@ -93,6 +95,21 @@ export function agentsIn(dir) {
     .map((entry) => frontmatterName(read(path.join(dir, entry.name))) || entry.name.slice(0, -3))
 }
 export const userAgents = (account) => agentsIn(path.join(claudeDir(account), 'agents'))
+
+// The description at the top of a SKILL.md: on one line, or over the indented lines below it.
+function frontmatterAbout(text) {
+  const top = text.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? ''
+  const [, first = '', rest = ''] = top.match(/^description:[ \t]*(.*)((?:\r?\n[ \t]+.*)*)/m) ?? []
+  return `${first.trim().replace(/^[>|][-+]?$/, '')} ${rest}`.replace(/\s+/g, ' ').trim().replace(/^(["'])(.*)\1$/, '$2').slice(0, 300)
+}
+
+/** The skills in a folder of them: each is a folder with a SKILL.md, and goes by the name of its folder. */
+export function skillsIn(dir) {
+  return list(dir)
+    .map(({ name }) => ({ name, file: path.join(dir, name, 'SKILL.md') }))
+    .filter(({ file }) => fs.existsSync(file))
+    .map(({ name, file }) => ({ name, about: frontmatterAbout(read(file)), file }))
+}
 
 const MARKDOWN = [
   ['Instructions', '.', /^(CLAUDE|AGENTS)(\.local)?\.md$/],
@@ -141,6 +158,16 @@ function begins(part, whole) {
   const start = fs.readFileSync(part)
   return fs.readFileSync(whole).subarray(0, start.length).equals(start)
 }
+
+const realPath = (dir) => {
+  try {
+    return fs.realpathSync(dir)
+  } catch {
+    return dir // gone
+  }
+}
+/** Whether the chat that ran in this folder is still saved, with any account. Claude Code deletes old ones. */
+export const hasChat = (id, dir) => [dir, realPath(dir)].some((at) => claudeAccounts().some((account) => fs.existsSync(path.join(sessionsFolder(at, account), `${id}.jsonl`))))
 
 /** Claude Code only goes on with a chat that is in the folder of the account it runs with. So when a project changes accounts, its chat comes along. */
 export function bringChat(id, dir, account) {

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ChevronDownIcon, FolderIcon, LayersIcon, LinkIcon, PlayIcon, ShapesIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import { Label, Pick, Section } from '@/components/bits'
+import { AgentsAtOnce, Label, Pick, Section } from '@/components/bits'
 import { drafts } from '@/components/message-box'
 import { Page } from '@/components/page'
 import { LinkArtifacts } from '@/components/project-artifacts'
@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { artifactsOf, go, payerOf, stepsOf, useStore, type Task, type Work } from '@/lib/api'
-import { guessWork, plural, SPACE, titleOf, WORK, WORKS } from '@/lib/format'
+import { guessWork, planAgentsOf, plural, SPACE, titleOf, WORK, WORKS } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const NEXT: Record<string, string> = { plan: 'Writes a plan', build: 'Makes changes', review: 'Looks for bugs', security: 'Looks for ways in', test: 'Runs tests', docs: 'Updates the docs', ship: 'Asks, then ships',
@@ -28,6 +28,8 @@ export default function NewTaskPage({ projectId, artifact }: { projectId?: strin
   const [off, setOff] = useState<string[]>([])
   const [artifacts, setArtifacts] = useState<string[]>(artifact ? [artifact] : [])
   const [plan, setPlan] = useState('')
+  /** Only when the person set it. Without it the task follows its plan or project. */
+  const [agents, setAgents] = useState<number>()
   const [linking, setLinking] = useState(false)
   const [busy, setBusy] = useState(false)
   const project = here.find((item) => item.id === chosen) ?? projects[0]
@@ -39,12 +41,13 @@ export default function NewTaskPage({ projectId, artifact }: { projectId?: strin
   const steps = stepsOf(project.factory, work)
   const own = work === 'code' ? project.overrides : project.overrides.works?.[work]
   const loops = steps.filter((step) => loopTarget(steps, step))
+  const planAgents = planAgentsOf(project, plan)
 
   async function create(start: boolean) {
     if (!text.trim() || busy) return
     setBusy(true)
     const task = await send<Task>('POST', '/tasks', {
-      projectId: project.id, work, ...titleOf(text), start, group: plan,
+      projectId: project.id, work, ...titleOf(text), start, group: plan, ...(agents !== undefined && { agents }),
       related: related.filter((other) => !off.includes(other.id)).map((other) => other.id),
       artifacts: mine.filter((item) => artifacts.includes(item.slug)).map(({ slug, title, url }) => ({ slug, title, url })),
     })
@@ -52,11 +55,11 @@ export default function NewTaskPage({ projectId, artifact }: { projectId?: strin
     if (!task) return
     drafts.delete('home')
     if (!start) toast.success('Added to Up next.')
-    go(start ? `/tasks/${task.id}` : '/tasks')
+    go(start ? `/tasks/${task.id}` : '/chats')
   }
 
   return (
-    <Page title="New task" trail={[['Tasks', '/tasks']]} about="Say it in your own words. It is planned first, and you get a question if something is unclear." className="max-w-[720px]">
+    <Page title="New task" trail={[['Chats', '/chats']]} about="Say it in your own words. It is planned first, and you get a question if something is unclear." className="max-w-[720px]">
       <Section>
         <form onSubmit={(event) => (event.preventDefault(), create(true))}>
           <div className="flex flex-col gap-5 p-5">
@@ -83,6 +86,10 @@ export default function NewTaskPage({ projectId, artifact }: { projectId?: strin
               <PlanPicker plans={plansOf(state.tasks.filter((task) => task.projectId === project.id))} value={plan} onChange={setPlan}>
                 <Button id="nt-plan" type="button" variant="outline" className="max-w-72 min-w-52 justify-start font-normal"><LayersIcon /><span className="min-w-0 flex-1 truncate text-left">{plan || 'None'}</span><ChevronDownIcon className="text-muted-foreground" /></Button>
               </PlanPicker>
+            </div>
+            <div className="flex flex-col gap-2">
+              <span aria-hidden className="text-[13px] font-medium">Agents at once</span>
+              <div className="flex min-h-9 items-center"><AgentsAtOnce value={agents} follows={planAgents ?? project.factory.maxSubagents} from={planAgents === undefined ? 'project' : 'plan'} onChange={(next) => setAgents(next ?? undefined)} /></div>
             </div>
             </div>
             {related.length > 0 && (

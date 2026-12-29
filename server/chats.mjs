@@ -5,16 +5,17 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { HOME, WAITING, accountEnv, claudeAccounts, claudeDir, file, holds } from './home.mjs'
 import { joinsChats } from './hooks.mjs'
+import { numbersOf, partsOf } from './activity.mjs'
 import { CHOICE, REPLY, fences, forOthers, providerOf, relatedTo, shareAfter, shareBefore } from './factory.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
 import { CHATS, chatFile } from './accounts.mjs'
-import { describe } from './claude.mjs'
+import { alwaysOf, permissionOf } from './asks.mjs'
 import { notesFolder } from './machine.mjs'
 import { bringChat, sessionsFolder } from './project.mjs'
 import { COMMENTS, TASK_STEP, askedTasks, chatNotes } from './prompts.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
-import { NAMES, PROVIDERS, accountFor, accountOf, factoryFor, getConfig, getTask, know, listTasks, load, newId, payerOf, readLog, sidesOf } from './store.mjs'
-import { FILES, STOPPED, aboutChat, addedFrom, addedPicture, addedPictures, allPictures, firstLine, firstWords, inside, itemsOf, outputOf, pageRows, pageStart, pictureAt, readBytes, rowsSince } from './transcript.mjs'
+import { NAMES, PROVIDERS, accountFor, accountOf, factoryFor, getConfig, getTask, know, listTasks, load, newId, payerOf, readLog, savedChanges, sidesOf } from './store.mjs'
+import { FILES, STOPPED, aboutChat, addedFrom, addedPicture, addedPictures, allPictures, firstLine, firstWords, helperChanges, itemsOf, outputOf, pageRows, pageStart, pictureAt, readBytes, rowsSince } from './transcript.mjs'
 
 const TREES = path.join(HOME, 'worktrees')
 const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}$/
@@ -101,6 +102,12 @@ function* foldersOf(projects) {
   }
 }
 
+// Claude Code keeps what a chat's helpers said in a folder with the name of the chat.
+const helpersOf = (target) => {
+  const dir = path.join(target.slice(0, -'.jsonl'.length), 'subagents')
+  return names(dir).filter((name) => name.endsWith('.jsonl')).map((name) => path.join(dir, name))
+}
+
 /** The chat files of each project that were written to since then, also those of a chat's helpers, which the list leaves out. */
 export function savedSince(projects, since) {
   const found = new Map(projects.map((project) => [project.id, []]))
@@ -119,6 +126,26 @@ export function savedSince(projects, since) {
   for (const project of projects) for (const name of names(path.join(CHATS, project.id))) add(project, path.join(CHATS, project.id, name))
   return found
 }
+
+// Every chat of an account that was written to since then, in any folder, also those of helpers.
+function accountFiles(account, since) {
+  const found = []
+  const add = (target) => {
+    try {
+      if (fs.statSync(target).mtimeMs >= since) found.push(target)
+    } catch {} // Claude Code can remove an old chat at any moment
+  }
+  const all = sessionsFolder('', account)
+  for (const folder of names(all))
+    for (const name of names(path.join(all, folder))) {
+      if (name.endsWith('.jsonl')) add(path.join(all, folder, name))
+      else helpersOf(path.join(all, folder, `${name}.jsonl`)).forEach(add)
+    }
+  return found
+}
+
+// How long each limit of Claude's plan runs before it starts again.
+const WINDOWS = { '5 hours': 5 * 60 * 60_000, 'This week': 7 * 24 * 60 * 60_000 }
 
 const known = new Map() // saved chat -> its name, for as long as the file stays the same
 function about(target, { size, mtimeMs }) {
@@ -158,6 +185,9 @@ export function watchChats(tell) {
   return { all, close: () => watchers.forEach((watcher) => watcher.close()) }
 }
 
+// A run can ask again and again, so its question is named by when it was asked too.
+const askedId = (run) => `${run.id} ${run.askedAt}`
+
 // An answer that named tasks, as the page shows it: what else it said, and then what came of each line.
 function withTasks(item, normal, handed) {
   const { tasks, rest } = askedTasks(item.text)
@@ -176,7 +206,7 @@ function withTasks(item, normal, handed) {
   ]
 }
 
-export function createChats({ runAI, factory, notify, changed = () => {} }) {
+export function createChats({ runAI, factory, notify, changed = () => {}, limits = () => [] }) {
   const here = new Map() // chat id -> a chat that Orkovo ran since it started: { running, project, cwd, title, text, question, … }
   const sent = new Map() // chat id -> messages that are not in the saved chat yet
   // Messages that were still waiting when Orkovo closed.
@@ -266,8 +296,8 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
   }
   const ORDER = ['ask', 'work', 'open', 'done']
   // shortcut: the 500 newest chats, add paging when someone needs older ones
-  // One project leaves out the steps of its tasks, which are in its Tasks tab. Both are done before the cut, so its older
-  // chats are not lost behind those.
+  // One project leaves out the steps of its tasks: its list has one line for each task. Both are done before the cut, so
+  // its older chats are not lost behind those.
   const list = (chats, project) => [...chats.values()].filter((chat) => !project || (chat.projectId === project && !chat.task)).sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.at.localeCompare(a.at)).slice(0, 500).map(({ inner, ...chat }) => chat)
 
   // ---- one chat -----------------------------------------------------------------
@@ -330,7 +360,7 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
     const last = page.rows.at(-1)
     const waiting = unread(chat.id, page.rows, away, own?.running || run)
     const stopped = last?.kind === 'note' && last.text === STOPPED
-    const question = own?.running ? own.question && shownQuestion(own) : run?.question && { id: run.id, kind: run.question.kind, text: run.question.text, detail: run.question.detail, options: run.question.options.map((label) => ({ label })) }
+    const question = own?.running ? own.question && shownQuestion(own) : run?.question && { ...run.question, id: askedId(run), run: run.id, ...(run.question.kind === 'problem' && { detail: run.found }), options: run.question.options.map((label) => ({ label })) }
     // What Claude is doing or asking now has its own place below the chat.
     const live = ['work', 'ask'].includes(chat.state)
     const asking = (words) => chat.inner.mode === 'normal' && askedTasks(words).tasks.length > 0
@@ -347,6 +377,8 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
       state: chat.state === 'done' && (stopped || own?.stopped || problem || last?.bad) ? 'stop' : chat.state,
       doing: chat.state !== 'work' ? '' : own?.summingUp ? 'Summing up the chat, to make room' : last?.kind === 'step' && !last.done ? last.doing : 'Working',
       text, question: question || null, waiting,
+      // What a TODO of this chat asks is asked here too.
+      todos: [...new Set((inner.handed ?? []).map((item) => item.task))],
       problem: last?.bad ? '' : problem,
     }
   }
@@ -407,19 +439,143 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
     return { items, count: rows.length + own.length }
   }
 
+  // ---- the sidebar --------------------------------------------------------------
+  // A part that was built in a related project is a task of its own there. Its work counts, and it is no TODO of its own.
+  const withParts = (tasks, all = new Map()) => {
+    for (const task of tasks)
+      if (task && !all.has(task.id)) withParts(task.runs.map((run) => run.childId && getTask(run.childId)), all.set(task.id, task))
+    return [...all.values()]
+  }
+
+  // The numbers, MCP servers and TODOs beside a chat or a task. `own` is the chat itself, `main` the chat that says how
+  // full it is, and `known` the servers that Claude Code named for it. `listed` are TODOs to show whose work does not count:
+  // the task that the chat of one of its steps belongs to.
+  async function sideOf({ tasks, listed = [], own, main = own, provider, account, known = [], quick }) {
+    const sum = { cost: 0, read: 0, written: 0, unpriced: 0, answers: 0, added: 0, removed: 0 }
+    const seen = new Set() // what was counted, so nothing counts twice
+    const files = new Set()
+    const servers = new Map() // by the name as it is in that of a tool
+    const used = new Set()
+    const know = (list = []) => list.forEach((server) => servers.set(server.name.replace(/[^\w-]/g, '_'), server))
+    let others = provider !== 'claude' // OpenAI and Google save no tokens in their chats
+    let lines = false // whether any change to the code could be read
+    let blind = provider === 'google' // and Google saves no changes either
+
+    // One chat with its helpers. `patches`: whether the lines it changed count, which those of a task with Git do not.
+    async function count({ provider, target, task }, patches) {
+      if (!target || files.has(target)) return
+      files.add(target)
+      others ||= provider !== 'claude'
+      blind ||= patches && provider === 'google'
+      const found = await numbersOf([target, ...helpersOf(target)], seen)
+      for (const key of ['cost', 'read', 'written', 'unpriced', 'answers']) sum[key] += found[key]
+      if (patches) {
+        lines ||= found.changes > 0
+        sum.added += found.added
+        sum.removed += found.removed
+      }
+      // In a task, `live` is Orkovo's own.
+      for (const name of found.servers) if (!(task && name === 'live')) used.add(name)
+    }
+
+    if (own) await count(own, true)
+    for (const task of withParts(tasks)) {
+      // As the task shows its changes: from Git, else what was kept when its worktree went.
+      const changed = (await factory.changes(task.id).catch(() => null)) ?? savedChanges(task.id)
+      lines ||= Boolean(changed)
+      for (const file of changed ?? []) {
+        sum.added += file.added
+        sum.removed += file.removed
+      }
+      for (const run of task.runs) {
+        await count({ provider: providerOf(task, run.step), target: runFile(task, run), task: true }, !changed)
+        know(run.servers)
+      }
+    }
+    know(known)
+    for (const name of used) if (!servers.has(name)) servers.set(name, { name, status: 'used' })
+
+    const tokens = others && !sum.answers ? null : sum
+    const code = blind && !lines ? null : sum
+    return {
+      added: code && code.added, removed: code && code.removed,
+      cost: tokens && tokens.cost, read: tokens && tokens.read, written: tokens && tokens.written, unpriced: tokens && tokens.unpriced,
+      context: main?.provider === 'claude' && main.target ? (await numbersOf([main.target])).context : null,
+      provider, account,
+      // A Normal chat of Claude starts without any.
+      servers: quick && !servers.size ? null : [...servers.values()],
+      todos: [...new Set([...listed, ...tasks].map((task) => task.id))],
+    }
+  }
+  const tasksNamed = (ids) => [...new Set(ids)].map((id) => getTask(id)).filter(Boolean)
+
+  // What a chat or a task used of the plan, in percent of each limit. Claude tells only what the whole plan has used, so this
+  // is worked out: its share of what all the chats of the account on this computer cost in the same time.
+  async function planPart({ tasks, own, provider, account }) {
+    const none = { limits: {}, today: null }
+    if (provider !== 'claude') return none
+    const now = Date.now()
+    const open = limits(provider, account).flatMap((limit) => {
+      const end = Date.parse(limit.resets)
+      const start = end - WINDOWS[limit.name]
+      return end > now && start <= now ? [{ ...limit, start }] : []
+    })
+    if (!open.length) return none
+    const week = open.find((limit) => limit.name === 'This week')
+    const starts = open.map((limit) => limit.start)
+    // There is no limit for a day, so today is told in parts of the week.
+    if (week) starts.push(Math.max(week.start, new Date(now).setHours(0, 0, 0, 0)))
+    const runs = withParts(tasks).flatMap((task) => task.runs.filter((run) => providerOf(task, run.step) === 'claude').map((run) => runFile(task, run)))
+    const mine = [own?.target, ...runs].flatMap((target) => (target ? [target, ...helpersOf(target)] : []))
+    const parts = await partsOf(accountFiles(account, Math.min(...starts)), mine, starts)
+    const of = (used, cost, all) => (all ? (used * cost) / all : 0)
+    const inWeek = week && parts[open.indexOf(week)].all
+    return {
+      limits: Object.fromEntries(open.map((limit, at) => [limit.name, of(limit.used, parts[at].own, parts[at].all)])),
+      today: week ? { all: of(week.used, parts.at(-1).all, inWeek), own: of(week.used, parts.at(-1).own, inWeek) } : null,
+    }
+  }
+
+  function chatWork(id) {
+    const { task, side, inner } = must(id)
+    const { provider, target, project, mode, handed = [], taskId } = inner
+    const runs = taskId ? getTask(taskId)?.runs.filter((run) => (run.chat ?? run.sessionId) === id) ?? [] : []
+    return {
+      tasks: tasksNamed(handed.map((item) => item.task)), listed: tasksNamed(taskId ? [taskId] : []), own: { provider, target, task: Boolean(task) },
+      // A folder on both sides keeps a copy of the chat in both accounts, so it is that of the side that last worked with it.
+      provider, account: side ? accountOf(getConfig(), side, provider) : inner.account ?? accountOf(getConfig(), project.space, provider),
+      known: [...runs.flatMap((run) => run.servers ?? []), ...(load('chats', {})[id]?.servers ?? [])],
+      quick: mode === 'normal' && provider === 'claude',
+    }
+  }
+  function taskWork(taskId) {
+    const task = taskAt(taskId)
+    const config = getConfig()
+    const project = config.projects.find((item) => item.id === task.projectId)
+    // The chat of the run that started last is the one that says how full it is.
+    const started = task.runs.filter((run) => run.startedAt).sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+    const run = started.findLast((item) => runFile(task, item)) ?? started.at(-1)
+    const provider = run ? providerOf(task, run.step) : task.steps.length ? providerOf(task, task.step) : config.spaces[project?.space]?.provider ?? 'claude'
+    return {
+      tasks: tasksNamed([task.id, ...(task.comments ?? []).flatMap((item) => item.tasks ?? []).map((one) => one.id)]),
+      main: run && { provider, target: runFile(task, run) }, provider, account: accountFor(config, project, provider),
+    }
+  }
+
   // ---- Claude's questions -------------------------------------------------------
-  function questionFor({ tool_name: name, input }, cwd, who) {
+  function questionFor(request, cwd, who) {
+    const { tool_name: name, input } = request
     const id = newId()
     if (name === 'AskUserQuestion') return { id, kind: 'claude', input, at: 0, answers: {} }
-    const options = [{ label: CHOICE.allow }, { label: CHOICE.refuse }]
-    if (name === 'Bash' || name === 'PowerShell') return { id, kind: 'permission', text: `Can ${who} run this command?`, about: input.description, detail: String(input.command), options }
-    if (name === 'Edit' || name === 'Write')
-      return { id, kind: 'permission', text: `Can ${who} change this file?`, change: { file: inside(input.file_path, cwd), before: input.old_string ?? '', after: input.new_string ?? input.content ?? '' }, options }
-    if (name === 'ExitPlanMode') return { id, kind: 'plan', text: `The plan is ready. Can ${who} start on it?`, detail: input.plan, options }
-    return { id, kind: 'permission', text: `Can ${who} do this?`, about: describe(name, input), detail: JSON.stringify(input, null, 2), options }
+    const yes = { label: CHOICE.allow }, no = { label: CHOICE.refuse }
+    if (name === 'ExitPlanMode') return { id, kind: 'plan', text: `The plan is ready. Can ${who} start on it?`, detail: input.plan, options: [yes, no] }
+    const always = alwaysOf(request)
+    return { id, kind: 'permission', ...permissionOf(request, cwd, who), always, options: [yes, ...(always ? [{ label: always.label }] : []), no] }
   }
   function shownQuestion({ question }) {
-    if (question.kind !== 'claude') return question
+    // The rules that “don’t ask again” allows stay here. The page only gets the words.
+    const { always, ...shown } = question
+    if (question.kind !== 'claude') return shown
     const { question: text, options = [], multiSelect } = question.input.questions[question.at]
     const { length } = question.input.questions
     return {
@@ -438,6 +594,7 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
       question.answers[question.input.questions[question.at].question] = text
       if (++question.at === question.input.questions.length) close({ behavior: 'allow', updatedInput: { ...question.input, answers: question.answers } })
     } else if (text === CHOICE.allow) close(true)
+    else if (text === question.always?.label) close(question.always.answer)
     else {
       close(false)
       if (text !== CHOICE.refuse) steer(id, own, { text })
@@ -481,6 +638,8 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
     if (!own.say(message.whole ?? message.text)) own.late.push(message.whole ?? message.text) // Claude is closing: this starts it again
   }
 
+  // Claude Code names its MCP servers at the start of each answer. They are only saved when that changed.
+  const keepServers = (id, servers) => JSON.stringify(load('chats', {})[id]?.servers) !== JSON.stringify(servers) && know(id, { servers })
   function notesFor(config, project, related, normal) {
     const design = designFor(project)
     fs.mkdirSync(file('briefs'), { recursive: true, mode: 0o700 })
@@ -589,6 +748,7 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
       },
       // Each message as a whole, once it is written.
       onActivity: (_, whole) => whole && handOver(id, own, whole),
+      onServers: (servers) => keepServers(id, servers),
       // Normal mode changes nothing, so there is nothing to ask.
       onAsk: normal ? undefined : (request) => (asking = asking.then(() => new Promise((resolve) => {
         if (own.stopped || !own.running) return resolve(false)
@@ -632,6 +792,22 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
       const from = pageStart(chat.inner.target, before)
       return { from, items: settle(chat, itemsOf(pageRows(chat.inner.target, from, before))) }
     },
+    /** The steps of a chat that changed a file, also those far back. The page only has the end of a long one. */
+    // shortcut: reads the whole chat each time, keep what was read when very long chats make that slow
+    changes(id) {
+      const { target, size } = must(id).inner
+      if (!target) return { items: [] }
+      const items = itemsOf(pageRows(target, 0, size)).filter((item) => item.change)
+      // What its helpers changed is not in the chat itself.
+      return { items: [...items, ...helpersOf(target).flatMap(helperChanges)].sort((a, b) => String(a.at).localeCompare(String(b.at))) }
+    },
+    /** What the sidebar shows beside a chat. Its TODOs are the tasks it made, and their work counts with it. */
+    side: (id) => sideOf(chatWork(id)),
+    /** The same beside a task. Its TODOs are the task and those it added. */
+    taskSide: (taskId) => sideOf(taskWork(taskId)),
+    /** How much of the plan a chat or a task used. Apart from the rest, as it reads all chats of the last week the first time. */
+    part: (id) => planPart(chatWork(id)),
+    taskPart: (taskId) => planPart(taskWork(taskId)),
     /** Every picture of a chat, also those far back. */
     async pictures(id) {
       const { target } = must(id).inner
@@ -700,7 +876,7 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
       const chat = must(id)
       const own = here.get(id)
       const { provider, thread, away, foreign, run, taskId, project, cwd, mode } = chat.inner
-      const question = own?.running ? own.question && shownQuestion(own) : run?.question && { id: run.id }
+      const question = own?.running ? own.question && shownQuestion(own) : run?.question && { id: askedId(run) }
       if (body.question && body.question !== question?.id) throw new Error('That question has already been answered.')
       const message = body.lost ? lostOf(id) : messageFrom(body)
       const how = { stay: body.stay === true, work: body.work }
@@ -713,7 +889,8 @@ export function createChats({ runAI, factory, notify, changed = () => {} }) {
         if (question) answer(id, own, message.whole)
         else steer(id, own, message)
       } else if (run?.question) {
-        const told = run.question.kind === 'permission' && ![CHOICE.allow, CHOICE.refuse].includes(message.whole)
+        // Words that are none of the answers say what to do instead, and show in the chat as a message.
+        const told = run.question.kind === 'permission' && !run.question.options.includes(message.whole)
         factory.answer(taskId, run.id, message.whole)
         if (told) remember(id, message)
       } else if (run) {

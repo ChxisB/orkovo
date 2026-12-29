@@ -102,7 +102,7 @@ function Choose({ project, onChoose, onClose }: { project: Project; onChoose: (c
   )
 }
 
-/** On the Tasks tab, only when the issues have stopped coming in. */
+/** On the Overview, only when the issues have stopped coming in. */
 export function JiraTrouble({ project }: { project: Project }) {
   const { state } = useStore()
   const account = state.spaces[project.space].jira

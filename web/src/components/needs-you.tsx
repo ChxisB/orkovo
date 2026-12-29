@@ -1,7 +1,7 @@
 // Every task that waits for the person, in one list: which task it is, where it is, what it asks, and the answers.
 import { useId } from 'react'
 import { SmallHead } from '@/components/bits'
-import { QuestionCard } from '@/components/question'
+import { Question, useTaskQuestion } from '@/components/question'
 import { Button } from '@/components/ui/button'
 import { useStore, type Run, type Task } from '@/lib/api'
 import { ago, isSnoozed, questionsOf, stepName } from '@/lib/format'
@@ -25,6 +25,7 @@ export function NeedsYou({ tasks }: { tasks: Task[] }) {
 function Entry({ task }: { task: Task }) {
   const { projectName, send } = useStore()
   const id = useId()
+  const taskQuestion = useTaskQuestion()
   const questions = questionsOf(task).filter((run) => !isSnoozed(run))
   const failed = task.status === 'failed' ? task.runs.findLast((run) => run.error) : undefined
   const steps = [...new Set((questions.length ? questions : failed ? [failed] : []).map((run) => where(task, run)))]
@@ -39,12 +40,10 @@ function Entry({ task }: { task: Task }) {
         <span className="shrink-0 text-xs leading-5 text-muted-foreground">{ago(since(task))}</span>
       </div>
       {questions.map((run) => {
-        const { kind } = run.question!
-        const look = kind === 'plan' ? { to: `#/tasks/${task.id}/plan`, words: 'Read the plan' } : kind === 'ship' ? { to: `#/tasks/${task.id}/${made}`, words: 'Look at the result first' } : undefined
+        const asked = taskQuestion(task, run, steps.length > 1 ? where(task, run) : undefined)
         return (
-          <div key={run.id + run.askedAt} className="border-t">
-            {steps.length > 1 && <p className="px-5 pt-3 text-xs font-medium text-muted-foreground wrap-anywhere">{where(task, run)}</p>}
-            <QuestionCard task={task} run={run} compact className="rounded-none border-0 pt-3 pb-1.5" more={look && <a href={look.to} className="px-1 text-[13px] font-medium underline underline-offset-4">{look.words}</a>} />
+          <div key={asked.key} className="border-t">
+            <Question asked={asked} compact more={run.question!.kind === 'ship' && <a href={`#/tasks/${task.id}/${made}`} className="px-2.5 text-[13px] font-medium underline underline-offset-4">Look at the result first</a>} />
           </div>
         )
       })}

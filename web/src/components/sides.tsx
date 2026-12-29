@@ -33,7 +33,7 @@ export function SharedSettings({ project, brief }: { project: Project; brief?: b
   const out = SIDES.filter((side) => !state.spaces[side].ai.claude.signedIn)
   return (
     <>
-      <Setting title="Settings from" about={<>{!brief && 'Its steps, standards, design system, Obsidian notes and Jira come from this side. '}If you change it, its design system, notes folder and Jira project are cleared, and related projects of the other side lose access to it.</>}>
+      <Setting title="Settings from" about={<>{!brief && 'Its steps, agents, standards, design system, Obsidian notes and Jira come from this side. '}If you change it, its design system, notes folder and Jira project are cleared, and related projects of the other side lose access to it.</>}>
         <SideSelect label={`Settings from, for ${project.name}`} value={project.space} onChange={(space) => save({ space })} />
       </Setting>
       <Setting

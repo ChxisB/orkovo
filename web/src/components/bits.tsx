@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
-import { ChevronRightIcon, MinusIcon, PlusIcon, type LucideIcon } from 'lucide-react'
+import { ChevronRightIcon, MinusIcon, PlusIcon, Undo2Icon, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { Task } from '@/lib/api'
 import { duration, statusNow, waitedMs, workedMs, type Tone } from '@/lib/format'
@@ -108,10 +108,22 @@ export const Label = ({ className, ...props }: ComponentProps<'label'>) => <labe
 export function Stepper({ value, min, max, label, onChange }: { value: number; min: number; max: number; label: string; onChange: (value: number) => void }) {
   return (
     <div role="group" aria-label={label} className="flex items-center rounded-lg border border-input">
-      <Button variant="ghost" size="icon-sm" aria-label="One less" disabled={value <= min} onClick={() => onChange(value - 1)}><MinusIcon /></Button>
+      {/* In a form, a button without a type would send it. */}
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="One less" disabled={value <= min} onClick={() => onChange(value - 1)}><MinusIcon /></Button>
       <output className="w-8 text-center text-sm font-medium tabular-nums">{value}</output>
-      <Button variant="ghost" size="icon-sm" aria-label="One more" disabled={value >= max} onClick={() => onChange(value + 1)}><PlusIcon /></Button>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="One more" disabled={value >= max} onClick={() => onChange(value + 1)}><PlusIcon /></Button>
     </div>
+  )
+}
+/** How many agents work at once: a number of its own, or else the one of its plan or project, which is then shown. */
+export function AgentsAtOnce({ value, follows, from, onChange }: { value?: number; follows: number; from: 'plan' | 'project'; /** null: follow the plan or project again. */ onChange: (value: number | null) => void }) {
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <Stepper label="Agents at once" value={value ?? follows} min={1} max={20} onChange={onChange} />
+      {value === undefined
+        ? <span className="text-[13px] font-normal text-muted-foreground">Same as the {from}</span>
+        : <Quiet type="button" onClick={() => onChange(null)}><Undo2Icon />Use the {from} setting ({follows})</Quiet>}
+    </span>
   )
 }
 /** Pick one of a few, all in view. */

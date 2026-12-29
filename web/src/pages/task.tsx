@@ -1,11 +1,12 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { AlarmClockIcon, ArchiveIcon, EllipsisIcon, InfoIcon, Maximize2Icon, MessageSquareIcon, SquareIcon, Trash2Icon, XIcon } from 'lucide-react'
+import { AlarmClockIcon, ArchiveIcon, EllipsisIcon, InfoIcon, Maximize2Icon, MessageSquareIcon, Trash2Icon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { ArtifactCard, Gallery } from '@/components/artifact-card'
-import { Quiet, StateWord, useClock, Word, Worked } from '@/components/bits'
+import { AgentsAtOnce, StateWord, useClock, Word, Worked } from '@/components/bits'
+import { ChatSide } from '@/components/chat-side'
 import { Checklist, Progress } from '@/components/checklist'
 import { Diff } from '@/components/code'
-import { whenRead } from '@/components/comments'
+import { madeAt, whenRead } from '@/components/comments'
 import { Confirm } from '@/components/confirm'
 import { Files, Sources } from '@/components/document'
 import { FlowMap } from '@/components/flow-map'
@@ -13,9 +14,10 @@ import { LiveView } from '@/components/live-view'
 import { Markdown } from '@/components/markdown'
 import { drafts, MessageBox, QuietTrigger } from '@/components/message-box'
 import { Bar, Page } from '@/components/page'
+import { Questions, useTaskQuestion } from '@/components/question'
 import { LEVEL } from '@/components/related'
 import { Foot, Log, SideButton, Split, Top, useEnd, useSide, type Panel } from '@/components/story'
-import { PlanOf, TaskTags, useDismiss } from '@/components/task-extras'
+import { Main, PlanOf, TaskTags, useDismiss } from '@/components/task-extras'
 import { AfterTest, Now, Outcome, Told } from '@/components/task-story'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
@@ -23,18 +25,17 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/select'
 import { SheetTitle } from '@/components/ui/sheet'
 import { go, useRead, useStore, withSteps, type ChangedFile, type FullTask, type Task } from '@/lib/api'
-import { aiOf, chatOf, clock, isSnoozed, questionsOf, statusOf, stepName } from '@/lib/format'
+import { aiOf, chatOf, clock, isSnoozed, planAgentsOf, questionsOf, statusOf, stepName } from '@/lib/format'
 import { written } from '@/lib/written'
 
 export default function TaskPage({ id, tab = '' }: { id: string; tab?: string }) {
   const { state } = useStore()
   const slim = state.tasks.find((item) => item.id === id)
-  if (!slim) return <Page title="This task is gone" trail={[['Tasks', '/tasks']]} about="It was removed, or its project was."><Button asChild variant="outline" className="self-start"><a href="#/tasks">See all tasks</a></Button></Page>
+  if (!slim) return <Page title="This task is gone" trail={[['Chats', '/chats']]} about="It was removed, or its project was."><Button asChild variant="outline" className="self-start"><a href="#/chats">See all chats</a></Button></Page>
   return <Open key={id} task={withSteps(state, slim)} tab={tab} />
 }
 
-/** `part` is the sub-task to start at. */
-type Drawer = { part?: string; close: () => void }
+type Drawer = { close: () => void }
 
 /** The same task, in a drawer over the page you are on. */
 export function TaskPeek({ id, ...drawer }: { id: string } & Drawer) {
@@ -50,9 +51,10 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   const { id } = task
   const { data: full } = useRead<FullTask>(`/tasks/${id}`, task.updatedAt)
   const { data: changed } = useRead<{ files: ChangedFile[] }>(task.startedAt && task.kind === 'task' ? `/tasks/${id}/changes` : '', task.updatedAt)
+  const taskQuestion = useTaskQuestion()
   const [box, setBox] = useState(0)
   const [step, setStep] = useState(NOW)
-  const [picked, setPicked] = useState(drawer?.part ?? '')
+  const [picked, setPicked] = useState('')
   const foot = useRef<HTMLDivElement>(null)
   // A new plan can leave out the sub-task that was open.
   const part = task.checklist?.some((item) => item.title === picked) ? picked : ''
@@ -60,8 +62,12 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   // A test keeps the look of a chat when it is over: what it found is in the story.
   const finished = task.kind === 'task' && !task.tryOut && !task.answered && (statusOf(task) === 'check' || task.status === 'done')
   const tested = Boolean(task.tryOut) && task.status === 'done'
-  const side = useSide(tab, !finished || Boolean(tab))
-  const end = useEnd(!finished)
+  // A test is watched in the live view, so its panel starts there.
+  const side = useSide(tab || (task.tryOut ? 'live' : ''), Boolean(tab))
+  // Finished work opens at its result. Once the person writes there, the page follows to the answer.
+  const since = madeAt(task)
+  const [wrote, setWrote] = useState<string>()
+  const end = useEnd(!finished || (Boolean(since) && wrote === since))
   useClock(active)
   // The drawer has no side panel. What would open there opens in full view.
   const look = (panel: string) => (drawer ? void go(`/tasks/${id}/${panel}`) : side.show(panel))
@@ -74,10 +80,19 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   const code = !task.work || task.work === 'code'
   const tries = full?.tries ?? []
   const planStep = task.steps.find((item) => item.kind === 'plan')?.name ?? 'Plan'
-  const agreed = task.runs.flatMap((run) => (run.kind === 'plan' ? run.answers : [])).at(-1)
+  // The last word on the plan that is shown. One that is asked about now has none yet.
+  const agreed = task.runs.findLast((run) => run.kind === 'plan' && !run.answered)?.answers.at(-1)
+  const waits = questionsOf(task).sort((a, b) => (a.askedAt ?? '').localeCompare(b.askedAt ?? ''))
+  // With several, each one says which step it is from.
+  const asked = waits.map((run) => taskQuestion(task, run, waits.length > 1 ? [stepName(task, run.step), run.part].filter(Boolean).join(': ') : undefined))
   const toQuestion = () => {
     if (side.big) side.grow()
-    setTimeout(() => document.getElementById('question')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50)
+    setTimeout(() => {
+      const at = document.getElementById('question')
+      const closed = at?.querySelector<HTMLElement>('[data-show]')
+      if (closed) closed.click()
+      else at?.querySelector<HTMLElement>('[data-row]')?.focus()
+    }, 50)
   }
 
   const live: Panel | false = tries.length > 0 && { id: 'live', name: 'Live view', roomy: task.tryOut, view: <LiveView task={task} tries={tries} comments={full?.comments} big={side.big} onNext={toQuestion} /> }
@@ -86,8 +101,9 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
     code && files.length > 0 && { id: 'changes', name: 'Changes', roomy: true, view: <Diff files={files.map((file) => ({ ...file, note: file.binary ? 'This is not a text file, so there is no code to show.' : 'The content did not change, only the file itself.' }))} /> },
   ]
   const panels = ([
+    { id: 'overview', name: 'Overview', slim: true, view: <ChatSide at={`/tasks/${id}/side`} stamp={task.updatedAt} /> },
     ...(finished ? [...made, live] : [live, ...made]),
-    task.hasPlan && { id: 'plan', name: planStep, view: <div className="px-5 pt-1 pb-8">{agreed && <p className="mb-3 text-[13px] text-muted-foreground">You agreed at {clock(agreed.at)}</p>}{full?.plan && <Markdown text={full.plan} />}</div> },
+    task.hasPlan && { id: 'plan', name: planStep, view: <div className="px-5 pt-1 pb-8">{agreed && <p className="mb-3 text-[13px] text-muted-foreground">{task.kept ? `You kept this plan at ${clock(agreed.at)} and stopped there` : `You agreed at ${clock(agreed.at)}`}</p>}{full?.plan && <Markdown text={full.plan} />}</div> },
     full?.map && { id: 'map', name: 'Flow map', roomy: true, view: <FlowMap key={full.updatedAt} map={full.map} files={files.map((file) => file.path)} busy={active ? task.runs.filter((run) => run.status === 'running').map((run) => run.activity) : []} /> },
     Boolean(task.sources?.length) && { id: 'sources', name: 'Sources', view: <div className="p-4 pt-1"><Sources items={task.sources!} /></div> },
     task.artifacts.length > 0 && { id: 'artifacts', name: 'Artifacts', view: <div className="flex flex-col gap-5 px-5 pt-1 pb-8"><Gallery>{task.artifacts.map((item) => <ArtifactCard key={item.slug} item={state.artifacts.items.find((other) => other.url === item.url) ?? { ...item, preview: null }} />)}</Gallery><p className="text-[13px] text-muted-foreground"><a className="underline underline-offset-4" href={`#/projects/${task.projectId}/artifacts`}>Add another one</a> from the project.</p></div> },
@@ -96,7 +112,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   const talks = task.kind === 'task' && task.status !== 'dismissed'
   // How the task is doing, and what can be done now, sit inside the message box, so nothing lies over the messages. They go
   // to the top line when that box is not on screen: there is none, or an enlarged side panel covers it.
-  const atTop = !talks || (!drawer && side.open && side.big && panels.length > 0)
+  const atTop = !talks || (!drawer && side.open && side.big)
 
   const later = active ? task.steps.slice(task.steps.findIndex((item) => item.id === task.step) + 1) : []
   const target = later.some((item) => item.id === step) ? step : NOW
@@ -107,7 +123,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
     await send('POST', `/tasks/${id}/live`, { do: 'open', address: page })
   }
   const read = !code && task.files?.length ? () => look('files') : undefined
-  const ask = part ? 'Say something about this sub-task' : task.tryOut ? (tested ? 'Say what else to try' : 'Say something about this test') : finished ? 'Ask a question, or ask for a change' : active || task.status === 'stopped' ? 'Ask something, or say what to change' : 'Say something about this task'
+  const ask = part ? 'Say something about this sub-task' : task.tryOut ? (tested ? 'Say what else to try' : 'Say something about this test') : finished ? 'Ask something, ask for a change, or say it is good' : active || task.status === 'stopped' ? 'Ask something, or say what to change' : 'Say something about this task'
   const pick = (next: string) => {
     setPicked(next)
     if (next) setTimeout(() => foot.current?.querySelector('textarea')?.focus(), 0)
@@ -127,11 +143,12 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
       <Log end={end} gap={finished ? 'gap-[34px] py-7' : undefined}>
         {finished
           ? <Outcome task={task} full={full} files={code ? files : []} onFiles={() => look('changes')} onDocument={read} onShow={show} onFinish={(text) => { drafts.set(boxId, text); setBox(box + 1) }} />
-          : <><Told task={task} full={full} /><Now task={task} files={code ? files : []} onPlan={task.hasPlan ? () => look('plan') : undefined} onFiles={() => look('changes')} onDocument={read} />{tested && <AfterTest task={task} />}</>}
+          : <><Told task={task} full={full} /><Now task={task} files={code ? files : []} onFiles={() => look('changes')} onDocument={read} />{tested && <AfterTest task={task} />}</>}
       </Log>
-      {talks && (
+      {(talks || asked.length > 0) && (
         <Foot>
-          <div ref={foot}>
+          <div id="question"><Questions items={asked} /></div>
+          {talks && <div ref={foot}>
             <MessageBox
               key={box} id={boxId} project={{ id: task.projectId, name: projectName(task.projectId) }} focus={box > 0} label={ask} placeholder={ask}
               hint={part ? whenRead(task, part) : target === NOW ? tested ? `${aiOf(task, task.step)} tries it again. It changes no code.` : whenRead(task) : `${aiOf(task, target)} reads it when the task gets to ${stepName(task, target)}.`}
@@ -149,9 +166,14 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
                   <div className="ml-auto flex items-center gap-1.5"><Main task={task} /></div>
                 </div>
               )}
-              onSend={async (message) => Boolean(await send('POST', `/tasks/${id}/comment`, { ...message, step: part || target === NOW ? '' : target, ...(part && { part }) }))}
+              onSend={async (message) => {
+                if (!(await send('POST', `/tasks/${id}/comment`, { ...message, step: part || target === NOW ? '' : target, ...(part && { part }) }))) return false
+                setWrote(since)
+                end.atEnd.current = true
+                return true
+              }}
             />
-          </div>
+          </div>}
         </Foot>
       )}
     </>
@@ -175,40 +197,14 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   )
   return (
     <>
-      <Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}/tasks`]]} badge={atTop && badge} actions={<>{atTop && <Main task={task} />}<More task={task} full={full} />{panels.length > 0 && <SideButton side={side} />}</>} />
+      <Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}/chat`]]} badge={atTop && badge} actions={<>{atTop && <Main task={task} />}<More task={task} full={full} /><SideButton side={side} /></>} />
       <Split side={side} panels={panels} label="Task">{story}</Split>
     </>
   )
 }
 
-/** What matters now for the task, as buttons. */
-function Main({ task }: { task: Task }) {
-  const { send } = useStore()
-  const [busy, setBusy] = useState(false)
-  const act = (what: string, body = {}) => send('POST', `/tasks/${task.id}/${what}`, body)
-  // A task that waits after your question is told to go on, as if you wrote it.
-  const paused = questionsOf(task).some((run) => run.question!.kind === 'pause')
-  const goOn = async () => {
-    setBusy(true)
-    await (paused ? act('comment', { text: 'Continue' }) : act('start'))
-    setBusy(false)
-  }
-  const good = async () => {
-    if (await act('checked', { on: true })) toast('Done. It moves out of your list.', { action: { label: 'Undo', onClick: () => act('checked', { on: false }) } })
-  }
-  return (
-    <>
-      {task.status === 'active' && <Quiet type="button" onClick={() => act('stop')}><SquareIcon />Stop</Quiet>}
-      {(paused || ['stopped', 'failed'].includes(task.status)) && <Button type="button" size="sm" disabled={busy} onClick={goOn}>Continue</Button>}
-      {task.status === 'upcoming' && <Button type="button" size="sm" onClick={() => act('start')}>Start now</Button>}
-      {task.status === 'dismissed' && <Button type="button" size="sm" onClick={() => act('restore')}>Bring back</Button>}
-      {task.status === 'done' && task.ready && <Button type="button" size="sm" onClick={good}>Looks good</Button>}
-    </>
-  )
-}
-
 /** The rest that can be done with the task, behind the dots. */
-function More({ task, full, onRemoved = () => go('/tasks') }: { task: Task; full?: FullTask | null; onRemoved?: () => void }) {
+function More({ task, full, onRemoved = () => go('/chats') }: { task: Task; full?: FullTask | null; onRemoved?: () => void }) {
   const { send } = useStore()
   const dismiss = useDismiss()
   const [details, setDetails] = useState(false)
@@ -248,6 +244,7 @@ function Details({ task, full, open, onChange }: { task: Task; full?: FullTask |
   const { state, send, projectName } = useStore()
   const project = state.projects.find((item) => item.id === task.projectId)
   const related = project ? state.projects.filter((other) => project.links[other.id] && (!task.related || task.related.includes(other.id))) : []
+  const planAgents = project && planAgentsOf(project, task.group)
   return (
     <Dialog open={open} onOpenChange={onChange}>
       <DialogContent className="max-h-[85svh] overflow-y-auto sm:max-w-xl">
@@ -258,6 +255,7 @@ function Details({ task, full, open, onChange }: { task: Task; full?: FullTask |
           <Info name="Project"><a className="underline underline-offset-4" href={`#/projects/${task.projectId}`}>{projectName(task.projectId)}</a></Info>
           {task.startedAt && <Info name="Time"><Worked task={task} /></Info>}
           {task.kind === 'task' && <Info name="Plan"><span className="flex flex-wrap items-center gap-2"><TaskTags task={task} />{task.status !== 'dismissed' && <PlanOf task={task} />}</span></Info>}
+          {project && task.kind === 'task' && task.status !== 'dismissed' && <Info name="Agents at once"><AgentsAtOnce value={task.maxAgents} follows={planAgents ?? project.factory.maxSubagents} from={planAgents === undefined ? 'project' : 'plan'} onChange={(agents) => send('PATCH', `/tasks/${task.id}`, { agents })} /></Info>}
           {related.length > 0 && <Info name="Related projects"><a className="underline underline-offset-4" href={`#/projects/${task.projectId}/related`}>{related.map((other) => `${other.name}, ${LEVEL[project!.links[other.id].level].toLowerCase()}`).join('; ')}</a></Info>}
           {task.branch && <Info name="Branch"><code className="font-mono text-[13px]">{task.branch}</code></Info>}
           {task.worktree && (

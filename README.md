@@ -23,6 +23,7 @@
 <p align="center">
   <a href="#get-started"><b>Get started</b></a> ·
   <a href="#the-factory"><b>The factory</b></a> ·
+  <a href="#agents"><b>Agents</b></a> ·
   <a href="#live-view"><b>Live view</b></a> ·
   <a href="#dashboard"><b>Dashboard</b></a> ·
   <a href="#tasks"><b>Tasks</b></a> ·
@@ -61,12 +62,15 @@ a part and do it later.
 | What does it cost? | Work counts towards [your own plan](#how-it-works). No API key is asked for or used |
 | Where is my data? | On your computer, in [`~/.orkovo`](#how-it-works) |
 | Can I change how the work is done? | Yes. [Add, change and repeat steps](#the-factory), for every project or for one |
+| Can I set up agents of my own? | Yes, if you want to. [Each has its own knowledge and skills](#agents), and it works without them too |
+| Can I choose how many work at once? | Yes. For each [side, project, plan or task](#how-many-work-at-once) |
 | Can I watch it try out the work? | Yes. The [live view](#live-view) shows the website, app, API or document while it is checked, and you can take over |
 | Can I keep work and my own projects apart? | Yes. [Work and Personal each have their own](#work-and-personal) accounts and settings. Only a folder that you put [on both sides](#one-folder-on-both-sides) is shared |
 | Can I just ask something? | Yes. [Press Tab for Normal](#normal-factory-and-test) |
 | Can it test my app like a person would? | Yes. [Press Tab for Test](#normal-factory-and-test), say what to try, and it shows what it found |
 | Can I see a change before it is built? | Yes. A [flow map](#flow-maps) shows how it works now and how it will work |
-| Can I see and steer my chats? | Yes. Every Claude Code chat in your projects is [in one list](#chats) |
+| Can I see and steer my chats? | Yes. Every Claude Code chat in your projects is [in one list](#chats), with your tasks |
+| Can I see what a chat used? | Yes. The [sidebar](#the-sidebar) shows the lines changed, the cost, the tokens and your limits |
 | Can I see how my projects are doing? | Yes. The [Dashboard](#dashboard) shows all of them, and each one has an Overview |
 | Can it work through a list by itself? | Yes. Put tasks in [a plan](#plans) and let the plan run |
 | What if my plan runs out? | The work waits, and [carries on by itself](#when-a-plan-runs-out) when your plan starts again |
@@ -177,6 +181,8 @@ These are the steps for code you start with:
 - **Each step has its own settings:** who does it, the model, the effort from low
   to max, and a command that must pass. A step where you chose nobody follows your
   [default AI](#claude-openai-and-google).
+- **An agent for a step**, if you want one. Choose one of [your own](#agents), or
+  one of Claude Code. Without one, the AI does the step by itself.
 - **A second opinion.** A step can
   [ask the AI of another company](#ask-another-ai-while-it-works) in the middle
   of its work.
@@ -208,7 +214,7 @@ came from. In research, every source is opened again to see if it really says so
 
 | Setting | Starts as | What it does |
 | --- | --- | --- |
-| Subagents at once | 3 | The most that may work on one project together, from 1 to 20 |
+| Agents at once | 1 | The most that may work on one project together, from 1 to 20. With more, work is done sooner and your plan is used up faster. A [plan or a task](#how-many-work-at-once) can have its own number |
 | Worktrees | Off | Gives each task its own copy of the code, so tasks can run side by side |
 | Wait for my OK after the plan | On | Nothing is built until you agree with the plan |
 | Permissions | Only ask at Ship | Or ask before risky commands, or before every change |
@@ -217,6 +223,52 @@ Whatever you already allow in your own Claude settings stays allowed. If you
 allow every command there, Orkovo will not ask about commands either.
 
 </details>
+
+### How many work at once
+
+When a plan splits a task into [sub-tasks](#sub-tasks), several can be worked on
+side by side. You choose how many, from 1 to 20. The closest number counts:
+
+| Where you set it | What it limits |
+| --- | --- |
+| **The task**: when you write it, or under **Details** in its menu, also while it works | That task alone |
+| **The plan**: beside the plan, under **Plans** on the Overview of a project | All tasks of that [plan](#plans) together |
+| **The project**: in its settings | Everything that works in that project |
+| **The side**: in **Settings**, **Factory** | Every project of Work or Personal that has no number of its own |
+
+A task or a plan with its own number uses that one, also when it is higher than
+the project's. The planner is told the number of a task or a plan, so it splits
+the work to match when it can.
+
+## Agents
+
+An agent is a helper that you set up once and use again, such as a tester or a
+writer. Make them on the **Agents** page. They are an extra: without any, Claude,
+or the AI you chose, does everything.
+
+| In a profile | What it is for |
+| --- | --- |
+| **Name** and a face or picture of your own | So you see on each task who works on it |
+| **What it is good at** | The planner reads this to choose who does what |
+| **How it works** | Instructions for the way it does its job |
+| **What it should know** | Facts and rules, and files you add for it to read |
+| **Skills** | Skills of Claude Code, from your own folder or your projects. It uses them without asking |
+
+- **Give one to a step** in your factory, and it does that step every time.
+- **Or let the planner choose.** For each sub-task it picks the agent that fits
+  best, or none. That is what **The plan chooses** means on Build.
+- **The AI and the model stay with the step.** An agent says who does the work and
+  what it knows, not which AI runs it. Claude, OpenAI and Google can all work as
+  one of your agents.
+- **An agent gets no new permissions.** It can do what its step can do, and its
+  skills.
+- **Work and Personal each have their own** agents. One side never gets those of
+  the other.
+- **You see who works on what.** The faces are on the task lines in
+  [Chats](#tasks), in the checklist and in the story of a task. Where no agent did
+  it, you see the AI.
+- **Removing an agent** puts its steps back to no agent. Finished work still shows
+  its name.
 
 ## Live view
 
@@ -276,11 +328,15 @@ it shows what is checked, what passed and what went wrong.
 
 ## Dashboard
 
-The **Dashboard** shows how your projects are doing. At the top you see how many
-tasks need you, are being worked on and are ready to check, and how many you
-finished in the last 7 days. A chart shows the finished tasks of each day for two
-weeks. Below it is one line for each project, with the ones that need you first.
-A line also says how long the AI worked there, and takes you to its chat.
+The **Dashboard** shows how your projects are doing. It opens with one sentence
+about what matters most, such as "2 tasks need you", and a chart of the tasks you
+finished on each day for two weeks. Below are four numbers: how many tasks need
+you, are being worked on and are ready to check, and how many you finished in the
+last 7 days.
+
+Each project is a card, with the ones that need you first. A card shows what goes
+on there, what you finished, its code and your AI use, and takes you to its chat.
+Choose **Table** to see the projects as rows.
 
 It also shows your code and your AI use, for all projects and for each one:
 
@@ -294,42 +350,54 @@ It also shows your code and your AI use, for all projects and for each one:
 The cost is an estimate, not a bill: a Claude plan does not report credits.
 Tokens and cost count Claude only, not OpenAI or Google.
 
-Press a project in the menu on the left to open its **Overview**: what the project
-is and its last commit, its numbers and chart, the tasks that are going on and its
-newest chats.
+Press a project in the menu on the left to open its **Overview**. It opens the
+same way, with what matters most there, the start of what the project says it is,
+a chart, and buttons for a new task and a new chat. Below are the same four
+numbers, its [plans](#plans), the tasks that are going on with how far each one
+is, and its code and AI use. On the side are what the project is, such as its
+branch and last commit, a few more numbers and its three newest chats. In a
+narrow window the side comes below.
 
-Under the project in the menu are **Chats**, **Tasks**, **Artifacts**,
-**Context** and **Related**. The cog at the top right of the Overview opens the
-project's settings. The arrow beside a project opens and
-closes that list. **Chats** holds only the chats of this project.
+
+Under the project in the menu are **Chats**, **Artifacts**, **Context** and
+**Related**. The cog at the top right of the Overview opens the project's
+settings. The arrow beside a project opens and closes that list. **Chats** holds
+only the chats and tasks of this project, and shows beside its name how many tasks
+are open, or how many need you.
 
 ## Tasks
 
-The Tasks page shows your tasks in three ways. **Tasks** under a project does the
-same for that project.
+Tasks are in the same lists as your chats: **Chats** in the menu, and **Chats**
+under each project. A task has one line there, with how it is doing and how many
+of its sub-tasks are done, such as 2/5.
 
-| View | Good for |
+| Group | What is in it |
 | --- | --- |
-| **Board** | Seeing every step at once, with the tasks in it as cards |
-| **List** | Finding a task, with search and filters |
-| **Flow** | Seeing how many tasks are in each step, and where one waits for you |
+| **Needs you** | A question, a problem, or work that is ready to check |
+| **Going on** | Work and chats that are not finished, also stopped tasks |
+| **Up next** | Tasks that wait to start. It stays closed until you open it |
+| **Today** to **Older** | What is finished, by day |
+| **No longer needed** | Tasks you put aside. It stays closed, and **Bring back** gets one again |
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/board-dark.webp">
-    <img src=".github/readme/board-light.webp" alt="A task board with a column for each step, and cards that show how long a task is in its step or that it needs an answer" width="100%">
-  </picture>
-</p>
+**New task** above the list opens the full form. The search on **Chats** finds
+tasks by their name, project, plan or Jira key. To find any task, chat or project
+from anywhere, press ⌘K on a Mac, or Ctrl K.
 
-Press a task and it opens in a drawer on the right, over the page you are on. It
-reads like a [chat](#chats): every step line by line, with the code it changed
-and the pictures it saw, then what it asks you and what you said. What you wrote
-is on the right, under **You**, and the AI is named where it starts to speak. New
-lines come in while the AI works. The top shows how far it is. **Full view**
+Small faces on the line of a task show who is on it: the [agents](#agents) working
+on it now, or else the ones that did. Where there is no agent, it is the letter of
+the AI. Point at them to see the names. A task that has not started shows none.
+
+
+Press a task and it opens. It reads like a [chat](#chats): every step line by
+line, with the code it changed and the pictures it saw, then what you said. What
+you wrote is on the right, under **You**, and the AI is named where it starts to
+speak. New lines come in while the AI works. The top shows how far it is, and
+[the sidebar](#the-sidebar) is beside it. From **Home**, or from a project's
+Overview, a task opens in a drawer over the page you are on, and **Full view**
 gives it the whole window.
 
-Write a message about the task or one step at the bottom. You can ask, steer or
-interrupt while the AI works. It stops what it does and answers you first.
+Write a message about the task or one sub-task at the bottom. You can ask, steer
+or interrupt while the AI works. It stops what it does and answers you first.
 
 A line along the bottom of the message box says how the task is doing, such as
 **Ready to check**, with **Stop** or **Continue** beside it.
@@ -345,25 +413,77 @@ A line along the bottom of the message box says how the task is doing, such as
 The AI is asked to tell you when it does not agree, and why, and to ask you first
 if what you want could break something.
 
-You can drag the edge of the menu, the drawer, the side panel and the chat list to
+You can drag the edge of the menu, the drawer, the sidebar and the chat list to
 make them narrower or wider. Press an edge twice to put it back.
 
-When the work is done, you get a short summary: how it was before, how it is now,
-and a few things to check yourself. Press **Looks good**, or ask for a change.
-**How it was made** has every step, line by line.
+A plan that waits for your OK can also be the end of it. Press **Stop here, keep
+the plan**, and nothing is built.
 
-Everything that needs you is in one list on **Home**, called **Needs you**. Each
-waiting task is in it once, with its name, project and step, the whole question
-and the answers to press. The one that waits longest is first. A question pops up
-once on your computer, and the pop-up names the task. If it can wait, press **Ask
-me tomorrow**. To find any task, chat or project, press ⌘K on a Mac, or Ctrl K.
+When the work is done, you get a short summary: how it was before, how it is now,
+and a few things to check yourself. Press **Looks good**, ask for a change, or
+just write. A question is answered, “this is done” marks the task as done, and
+only a change goes back to Build. The answer comes under the summary. When
+Orkovo asks what to do with the changes, you still press the button yourself.
+**How it was made** has every step, line by line.
 
 When a task waits and its project is free, Orkovo asks **Can I start this
 task?** Say yes, not now, or that it is no longer needed. You can switch the
 question off in Settings.
 
-A task you do not need any more goes away with **No longer needed**. It is kept
-at the bottom of the list, and you can bring it back.
+### Questions
+
+When the AI needs an answer, the question pops up right above the message box, as
+it does in Claude Code. Press one of the answers, or write your own. The number of
+an answer picks it, and so do the arrow keys and Enter. **Esc** closes the
+question without answering it, and **Show the question** brings it back.
+
+Before a command or a change to a file, you see the command or the change itself.
+You can say **Yes**, **No**, or what to do instead. Where Claude offers it, you
+can also say yes and not be asked again for that in this project.
+
+Everything that needs you is also in one list on **Home**, called **Needs you**.
+Each waiting task is in it once, with its name, project and step, the whole
+question and the answers to press. The one that waits longest is first. A question
+pops up once on your computer too, and that message names the task. If it can
+wait, press **Ask me tomorrow**.
+
+### The sidebar
+
+A chat and a task have a sidebar on the right, on the **Overview** tab. The button
+at the top right closes and opens it, and Orkovo remembers which. In a narrow
+window it starts closed.
+
+| Part | What you see |
+| --- | --- |
+| **Context** | The lines added and removed, the cost, the tokens read and written, and how many tokens the chat holds now |
+| **Plan used** | How much of your plan's limits is used, for 5 hours and for this week, what was used today, and how much of each was this chat |
+| **MCP** | The MCP servers it has, and whether each is connected |
+| **TODOs** | The tasks of this chat, each with how many of its sub-tasks are done |
+
+- **The cost is an estimate**, not a bill: what the same tokens would cost at
+  Anthropic's API prices.
+- **The bars count your whole plan.** The part of this chat is an estimate:
+  Claude does not say it, so Orkovo works it out from what all the chats of that
+  account on this computer cost in the same time. It is too high if you also used
+  Claude on another computer or on claude.ai.
+- **There is no limit for a day.** **Today** says how much of this week's limit
+  was used since midnight, also as an estimate. It shows for Claude only, like
+  the part of this chat.
+- **What is not known says so.** OpenAI and Google do not keep tokens or a cost,
+  and Google keeps no changes either.
+- **A Normal chat** of Claude starts without MCP servers.
+
+In a chat, the TODOs are the tasks that were made from it, and the numbers count
+their work too. What a TODO asks pops up in the chat. On a task, they are the task
+itself and the tasks it added. The chat of one step of a task also lists that
+task, and counts only its own work.
+
+### The flow
+
+Press **Flow** in the sidebar, or **See the flow** on a TODO. A large pop-up shows
+the [flow map](#flow-maps) that the plan drew, and the files in the order they
+were changed. Press a file to go to its change. At the top you choose the chat or
+one of its TODOs.
 
 ### Add tasks by asking
 
@@ -372,24 +492,32 @@ adds one task or several. They wait until you start them, and each one gets what
 was said, so you do not explain it again. Tasks added from a task join its plan.
 If that plan runs by itself, they start when their turn comes.
 
-### Sub-tasks
+### Sub-tasks and TODO files
 
-When the plan splits a task into pieces, the task shows them as a **checklist**.
-The board shows each one as a ticket of its own too, with a tag above it with the
-name of its task. It waits in **Up next** until it starts, then goes through the
-steps with its task. One that is done moves to **Done**, also while the rest of the
-task goes on. You see if it is not started, being worked on, waiting for you or
-done. Press the tag to open the task.
+When the plan splits a task into pieces, the task shows them as a **checklist**,
+with the agent for each one, also before it starts. Its line in the lists counts
+the ones that are done. Press a sub-task to read what was said about it, and to
+write about it. What you write goes to the AI that does that piece. If it has not
+started yet, it reads it when it does.
 
-Press a sub-task to read what was said about it, and to write about it. What you
-write goes to the AI that does that piece. If it has not started yet, it reads it
-when it does.
+Press a TODO in the sidebar to read its plan and its sub-tasks in a pop-up. It
+calls them **Mini tasks**. The ones that are done are crossed off, and you can
+open the text of each one.
+
+The plan is also in files, in `~/.orkovo/todos`, one folder for each task.
+`plan.md` has the plan, with a tick for each sub-task, and each sub-task has a
+file of its own. In the pop-up, **Open the file** opens the plan, and **Open its
+file** under a sub-task opens that one. Change the file of a sub-task before it is
+built, and the AI builds what you wrote. The files are not in your project, so Git
+does not see them.
 
 ### Plans
 
-A plan is a group of tasks that belong together. Every task shows the plan it is
-part of, and you can look at one plan at a time. Switch on **Run this plan by
-itself**, and the next task starts when one is done. You still get the questions.
+A plan is a group of tasks that belong together. A task says which plan it is
+part of in its **Details**, behind the three dots. Under **Plans** on the Overview
+of a project, you look at one plan at a time: how many of its tasks are done, and
+each of them. Switch on **Run this plan by itself**, and the next task starts when
+one is done. You still get the questions.
 
 ### Jira
 
@@ -401,6 +529,8 @@ become a plan.
 - Orkovo looks for changes every five minutes while you can see its window, and
   every 15 minutes while it is closed or hidden.
 - Orkovo only reads, so nothing changes in Jira.
+- New issues wait in **Up next**. When they stop coming in, the Overview of the
+  project says so.
 - An issue that is finished in Jira moves to **No longer needed**, unless work on it
   had already started.
 - If signing in does not work, your company may have switched off this way of
@@ -421,8 +551,9 @@ The message box on Home, in Chats and in a chat is on **Normal**, **Factory** or
   total” on Normal and the box goes to Factory. A task started that way waits for
   your OK before anything is built. Press Tab to change it. This reads English only.
 - **Normal hands work over.** When you ask it to make or change something, it
-  gives that to the factory, as one task or several. If you chose Normal with
-  Tab, it offers **Do it in Factory** instead. Asking it to
+  gives that to the factory, as one task or several. The chat stays open, and
+  each task is a TODO in its sidebar. If you chose Normal with Tab, it offers
+  **Do it in Factory** instead. Asking it to
   [add tasks](#add-tasks-by-asking) only adds them.
 - **Normal is made to be quick.** Claude answers with Sonnet at low effort, and
   leaves out your Claude Code hooks and connected services. Commands you denied
@@ -460,7 +591,8 @@ it, so one can build and another can review.
 | Asks when it needs a yes | While it works | While it works | Skips that part, then tells you |
 | Answers you while it works | Yes | Yes | Yes |
 | Same chat in VS Code | Yes | No | No |
-| Claude agents, and artifacts on claude.ai | Yes | No | No |
+| [Your own agents](#agents) | Yes | Yes | Yes |
+| Agents of Claude Code, and artifacts on claude.ai | Yes | No | No |
 
 Install the program, open Settings and press **Sign in** under **AI accounts**.
 You sign in on the page of that company, and Orkovo never sees your password or
@@ -523,12 +655,13 @@ in use for the whole folder. Orkovo never changes it by itself.
 
 Every project is on one of two sides, **Work** or **Personal**, or on
 [both](#one-folder-on-both-sides). You switch with the menu at the top left. Home,
-the Dashboard, Tasks, Chats and the list of projects then show only that side. If
+the Dashboard, Chats and the list of projects then show only that side. If
 something that is not in view needs you, the menu says so.
 
 The two sides share nothing but the folders that you put on both. Each side has
-its own factory, limits, [AI accounts](#claude-openai-and-google), claude.ai
-connection, Obsidian vault, Jira, standards and design systems.
+its own factory, limits, [agents](#agents),
+[AI accounts](#claude-openai-and-google), claude.ai connection, Obsidian vault,
+Jira, standards and design systems.
 
 **The two sides never use the same Claude, OpenAI or Google account.** The
 account that Claude Code or Codex is signed in with on your computer belongs to
@@ -560,7 +693,7 @@ The menu at the top left then also has **Combined**, which shows only the folder
 that are on both. They show in Work and in Personal too. Such a folder has two
 more choices, in its settings and under **Settings** in Combined:
 
-- **Settings from** says whose steps, limits, standards, design system, Obsidian
+- **Settings from** says whose steps, agents, limits, standards, design system, Obsidian
   vault and Jira count for it, and whose OpenAI and Google accounts. It is
   **Work** or **Personal**, never a mix.
 - **Claude plan in use** says which plan does Claude's work, and whether claude.ai
@@ -609,7 +742,8 @@ your settings), plugins and connected services stay behind.
 
 In the first step, the AI draws the part of your code that a task touches. Switch between
 **Current** and **Planned** to see what will be new, changed or removed, and
-press a box to see its code.
+press a box to see its code. The task has it on its **Flow map** tab, and in
+[the flow pop-up](#the-flow).
 
 <p align="center">
   <picture>
@@ -620,13 +754,15 @@ press a box to see its code.
 
 ## Chats
 
-Every Claude Code chat in your projects is in one list, with the live ones on
-top. A new chat starts in [Normal, Factory or Test](#normal-factory-and-test). Open one to read along, tell Claude something while it works, or carry on
-with an old one. Chats with OpenAI and Google that you start in Orkovo are in the
-same list.
+Every Claude Code chat in your projects is in one list, together with your
+[tasks](#tasks), and what needs you is on top. A task has one line there, not one
+for each of its steps. **New chat** starts one in
+[Normal, Factory or Test](#normal-factory-and-test). Open a chat to read along,
+tell Claude something while it works, or carry on with an old one. Chats with
+OpenAI and Google that you start in Orkovo are in the same list.
 
-Each project also has its own **Chats**, with only the chats of that project.
-There you can talk to each project on its own.
+Each project also has its own **Chats**, with only the chats and tasks of that
+project. There you can talk to each project on its own.
 
 | Where the chat is | Read along | Send a message | Stop |
 | --- | --- | --- | --- |
@@ -674,12 +810,13 @@ opens it in your browser.
 <br>
 
 When the AI asks something in a chat that runs in Orkovo, or wants to run a
-command, you answer in the chat. A question in VS Code or a terminal is answered
-there.
+command, the [question pops up](#questions) in the chat. A question in VS Code or
+a terminal is answered there.
 
 Orkovo reads the chats that Claude Code saves on your computer. Claude Code
 deletes them after 30 days, unless you set `cleanupPeriodDays` higher in your
-Claude Code settings.
+Claude Code settings. When the chat of a finished task is gone, what you write
+on that task goes straight back to Build.
 
 </details>
 
@@ -692,7 +829,7 @@ Claude Code settings.
         <source media="(prefers-color-scheme: dark)" srcset=".github/readme/task-dark.webp">
         <img src=".github/readme/task-light.webp" alt="A finished task: what was wrong before, what it shows now, and a list of things to check" width="100%">
       </picture>
-      <br><b>Tasks</b><br>
+      <br><b>Finished work</b><br>
       What changed, what to check yourself, and one button when it is good.
     </td>
     <td width="50%" valign="top">

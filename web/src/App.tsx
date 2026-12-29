@@ -9,6 +9,7 @@ import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { Spinner } from '@/components/ui/spinner'
 import { go, request, SIDES, StoreContext, viewsOf, type Project, type SpaceId, type State, type View } from '@/lib/api'
 import AddProjectPage from '@/pages/add-project'
+import AgentsPage from '@/pages/agents'
 import ChatsPage from '@/pages/chats'
 import CleanUpPage from '@/pages/clean-up'
 import DashboardPage from '@/pages/dashboard'
@@ -21,7 +22,6 @@ import Setup from '@/pages/setup'
 import { AccountsPage, CombinedPage, ComputerPage, FactoryPage } from '@/pages/settings'
 import { ImportStandardsPage, StandardsPage } from '@/pages/standards'
 import TaskPage from '@/pages/task'
-import TasksPage from '@/pages/tasks'
 
 /** The version this page was built for. The server that runs may still be an older one. */
 declare const __VERSION__: string
@@ -29,7 +29,16 @@ declare const __VERSION__: string
 /** A server from before the first steps does not know who is ready. */
 const canSetUp = (state: State) => state.version === __VERSION__
 
-const readPath = () => location.hash.slice(1) || '/'
+/** The board, list and flow of tasks are gone, so an old link to them leads to the chats. */
+const newAddress = (path: string) => path.replace(/^\/tasks\/?$/, '/chats').replace(/^\/projects\/([^/]+)\/tasks\/?$/, '/projects/$1/chat')
+
+function readPath() {
+  const path = location.hash.slice(1) || '/'
+  const to = newAddress(path)
+  // In place of the old address, so that Back does not lead there again.
+  if (to !== path) history.replaceState(null, '', `#${to}`)
+  return to
+}
 
 /** The project that the page is about, when it is about one. The Chats page says which one its open chat is in. */
 function projectOn(state: State, path: string, chat: string) {
@@ -41,7 +50,7 @@ function projectOn(state: State, path: string, chat: string) {
 /** The views that can show this page, when it is about something of one side or about one project. */
 function viewsFor(state: State, path: string, project?: Project): View[] | undefined {
   const [, name, id, tab] = path.split('/')
-  if (name !== 'settings') return project && viewsOf(project)
+  if (name !== 'settings') return name === 'agents' ? SIDES : project && viewsOf(project)
   const side = id === 'work' || id === 'personal' ? id : id === 'design' ? state.designs.find((item) => item.id === tab)?.space : undefined
   // Combined has one page of settings. All the others are those of one side.
   return side ? [side] : id ? SIDES : undefined
@@ -52,12 +61,14 @@ function Page({ path, view, space }: { path: string; view: View; space: SpaceId 
   if (name === 'settings' && id === 'standards') return tab === 'import' ? <ImportStandardsPage /> : <StandardsPage />
   if (name === 'settings' && id === 'design') return tab === 'import' ? <ImportDesignPage /> : tab ? <DesignPage key={tab} id={tab} part={artifact} /> : <DesignsPage />
   if (name === 'tasks' && id === 'new') return <NewTaskPage key={path} projectId={tab} artifact={artifact} />
-  if (name === 'tasks') return id ? <TaskPage key={id} id={id} tab={tab} /> : <TasksPage />
+  if (name === 'tasks' && id) return <TaskPage key={id} id={id} tab={tab} />
   if (name === 'dashboard') return <DashboardPage />
   if (name === 'chats') return <ChatsPage id={id} projectId={tab} />
   if (name === 'projects' && id) return <ProjectPage key={id} id={id} tab={tab} part={artifact} />
   if (name === 'add') return <AddProjectPage />
   if (name === 'schedules') return <SchedulesPage />
+  // Each side has its own, so what is filled in does not go along to the other one.
+  if (name === 'agents') return <AgentsPage key={space} />
   if (name === 'clean-up') return <CleanUpPage />
   if (name === 'settings') return id === 'computer' ? <ComputerPage /> : id === 'factory' || tab === 'factory' ? <FactoryPage key={space} space={space} /> : !id && view === 'both' ? <CombinedPage /> : <AccountsPage space={space} />
   return <HomePage />
@@ -142,7 +153,8 @@ export default function App() {
     const [, name, id] = path.split('/')
     const chat = name === 'chats' && id && id !== 'new'
     if (opened ? opened.includes(next) : !chat) return
-    const to = name === 'projects' ? '/' : `/${name}`
+    // Combined has no page of agents, so there you go home.
+    const to = name === 'projects' || (name === 'agents' && next === 'both') ? '/' : newAddress(`/${name}`)
     setPath(to)
     go(to)
   }

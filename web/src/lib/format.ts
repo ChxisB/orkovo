@@ -1,5 +1,6 @@
 import { BookOpenIcon, BriefcaseIcon, CircleQuestionMarkIcon, CodeXmlIcon, FileTextIcon, FlagIcon, FlaskConicalIcon, HammerIcon, HouseIcon, LayersIcon, ListIcon, NotebookPenIcon, PenLineIcon, RocketIcon, ScanEyeIcon, SearchIcon, ShieldCheckIcon, SparklesIcon, WandSparklesIcon, type LucideIcon } from 'lucide-react'
-import type { Activity, AiAccount, Part, Provider, Run, SpaceId, Stats, Step, Task, View, Work } from './api'
+import type { Doer } from '@/components/agent-face'
+import type { Activity, AiAccount, Chat, Limit, Part, Project, Provider, Run, SpaceId, Stats, Step, Task, View, Work } from './api'
 
 export const SPACE: Record<SpaceId, { name: string; icon: LucideIcon; settings: string }> = {
   work: { name: 'Work', icon: BriefcaseIcon, settings: '#/settings/work' },
@@ -17,6 +18,9 @@ export const AI: Record<Provider, { name: string; program: string; get: string; 
 }
 export const PROVIDERS = Object.keys(AI) as Provider[]
 export const aiName = (provider: Provider = 'claude') => AI[provider].name
+
+/** A limit with the AI that it is of, such as "Claude, this week". */
+export const limitName = (provider: Provider, limit: Limit) => `${aiName(provider)}, ${limit.name[0].toLowerCase() + limit.name.slice(1)}`
 
 /** For the menu: each signed-in AI that tells how much of its plan is used, with every limit and the one it is closest to. */
 export const planLines = (ai: Record<Provider, AiAccount>) =>
@@ -63,7 +67,8 @@ export const stepIcon = ({ id, kind }: { id: string; kind: string }) => ICONS[id
 export const EFFORT: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' }
 /** gpt-6.3-astra becomes GPT-6.3 Astra. */
 export const modelName = (model: string) => (model ? model.split('-').map(capital).join(' ').replace(/^Gpt /, 'GPT-') : 'Default model')
-export const stepSetup = (step: Step) => [aiName(step.provider), step.agent, step.model && modelName(step.model), EFFORT[step.effort]].filter(Boolean).join(' · ')
+/** `agent` is the name of the one that does the step. */
+export const stepSetup = (step: Step, agent = step.agent) => [aiName(step.provider), agent, step.model && modelName(step.model), EFFORT[step.effort]].filter(Boolean).join(' · ')
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 /** The first line names a task; everything goes to the AI. */
 export function titleOf(text: string) {
@@ -100,11 +105,32 @@ export function statusOf(task: Task): Status {
   // The last question of a task is about its result, so answering it is the check.
   if (questions.length) return questions.every((run) => run.question?.kind === 'ship') ? 'check' : 'answer'
   if (task.heldBy) return 'held'
-  return limitOf(task) && !busyRuns(task).length ? 'limit' : 'working'
+  if (busyRuns(task).length) return 'working'
+  if (limitOf(task)) return 'limit'
+  // It could go on, but as many as may work on this project do so already.
+  return task.runs.some((run) => run.status === 'queued' && run.step === task.step && run.round === task.round) ? 'held' : 'working'
 }
 /** Not started, waiting for the person, or busy: everything that belongs in the list on the left. */
 export const isOpen = (task: Task) => ['active', 'stopped', 'failed'].includes(task.status) || statusOf(task) === 'check'
 export const busyRuns = (task: Task) => task.runs.filter((run) => run.status === 'running')
+/** Whose face a run shows: its agent, or else the AI of its step. */
+export const doerOf = (task: Task, run: Run): Doer => run.by ?? { provider: task.steps.find((step) => step.id === run.step)?.provider }
+/** Whose faces a task shows: who works on it now, or else who did. Nobody before it starts. `Faces` shows each one once. */
+export function whoOn(task: Task) {
+  // A step that went on in a related project has its faces on the task there.
+  const started = task.runs.filter((run) => run.startedAt && !run.childId)
+  const busy = started.filter((run) => run.status === 'running')
+  return (busy.length ? busy : started).map((run) => doerOf(task, run))
+}
+/** The same for one sub-task: its agent, also before it starts. Without one, the AI that built it, once it has started. */
+export function whoOnPart(task: Task, part: Part): Doer[] {
+  if (part.agent) return [part.agent]
+  // A task from before the runs said which sub-task they do has only their names to go by.
+  const run = task.runs.findLast((item) => item.kind === 'build' && item.startedAt && (item.part ?? item.title) === part.title)
+  return run && !run.childId ? [doerOf(task, run)] : []
+}
+/** The number of agents that a plan has of its own. A plan can have any name, so only what was saved under it counts. */
+export const planAgentsOf = (project: Project, plan: string) => (plan && Object.hasOwn(project.planAgents ?? {}, plan) ? project.planAgents![plan] : undefined)
 /** Who does the step that this run is for. */
 export const aiOf = (task: Task, step: string) => aiName(task.steps.find((item) => item.id === step)?.provider)
 const chatIn = (runs: Run[]) => runs.map((run) => run.chat ?? run.sessionId).findLast(Boolean)
@@ -120,17 +146,6 @@ export const PART: Record<Part['state'], { label: string; tone: Tone }> = {
   failed: { label: 'Needs a look', tone: 'red' },
   done: { label: 'Done', tone: 'green' },
 }
-/**
- * The sub-tasks of tasks that have started, for the board. Each is a ticket of its own. It waits in Up next until it starts,
- * then goes through the steps with its task, and moves to Done when it is done.
- */
-export const boardParts = (tasks: Task[]) =>
-  tasks.filter((task) => !['upcoming', 'dismissed'].includes(task.status)).flatMap((task) => (task.checklist ?? []).map((part) => {
-    // One that was held has started already, so it does not go back to Up next.
-    const held = part.state === 'todo' && task.runs.some((run) => run.part === part.title && run.round === task.round && run.startedAt)
-    const column = task.status === 'done' || part.state === 'done' ? 'Done' : part.state === 'todo' && !held ? 'Up next' : (stepNow(task)?.name ?? 'Other steps')
-    return { task, part, held, column }
-  }))
 export const stepName = (task: Task, id: string) => task.steps.find((step) => step.id === id)?.name ?? id
 
 export type StepState = 'done' | 'now' | 'answer' | 'failed' | 'later'
@@ -195,8 +210,21 @@ export function totalOf(stats: Stats | undefined, ids: string[]) {
   return { perDay, week: sum(perDay.slice(-7)), done: sum(mine.map((item) => item.done)), worked: sum(mine.map((item) => item.worked)), last: mine.map((item) => item.last).sort().at(-1) ?? '' }
 }
 
+/** The most pressing thing, for the top of a page. */
+export function headlineOf({ you, check, working }: ReturnType<typeof countsOf>) {
+  if (you) return `${plural(you, 'task needs', 'tasks need')} you`
+  if (check) return `${plural(check, 'task is', 'tasks are')} ready to check`
+  if (working) return `${plural(working, 'task is', 'tasks are')} being worked on`
+  return 'Nothing needs you'
+}
+
 /** The last 7 days of a list that has a number for each day. */
 export const lastWeek = (values?: number[]) => values && sum(values.slice(-7))
+/** The last 7 days against the 7 before them. The server always sends 14 days. */
+export function weekChange(perDay: number[]) {
+  const change = lastWeek(perDay)! - sum(perDay.slice(-14, -7))
+  return change ? `${Math.abs(change)} ${change > 0 ? 'more' : 'fewer'} than the 7 days before` : 'Same as the 7 days before'
+}
 /** The code of these projects and what the AI used for them, together. Nothing while it is not read. */
 export function activityOf(activity: Activity | undefined, ids: string[]) {
   if (!activity) return
@@ -233,6 +261,44 @@ export function progressText(task: Task) {
   if (task.status === 'dismissed') return task.gone ? 'Closed or given to someone else in Jira' : 'No longer needed'
   const round = roundOf(task)
   return `${stepNow(task)?.name ?? ''}${round ? `, round ${round.round} of ${round.max}` : ''}`
+}
+
+const midnight = new Intl.DateTimeFormat('en-CA')
+export const daysAgo = (iso: string) => Math.round((Date.parse(midnight.format(new Date())) - Date.parse(midnight.format(new Date(iso)))) / 864e5)
+
+/** The groups of the chat lists, in this order. */
+const GROUPS = ['Needs you', 'Going on', 'Up next', 'Today', 'Yesterday', 'Last 7 days', 'Older', 'No longer needed']
+const dayOf = (iso: string) => {
+  const days = daysAgo(iso)
+  return days < 1 ? 'Today' : days < 2 ? 'Yesterday' : days < 7 ? 'Last 7 days' : 'Older'
+}
+const chatGroup = ({ state, at }: Chat) => (state === 'ask' ? 'Needs you' : state !== 'done' ? 'Going on' : dayOf(at))
+function taskGroup(task: Task) {
+  if (task.status === 'dismissed') return 'No longer needed'
+  if (task.status === 'upcoming') return 'Up next'
+  const going = goingOf(task)
+  if (going === 'you' || going === 'check') return 'Needs you'
+  return task.status === 'done' ? dayOf(task.doneAt ?? task.updatedAt) : 'Going on'
+}
+export type Listed = { group: string; at: string } & ({ chat: Chat; task?: undefined } | { task: Task; chat?: undefined })
+/**
+ * One line for each task, in place of the chats of its steps, among the other chats. A chat of a task that is carried on
+ * by itself, while the task is not being worked on, keeps a line of its own too. The newest come first in each group.
+ */
+export function inGroups(chats: Chat[], tasks: Task[]): [string, Listed[]][] {
+  const listed = new Map(tasks.map((task) => [task.id, task]))
+  const alone = (chat: Chat) => {
+    const task = chat.task && listed.get(chat.task.id)
+    return !task || (task.status !== 'active' && (chat.state === 'ask' || chat.state === 'work'))
+  }
+  const all: Listed[] = [
+    ...chats.filter(alone).map((chat) => ({ group: chatGroup(chat), at: chat.at, chat })),
+    ...tasks.map((task) => ({ group: taskGroup(task), at: (task.status === 'done' && task.doneAt) || task.updatedAt, task })),
+  ].sort((a, b) => b.at.localeCompare(a.at))
+  return GROUPS.flatMap((name) => {
+    const items = all.filter((item) => item.group === name)
+    return items.length ? [[name, items] as [string, Listed[]]] : []
+  })
 }
 
 /** `worked` and `waited` hold what is finished; `since` and `askedAt` are when the part that still goes on began. */

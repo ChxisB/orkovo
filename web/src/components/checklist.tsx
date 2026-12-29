@@ -1,11 +1,12 @@
 // How far a task is: its steps in a row, and the sub-tasks of its plan as a list to tick off.
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { CheckIcon, ChevronRightIcon, CircleAlertIcon, CircleDashedIcon, CircleDotIcon, MessageSquareIcon, type LucideIcon } from 'lucide-react'
+import { Faces } from '@/components/agent-face'
 import { Word } from '@/components/bits'
 import { Added, reading } from '@/components/comments'
 import { Markdown } from '@/components/markdown'
 import type { Comment, Part, Task } from '@/lib/api'
-import { aiName, PART, plural, statusNow, type Tone } from '@/lib/format'
+import { aiName, PART, plural, statusNow, whoOnPart, type Tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { written } from '@/lib/written'
 
@@ -35,37 +36,39 @@ const MARKS: Record<Part['state'], [LucideIcon, string]> = {
   todo: [CircleDashedIcon, 'text-muted-foreground'], now: [CircleDotIcon, 'text-tone-blue-fg'], you: [CircleAlertIcon, 'text-tone-amber-fg'],
   stopped: [CircleDashedIcon, 'text-muted-foreground'], failed: [CircleAlertIcon, 'text-tone-red-fg'], done: [CheckIcon, 'text-tone-green-fg'],
 }
+/** How far one sub-task is, as its sign. */
+export function Mark({ state }: { state: Part['state'] }) {
+  const [Icon, tone] = MARKS[state]
+  return <Icon aria-label={PART[state].label} className={cn('mt-0.5 size-4 shrink-0', tone)} />
+}
 
 /** The sub-tasks. Press one to read what was said about it, and the box below then writes about that one. */
 export function Checklist({ task, comments, open, onOpen }: { task: Task; comments: Comment[]; /** The sub-task that is open, or empty. */ open: string; onOpen: (part: string) => void }) {
   const list = task.checklist ?? []
   const done = list.filter((item) => item.state === 'done').length
-  const [shown, setShown] = useState(done < list.length || Boolean(open))
-  const row = useRef<HTMLLIElement>(null)
-  // One that was opened from the board is in view.
-  // Braces: Chrome answers a scroll with a promise, which is not something to clean up with.
-  useEffect(() => {
-    row.current?.scrollIntoView({ block: 'nearest' })
-  }, [])
+  const [shown, setShown] = useState(done < list.length)
   if (!list.length) return null
   return (
-    <section aria-label="Checklist" className="overflow-hidden rounded-xl border bg-card text-sm">
+    <section aria-label="Checklist" className="@container overflow-hidden rounded-xl border bg-card text-sm">
       <button type="button" aria-expanded={shown} onClick={() => setShown(!shown)} className="flex min-h-9 w-full items-center gap-2 px-3 text-left text-[13px] outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset">
         <ChevronRightIcon aria-hidden className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', shown && 'rotate-90')} />
         <span className="font-medium">Checklist</span><span className="text-muted-foreground tabular-nums">{done} of {list.length} done</span>
       </button>
       {shown && (
         <ul className="lined max-h-[34vh] overflow-y-auto border-t [scrollbar-width:thin]">
-          {list.map(({ title, state, comments: count }) => {
-            const [Icon, tone] = MARKS[state]
+          {list.map((part) => {
+            const { title, state, comments: count } = part
+            const who = whoOnPart(task, part)
             const on = open === title
             const said = comments.filter((item) => item.part === title)
             return (
-              <li key={title} ref={on ? row : undefined}>
+              <li key={title}>
                 <button type="button" aria-expanded={on} onClick={() => onOpen(on ? '' : title)} className={cn('flex w-full items-start gap-2.5 px-3 py-2 text-left outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset', on && 'bg-muted/60')}>
-                  <Icon aria-label={PART[state].label} className={cn('mt-0.5 size-4 shrink-0', tone)} />
+                  <Mark state={state} />
                   <span className={cn('min-w-0 flex-1 wrap-anywhere', state === 'done' && 'text-muted-foreground')}>{title}</span>
                   {!['todo', 'done'].includes(state) && <Word tone={PART[state].tone} className="mt-0.5">{PART[state].label}</Word>}
+                  {/* The face says the name to a screen reader. A narrow list shows only the face, and one beside an open panel not even that. */}
+                  {who.length > 0 && <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground @max-3xs:hidden"><Faces who={who} />{who[0].name && <span aria-hidden className="max-w-28 truncate @max-md:hidden">{who[0].name}</span>}</span>}
                   <span className="mt-0.5 flex shrink-0 items-center gap-1 text-xs text-muted-foreground tabular-nums"><MessageSquareIcon aria-hidden className="size-3.5" />{count || ''}<span className="sr-only">{plural(count, 'comment')}</span></span>
                 </button>
                 {on && (

@@ -11,15 +11,23 @@ import type { ChatFile, ChatPicture, Provider } from '@/lib/api'
 import { aiName, plural } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-export type Panel = { id: string; name: string; /** Needs more room, like code next to code. */ roomy?: boolean; /** Does its own scrolling. */ whole?: boolean; view: ReactNode }
+export type Panel = { id: string; name: string; /** Needs more room, like code next to code. */ roomy?: boolean; /** A narrow one, for a few facts. */ slim?: boolean; /** Does its own scrolling. */ whole?: boolean; view: ReactNode }
 
-/** Which part of the panel on the right is open. */
-export function useSide(start: string, isOpen = true) {
-  const [side, setSide] = useState({ tab: start, open: isOpen, big: false })
+// Whether the panel was left open is kept in this browser, apart for a narrow window, where it leaves the story little room.
+const narrow = () => window.innerWidth < 1024
+const openKey = () => (narrow() ? 'orkovo-side-narrow' : 'orkovo-side')
+const leftOpen = () => (localStorage.getItem(openKey()) ?? (narrow() ? 'closed' : 'open')) === 'open'
+
+/** Which part of the panel on the right is open. With `asked`, the address names it, so it is open in any case. */
+export function useSide(start: string, asked = false) {
+  const [side, setSide] = useState(() => ({ tab: start, open: asked || leftOpen(), big: false }))
   return {
     ...side,
     show: (tab: string) => setSide((now) => ({ ...now, tab, open: true })),
-    flip: () => setSide((now) => ({ ...now, open: !now.open, big: false })),
+    flip: () => {
+      localStorage.setItem(openKey(), side.open ? 'closed' : 'open')
+      setSide((now) => ({ ...now, open: !side.open, big: false }))
+    },
     grow: () => setSide((now) => ({ ...now, big: !now.big })),
   }
 }
@@ -33,16 +41,19 @@ export const SideButton = ({ side }: { side: Side }) => (
 export function Split({ side, panels, label, children }: { side: Side; panels: Panel[]; label: string; children: ReactNode }) {
   const panel = panels.find(({ id }) => id === side.tab) ?? panels[0]
   const open = side.open && panel
-  const [width, setWidth] = useWidth('panel')
+  // The slim panel has a width of its own, so one that was dragged wide for code does not widen it.
+  const wide = useWidth('panel'), thin = useWidth('overview')
+  const [width, setWidth] = panel?.slim ? thin : wide
   return (
-    <div className="flex min-h-0 flex-1">
-      <section aria-label={label} className={cn('flex min-w-0 flex-1 flex-col', open && side.big && 'hidden')}>{children}</section>
+    // Where there is no room for both, the open panel takes it all.
+    <div className="@container/split flex min-h-0 flex-1">
+      <section aria-label={label} className={cn('flex min-w-0 flex-1 flex-col', open && (side.big ? 'hidden' : '@max-[40rem]/split:hidden'))}>{children}</section>
       {open && (
-        <aside aria-label="Result" style={!side.big && width ? { width: `min(${width}px, calc(100% - 360px))` } : undefined} className={cn('relative flex min-w-0 flex-col border-l', side.big ? 'flex-1 border-l-0' : !width && (panel.roomy ? 'w-[min(640px,56%)]' : 'w-[min(520px,50%)]'))}>
-          {!side.big && <Edge side="left" label="Width of the side panel" min={320} max={(part) => part.parentElement!.clientWidth - 360} width={width} onWidth={setWidth} />}
-          <div className="flex shrink-0 items-center gap-0.5 px-3 pt-1 pb-2">
-            {panels.map(({ id, name }) => <Tab key={id} on={id === panel.id} onClick={() => side.show(id)}>{name}</Tab>)}
-            <Button variant="ghost" size="icon-sm" aria-label={side.big ? 'Make smaller' : 'Enlarge'} title={side.big ? 'Make smaller' : 'Enlarge'} onClick={side.grow} className="ml-auto rounded-[9px] text-muted-foreground">{side.big ? <Minimize2Icon /> : <Maximize2Icon />}</Button>
+        <aside aria-label="Result" style={!side.big && width ? { width: `min(${width}px, calc(100% - 360px))` } : undefined} className={cn('relative flex min-w-0 flex-col border-l', side.big ? 'flex-1 border-l-0' : ['@max-[40rem]/split:w-full! @max-[40rem]/split:border-l-0', !width && (panel.slim ? 'w-[300px]' : panel.roomy ? 'w-[min(640px,56%)]' : 'w-[min(520px,50%)]')])}>
+          {!side.big && <Edge side="left" label="Width of the side panel" min={panel.slim ? 260 : 320} max={(part) => part.parentElement!.clientWidth - 360} width={width} onWidth={setWidth} className="@max-[40rem]/split:hidden" />}
+          <div className="flex shrink-0 items-start gap-0.5 px-3 pt-1 pb-2">
+            <div className="flex min-w-0 flex-1 flex-wrap gap-0.5">{panels.map(({ id, name }) => <Tab key={id} on={id === panel.id} onClick={() => side.show(id)}>{name}</Tab>)}</div>
+            {(side.big || !panel.slim) && <Button variant="ghost" size="icon-sm" aria-label={side.big ? 'Make smaller' : 'Enlarge'} title={side.big ? 'Make smaller' : 'Enlarge'} onClick={side.grow} className={cn('shrink-0 rounded-[9px] text-muted-foreground', !side.big && '@max-[40rem]/split:hidden')}>{side.big ? <Minimize2Icon /> : <Maximize2Icon />}</Button>}
           </div>
           <div key={panel.id} tabIndex={0} role="region" aria-label={panel.name} className={cn('min-h-0 flex-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset', !panel.whole && 'overflow-y-auto [scrollbar-width:thin]')}>{panel.view}</div>
         </aside>

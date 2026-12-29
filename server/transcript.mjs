@@ -6,6 +6,7 @@ import path from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { describe } from './claude.mjs'
 import { FROM_PERSON, HOME } from './home.mjs'
+import { helperResult, helperState } from './patches.mjs'
 
 export const FILES = 'Files I added, read them:'
 export const STOPPED = 'Stopped'
@@ -127,7 +128,9 @@ function changeOf(result, cwd) {
     for (const part of parts) {
       if (part[0] === '\\') continue // "No newline at end of file"
       const kind = { '+': 'added', '-': 'removed' }[part[0]] ?? 'same'
-      lines.push({ text: part.slice(1), kind, line: kind === 'removed' ? old++ : line++, ...(kind === 'same' && { old: old++ }) })
+      // What a helper changed in a file it did not read whole has no line numbers.
+      const where = (newStart || oldStart) && { line: kind === 'removed' ? old++ : line++, ...(kind === 'same' && { old: old++ }) }
+      lines.push({ text: part.slice(1), kind, ...where })
     }
   }
   if (!lines.length && typeof result.content === 'string')
@@ -140,6 +143,29 @@ function changeOf(result, cwd) {
     file: inside(result.filePath, cwd), added: of('added'), removed: of('removed'),
     ...(more ? { cut: true, lines: [...lines.slice(0, MOST_LINES), { text: count(more, 'more line'), kind: 'gap' }] } : { lines }),
   }
+}
+
+/** The steps of one helper that changed a file. They are not in the chat itself. */
+export function helperChanges(target) {
+  const state = helperState()
+  const found = []
+  let text = ''
+  try {
+    text = fs.readFileSync(target, 'utf8')
+  } catch {} // Claude Code can remove an old chat at any moment
+  text.split('\n').forEach((line, at) => {
+    let event
+    try {
+      event = JSON.parse(line)
+    } catch {
+      return
+    }
+    const made = helperResult(state, event)
+    const failed = [event.message?.content].flat().some((part) => part?.type === 'tool_result' && part.is_error)
+    const change = !failed && changeOf(event.toolUseResult?.structuredPatch ? event.toolUseResult : made, event.cwd)
+    if (change) found.push({ kind: 'step', id: `${path.basename(target, '.jsonl')}-${at}`, at: event.timestamp ?? '', did: 'change', text: `Changed ${path.basename(change.file)}`, change })
+  })
+  return found
 }
 
 // ---- lines to rows --------------------------------------------------------------

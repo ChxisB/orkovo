@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from 'react'
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, InfoIcon, MessagesSquareIcon, PlusIcon, RepeatIcon, Trash2Icon, Undo2Icon } from 'lucide-react'
+import { AgentFace } from '@/components/agent-face'
 import { AiTile, SignIn } from '@/components/ai'
 import { Choice, Label, PageTabs, Pick, Section, Stepper, Word } from '@/components/bits'
 import { loopTarget, StepFlow } from '@/components/step-flow'
@@ -8,21 +9,25 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { asRun, effortsOf, MOST_ASKS, stepsOf, useStore, type Factory, type Provider, type SpaceId, type Step, type Work } from '@/lib/api'
+import { asRun, effortsOf, MOST_ASKS, stepsOf, useStore, type Agent, type Factory, type Provider, type SpaceId, type Step, type Work } from '@/lib/api'
 import { AI, aiName, EFFORT, modelName, PROVIDERS, SPACE, stepSetup, WORK, WORKS } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const ORDER = ['plan', 'build', 'review', 'second', 'security', 'test', 'docs', 'ship']
 /** A step nobody listed goes just before the last one. */
 const rank = (order: string[], id: string) => (order.includes(id) ? order.indexOf(id) : order.length - 2)
-const same = (a?: Step, b?: Step) => JSON.stringify(a) === JSON.stringify(b)
+// A step that was saved before there was a `who` has none, which is the same as an empty one.
+const noWho = (key: string, value: unknown) => (key === 'who' && !value ? undefined : value)
+const same = (a?: Step, b?: Step) => JSON.stringify(a, noWho) === JSON.stringify(b, noWho)
+/** The agent of a step: one of the person's own, or one of Claude Code by its name. Nothing when the one it named is gone. */
+const agentOf = (step: Step, team: Agent[]) => team.find((item) => item.id === step.who) ?? (step.agent ? { id: '', name: step.agent } : undefined)
 
-// Radix keeps '' for "nothing chosen", so "let Claude choose" needs a value of its own.
+// Radix keeps '' for "nothing chosen", so a choice with that meaning needs a value of its own.
 const NONE = '-'
-function Picker({ label, value, options, onChange }: { label: string; value: string; options: [string, string][]; onChange: (value: string) => void }) {
+function Picker({ label, value, options, onChange }: { label: string; value: string; options: [string, ReactNode][]; onChange: (value: string) => void }) {
   return (
     <Select value={value || NONE} onValueChange={(next) => onChange(next === NONE ? '' : next)}>
-      <SelectTrigger aria-label={label} className="min-w-32 bg-card"><SelectValue /></SelectTrigger>
+      <SelectTrigger aria-label={label} className="max-w-full min-w-32 bg-card"><SelectValue /></SelectTrigger>
       <SelectContent>{options.map(([id, name]) => <SelectItem key={id} value={id || NONE}>{name}</SelectItem>)}</SelectContent>
     </Select>
   )
@@ -35,7 +40,7 @@ export function AddStep({ steps, listed, order = ORDER, onAdd }: { steps: Step[]
     const at = steps.findIndex((item) => rank(order, item.id) > rank(order, step.id))
     onAdd(steps.toSpliced(at < 0 ? steps.length : at, 0, step), step)
   }
-  const own = (): Step => ({ id: `own-${Date.now().toString(36)}`, kind: 'own', name: 'My step', about: '', agent: '', model: '', effort: 'high', back: '', max: 3, must: '' })
+  const own = (): Step => ({ id: `own-${Date.now().toString(36)}`, kind: 'own', name: 'My step', about: '', agent: '', who: '', model: '', effort: 'high', back: '', max: 3, must: '' })
   return (
     <div className="flex flex-wrap items-center gap-2 border-t bg-muted/55 px-5 py-3.5">
       <span className="mr-1.5 font-medium">Add a step</span>
@@ -51,6 +56,8 @@ export function AddStep({ steps, listed, order = ORDER, onAdd }: { steps: Step[]
 export function FactoryEditor({ title, about, action, factory, follows, pays, agents, onChange: save }: { title: string; about: ReactNode; action?: ReactNode; factory: Factory; /** The side whose steps a project follows, when these are the steps of one project. */ follows?: SpaceId; /** And whose Claude plan does its work. */ pays?: SpaceId; agents: string[]; onChange: (change: { steps: Step[] } | { works: Partial<Record<Work, Step[]>> }) => void }) {
   const { state, space: here } = useStore()
   const space = follows ?? here
+  // Your own agents are those of the side whose steps these are, which need not be the side you are on.
+  const team = (state.agents ?? []).filter((item) => item.space === space)
   const [work, setWork] = useState<Work>('code')
   const steps = stepsOf(factory, work)
   const theirs = follows && stepsOf(state.spaces[follows].factory, work)
@@ -65,7 +72,10 @@ export function FactoryEditor({ title, about, action, factory, follows, pays, ag
       <div className="px-3 py-2.5"><PageTabs label="Steps for" value={work} onChange={(next) => (setWork(next as Work), setOpen(''))} tabs={WORKS.map((id) => ({ id, name: WORK[id].name }))} /></div>
       <div aria-hidden className="flow-pic border-t px-5 pt-3.5 pb-[18px] max-md:hidden">
         <StepFlow steps={steps.map((step) => asRun(state, space, step))} loop={(step) => ({ text: `up to ${step.max} rounds` })}>
-          {(step) => <><span className="block leading-tight font-medium wrap-anywhere">{step.name}</span><span className="mt-1.5 flex items-center gap-1.5 text-[13px] leading-5 text-muted-foreground"><AiTile provider={step.provider} /><span className="min-w-0 truncate">{step.model ? modelName(step.model) : aiName(step.provider)}</span></span></>}
+          {(step) => {
+            const agent = agentOf(step, team)
+            return <><span className="block leading-tight font-medium wrap-anywhere">{step.name}</span><span className="mt-1.5 flex items-center gap-1.5 text-[13px] leading-5 text-muted-foreground">{agent ? <AgentFace agent={agent} /> : <AiTile provider={step.provider} />}<span className="min-w-0 truncate">{agent?.name ?? (step.model ? modelName(step.model) : aiName(step.provider))}</span></span></>
+          }}
         </StepFlow>
       </div>
       <ol className="lined border-t">
@@ -74,7 +84,9 @@ export function FactoryEditor({ title, about, action, factory, follows, pays, ag
           const base = theirs?.find((item) => item.id === step.id)
           const mine = follows && !same(step, base)
           const isOpen = open === step.id
-          const { ask } = asRun(state, space, step)
+          const run = asRun(state, space, step)
+          const { ask } = run
+          const agent = agentOf(step, team)
           return (
             <li key={step.id}>
               <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 px-5 py-3.5">
@@ -82,9 +94,9 @@ export function FactoryEditor({ title, about, action, factory, follows, pays, ag
                   <h3 className="font-medium wrap-anywhere">{step.name}</h3>
                   <p className="line-clamp-2 text-[13px] text-muted-foreground">{step.about || 'Say what should happen here'}</p>
                 </div>
-                <AiTile provider={asRun(state, space, step).provider} />
+                {agent ? <AgentFace agent={agent} /> : <AiTile provider={run.provider} />}
                 <div className="min-w-0 flex-[1.2] basis-60">
-                  <p>{stepSetup(asRun(state, space, step))}</p>
+                  <p>{stepSetup(run, agent?.name)}</p>
                   {back && <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground"><RepeatIcon aria-hidden className="size-3.5 shrink-0" />Back to {back.name} if it finds problems, up to {step.max} rounds</p>}
                   {ask && <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground"><MessagesSquareIcon aria-hidden className="size-3.5 shrink-0" />Can ask {aiName(ask)} while it works</p>}
                 </div>
@@ -118,9 +130,10 @@ export function FactoryEditor({ title, about, action, factory, follows, pays, ag
 function StepForm({ step, before, agents, code, space, pays, options, onChange, children }: { step: Step; before: Step[]; agents: string[]; code: boolean; space: SpaceId; pays: SpaceId; options: { models: string[] }; onChange: (change: Partial<Step>) => void; children: ReactNode }) {
   const id = useId()
   const { state } = useStore()
-  const { ai: own, provider: first } = state.spaces[space]
+  const team = (state.agents ?? []).filter((item) => item.space === space)
+  const { provider: first } = state.spaces[space]
   // Claude is that of whoever pays, which for a folder on both sides can be the other side.
-  const ai = { ...own, claude: state.spaces[pays].ai.claude }
+  const ai = { ...state.spaces[space].ai, claude: state.spaces[pays].ai.claude }
   const sideOf = (provider: Provider) => (provider === 'claude' ? pays : space)
   // Someone who is not signed in can be looked at, but does not get the step yet.
   const [wanted, setWanted] = useState<Provider>()
@@ -130,8 +143,22 @@ function StepForm({ step, before, agents, code, space, pays, options, onChange, 
   const missing = helper && !ai[helper].signedIn ? helper : undefined
   const models = now === 'claude' ? options.models.map((id) => [id, modelName(id)]) : [...(ai[now].models ?? []).map(({ id, name }) => [id, name]), ['', modelName('')]]
   if (!models.some(([id]) => id === step.model)) models.push([step.model, modelName(step.model)])
-  /** A step without a model or an agent follows the default AI, also when that becomes another one. */
-  const by = (provider: Provider, model: string, agent: string) => onChange({ provider: provider === first && !model && !agent ? undefined : provider, model, agent, ask: step.ask === provider ? undefined : step.ask })
+  /** A step without a model or an agent of Claude Code follows the default AI, also when that becomes another one. */
+  const by = (provider: Provider, model: string, agent: string, who = step.who) => onChange({ provider: provider === first && !model && !agent ? undefined : provider, model, agent, who, ask: step.ask === provider ? undefined : step.ask })
+  // The person's own agents work with any AI. Those of Claude Code only with Claude.
+  const files = now === 'claude' ? [...new Set([...agents, step.agent])].filter(Boolean) : []
+  const own = team.find((item) => item.id === step.who)
+  // One that was removed shows as no agent.
+  const doer = own ? `who:${own.id}` : files.includes(step.agent) ? `file:${step.agent}` : ''
+  const doers: [string, ReactNode][] = [
+    ['', step.kind === 'build' ? 'The plan chooses' : 'No agent'],
+    ...team.map((item): [string, ReactNode] => [`who:${item.id}`, <><AgentFace agent={item} /><span className="truncate">{item.name}</span></>]),
+    ...files.map((name): [string, ReactNode] => [`file:${name}`, name]),
+  ]
+  const pickDoer = (value: string) => {
+    const [kind, name = ''] = value.split(/:(.*)/)
+    by(now, step.model, kind === 'file' ? name : '', kind === 'who' ? name : '')
+  }
   const choose = (next: Provider) => {
     setWanted(next)
     if (ai[next].signedIn && next !== now) by(next, '', '')
@@ -171,7 +198,7 @@ function StepForm({ step, before, agents, code, space, pays, options, onChange, 
           <div className="flex flex-wrap gap-x-8 gap-y-3.5">
             <div className="flex flex-col gap-1.5"><span className="text-[13px] font-medium">Model</span><Choice label="Model" value={step.model} options={models as [string, string][]} onChange={(model) => by(now, model, step.agent)} /></div>
             <div className="flex flex-col gap-1.5"><span className="text-[13px] font-medium">How hard it thinks</span><Choice label="How hard it thinks" value={effort} options={effortsOf(state, space, now, step.model).map((name) => [name, EFFORT[name]])} onChange={(effort) => onChange({ effort })} /></div>
-            {now === 'claude' && agents.length > 0 && <div className="flex flex-col gap-1.5"><span className="text-[13px] font-medium">Agent</span><Picker label="Agent" value={step.agent} options={[...new Set(['', ...agents, step.agent])].map((name) => [name, name || 'Claude chooses'])} onChange={(agent) => by(now, step.model, agent)} /></div>}
+            {(doers.length > 1 || step.who) && <div className="flex flex-col gap-1.5"><span className="text-[13px] font-medium">Agent</span><Picker label="Agent" value={doer} options={doers} onChange={pickDoer} /></div>}
           </div>
         )}
         {now === 'google' && provider === now && <p className="flex items-center gap-2.5 rounded-xl border border-tone-amber-line bg-tone-amber-bg px-4 py-2.5 text-[13px] text-tone-amber-fg"><InfoIcon aria-hidden className="size-4 shrink-0" />Google cannot ask you while it works. It skips what it may not do, and Orkovo tells you what was skipped.</p>}

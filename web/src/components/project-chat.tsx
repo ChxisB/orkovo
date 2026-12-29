@@ -1,13 +1,13 @@
-// The Chats tab of a project: its chats on the left, and the open one beside them.
+// The Chats tab of a project: its chats and tasks on the left, and the open chat beside them.
 import { useEffect } from 'react'
-import { PlusIcon } from 'lucide-react'
-import { useClock } from '@/components/bits'
-import { ChatRow, ChatStart, Conversation, useChats } from '@/components/chat'
+import { ListChecksIcon, PlusIcon } from 'lucide-react'
+import { ChatStart, Conversation, useChats } from '@/components/chat'
 import type { Bar } from '@/components/page'
 import { Edge, useWidth } from '@/components/resize'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import type { Chat, Project } from '@/lib/api'
+import { WorkList } from '@/components/work-list'
+import { useStore, withSteps, type Chat, type Project } from '@/lib/api'
 
 /** What was open last in each project, while the page is open: a chat, or `new`. */
 const opened = new Map<string, string>()
@@ -24,8 +24,8 @@ export function ProjectChat({ project, part }: { project: Project; /** The chat 
 
   return (
     <div className="group/chat flex min-h-0 flex-1 border-t">
-      {/* A step of a task is in the Tasks tab. An older server sends the chats of every project. */}
-      <List name={project.name} chats={chats?.filter((item) => item.projectId === project.id && !item.task)} open={open} at={at} />
+      {/* A task has one line for all its steps. An older server sends the chats of every project. */}
+      <List project={project} chats={chats?.filter((item) => item.projectId === project.id && !item.task)} open={open} at={at} />
       <div className="flex min-w-0 flex-1 flex-col">
         {open === 'new' ? <ChatStart draft={`new chat ${project.id}`} project={project} at={at} />
           : lost ? (
@@ -41,18 +41,22 @@ export function ProjectChat({ project, part }: { project: Project; /** The chat 
   )
 }
 
-function List({ name, chats, open, at }: { name: string; chats?: Chat[]; open: string; at: string }) {
-  useClock()
+function List({ project, chats, open, at }: { project: Project; chats?: Chat[]; open: string; at: string }) {
+  const { state } = useStore()
   const [width, setWidth] = useWidth('chats')
+  // Not the tasks of the store: with a tag chosen, those leave out a project that does not have it.
+  const tasks = state.tasks.filter((task) => task.projectId === project.id && task.kind === 'task').map((task) => withSteps(state, task))
   return (
     // In a narrow window the list makes room while the panel on the right is open.
-    <nav aria-label={`Chats in ${name}`} style={width ? { width: `min(${width}px, 45%)` } : undefined} className="relative flex w-60 shrink-0 flex-col border-r max-xl:group-has-[aside]/chat:hidden">
+    <nav aria-label={`Chats and tasks in ${project.name}`} style={width ? { width: `min(${width}px, 45%)` } : undefined} className="relative flex w-60 shrink-0 flex-col border-r max-xl:group-has-[aside]/chat:hidden">
       <Edge side="right" label="Width of the list of chats" min={180} max={(part) => part.parentElement!.clientWidth * 0.45} width={width} onWidth={setWidth} className="-right-1" />
-      <div className="shrink-0 px-3 py-2"><Button asChild size="sm" variant="outline" className="w-full"><a href={`#${at}/new`}><PlusIcon />New chat</a></Button></div>
+      <div className="flex shrink-0 flex-wrap gap-2 px-3 py-2">
+        <Button asChild size="sm" variant="outline" className="flex-1"><a href={`#${at}/new`}><PlusIcon />New chat</a></Button>
+        <Button asChild size="sm" variant="ghost" className="flex-1"><a href={`#/tasks/new/${project.id}`}><ListChecksIcon />New task</a></Button>
+      </div>
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pb-3 [scrollbar-width:thin]">
-        {!chats ? <Spinner aria-label="Loading" className="mx-auto mt-4" />
-          : chats.length ? <ul>{chats.map((item) => <li key={item.id}><ChatRow chat={item} at={at} short current={item.id === open} /></li>)}</ul>
-          : <p className="py-2 text-[13px] text-muted-foreground">No chats here yet.</p>}
+        {!chats && <Spinner aria-label="Loading" className="mx-auto mt-4" />}
+        <WorkList chats={chats} tasks={tasks} at={at} short current={open} none="No chats or tasks here yet." />
       </div>
     </nav>
   )

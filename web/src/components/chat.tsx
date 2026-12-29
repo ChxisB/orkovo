@@ -1,19 +1,20 @@
 // A chat: reading it, one line about it in a list, the conversation, and how a new one starts. The Chats page and each project use these.
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { CheckIcon, SquareIcon, TerminalIcon } from 'lucide-react'
+import { SquareIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { AiSelect, AiTile } from '@/components/ai'
-import { LineRow, Pick, Quiet, Word } from '@/components/bits'
-import { CodeBox, Diff, difference, type DiffFile } from '@/components/code'
+import { LineRow, Quiet, Word } from '@/components/bits'
+import { ChatSide } from '@/components/chat-side'
+import { changesOf, Diff } from '@/components/code'
 import { Said } from '@/components/lines'
-import { Markdown } from '@/components/markdown'
 import { begin, MessageBox } from '@/components/message-box'
 import { Bar } from '@/components/page'
+import { Questions, useTaskQuestion, useTomorrow, type Asked } from '@/components/question'
 import { Foot, keepPlace, Log, Mine, NowLine, SideButton, Split, useEnd, useSide, Who } from '@/components/story'
 import { Button } from '@/components/ui/button'
 import { useViewer } from '@/components/viewer'
-import { aiFor, go, keepSame, request, useStore, type Chat, type ChatItem, type ChatPicture, type ChatQuestion, type ChatState, type OpenChat, type Provider } from '@/lib/api'
-import { aiName, clock, guessWork, plural, SPACE, type Tone } from '@/lib/format'
+import { aiFor, go, keepSame, request, useStore, withSteps, type Chat, type ChatItem, type ChatPicture, type ChatState, type OpenChat, type Provider } from '@/lib/api'
+import { aiName, clock, daysAgo, guessWork, isSnoozed, plural, questionsOf, SPACE, type Tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const STATE: Record<ChatState, [string, Tone]> = { ask: ['Needs your answer', 'amber'], work: ['Working', 'blue'], open: ['Nothing running', 'plain'], stop: ['Stopped', 'plain'], done: ['Finished', 'green'] }
@@ -77,8 +78,6 @@ export function useChats(id: string, project = '') {
   return { chats: page?.chats, chat: page?.id === id ? page.chat : undefined, again }
 }
 
-const midnight = new Intl.DateTimeFormat('en-CA')
-export const daysAgo = (iso: string) => Math.round((Date.parse(midnight.format(new Date())) - Date.parse(midnight.format(new Date(iso)))) / 864e5)
 export function timeOf({ state, at }: Chat) {
   const minutes = Math.floor((Date.now() - Date.parse(at)) / 60_000)
   if (state !== 'done') return minutes < 1 ? 'Now' : minutes < 60 ? `${minutes} min` : minutes < 24 * 60 ? `${Math.floor(minutes / 60)} h` : plural(Math.floor(minutes / 60 / 24), 'day')
@@ -125,21 +124,12 @@ export function ChatStart({ draft, project, at, left }: { draft: string; project
   )
 }
 
-/** The changes of a whole chat, one time each file. */
-function changesOf(items: ChatItem[]): DiffFile[] {
-  const files = new Map<string, DiffFile>()
-  for (const { file, lines, added, removed } of items.flatMap((item) => (item.kind === 'step' && item.change ? [item.change] : []))) {
-    const before = files.get(file)
-    files.set(file, { path: file, lines: before ? [...before.lines, { text: '', kind: 'gap' }, ...lines] : lines, added: (before?.added ?? 0) + added, removed: (before?.removed ?? 0) + removed })
-  }
-  return [...files.values()]
-}
 /** The open chat: what was said, and the box to answer in. */
 export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { chat: OpenChat; again: () => Promise<void>; /** The address the chats live under. */ at?: string; /** Draws the top line. */ top?: typeof Bar }) {
   const { state, send } = useStore()
   const [older, setOlder] = useState<{ from: number; items: ChatItem[] }>()
   const [busy, setBusy] = useState(false)
-  const side = useSide('', false)
+  const side = useSide('')
   const end = useEnd()
   // The server does not know the pictures of a message that still waits.
   const { onClick, viewer } = useViewer(() => request<{ pictures: ChatPicture[] }>('GET', `/chats/${chat.id}/pictures`).then(({ pictures }) => [...pictures, ...chat.waiting.flatMap((message) => message.pictures ?? [])]))
@@ -187,6 +177,29 @@ export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { c
   // Elsewhere, the chat can do what that program lets it do, so there is no Normal to offer.
   const modes = chat.mode && !away ? {} : undefined
 
+  // What Claude asks here, then what the TODOs of this chat ask, the one that waits longest first.
+  const taskQuestion = useTaskQuestion()
+  const tomorrow = useTomorrow()
+  const taskOf = (id?: string) => state.tasks.filter((task) => task.id === id)
+  const todos = [...new Set((chat.todos ?? []).flatMap(taskOf).flatMap((task) => [task, ...task.runs.flatMap((run) => taskOf(run.childId))]))]
+  const waiting = todos
+    .flatMap((task) => questionsOf(task).filter((run) => run.id !== chat.question?.run && !isSnoozed(run)).map((run) => ({ task, run })))
+    .sort((a, b) => (a.run.askedAt ?? '').localeCompare(b.run.askedAt ?? ''))
+  const { question } = chat
+  const asks = question?.run ? chat.task : undefined // this chat is of a step of a task
+  // The chat is not told that its question was put off. The run of the task is.
+  const asking = taskOf(asks?.id)[0]?.runs.find((run) => run.id === question?.run)
+  const asked: Asked[] = [
+    ...(question ? [{
+      ...question, key: question.id, name,
+      plan: question.kind === 'plan' ? taskOf(asks?.id).map((task) => withSteps(state, task))[0] : undefined,
+      onAnswer: (text: string) => press(() => post('send', { text, question: question.id })),
+      snoozed: asking && isSnoozed(asking),
+      onTomorrow: asks && (() => tomorrow(asks.id, question.run!)),
+    }] : []),
+    ...waiting.map(({ task, run }) => taskQuestion(withSteps(state, task), run, `From the TODO “${task.title}”`)),
+  ]
+
   return (
     <>
       <Top
@@ -196,11 +209,14 @@ export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { c
           <>
             {chat.task && <Quiet asChild><a href={`#/tasks/${chat.task.id}`}>Open task</a></Quiet>}
             {live && !away && <Quiet disabled={busy} onClick={() => press(() => post('stop'))}><SquareIcon />{chat.task ? 'Stop task' : 'Stop'}</Quiet>}
-            {changes.length > 0 && <SideButton side={side} />}
+            <SideButton side={side} />
           </>
         )}
       />
-      <Split side={side} label="Chat" panels={changes.length ? [{ id: 'changes', name: 'Changes', roomy: true, view: <Diff files={changes} /> }] : []}>
+      <Split side={side} label="Chat" panels={[
+        { id: 'overview', name: 'Overview', slim: true, view: <ChatSide at={`/chats/${chat.id}/side`} stamp={chat.version} changes={`/chats/${chat.id}/changes`} /> },
+        ...(changes.length ? [{ id: 'changes', name: 'Changes', roomy: true, view: <Diff files={changes} /> }] : []),
+      ]}>
         <Log end={end} onClick={onClick}>
           {from > 0 && <Button variant="ghost" size="sm" disabled={busy} className="self-center text-muted-foreground" onClick={() => press(showEarlier)}>Show earlier messages</Button>}
           {/* A step has its own key, so what was opened in it stays open when lines are added. */}
@@ -215,12 +231,12 @@ export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { c
             </div>
           )}
           {chat.problem && <p role="alert" className="rounded-lg border border-tone-red-line bg-tone-red-bg px-3.5 py-2.5 text-sm wrap-anywhere text-tone-red-fg">{chat.problem}</p>}
-          {chat.question && <Question key={chat.question.id} question={chat.question} name={name} busy={busy} onAnswer={(text) => press(() => post('send', { text, question: chat.question!.id }))} />}
           {chat.state === 'ask' && !chat.question && <Card title={`Claude needs you in ${where}`} about="It asks something there. After your answer, this chat goes on." />}
           {chat.state === 'work' && <NowLine>{chat.doing}</NowLine>}
         </Log>
 
         <Foot>
+      <Questions items={asked} />
       <MessageBox
         id={chat.id} label={`Message ${name}`} project={chat.projectId ? { id: chat.projectId, name: chat.project } : undefined}
         placeholder={chat.question ? `Type your own answer, or tell ${name} something else` : `Message ${name}`} modes={modes} start="normal"
@@ -231,8 +247,10 @@ export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { c
         onSend={async (message) => {
           if (message.mode === 'test') return begin(message, { project: chat.projectId, send })
           if (message.mode !== 'factory') return post('send', { ...message, work: guessWork(message.text) ?? 'code', question: chat.question?.id })
-          const { id } = await toFactory(message)
-          go(`/tasks/${id}`)
+          await toFactory(message)
+          await again()
+          // The chat stays, and the new TODO shows beside it. A closed panel would hide that it was made.
+          side.show('overview')
         }}
       />
         </Foot>
@@ -255,40 +273,11 @@ const Item = memo(function Item({ item, provider, first, onFactory }: { item: Ch
   return <>{first && <Who provider={provider} />}<Said item={item} name={name} /></>
 }, (a, b) => a.item === b.item && a.provider === b.provider && a.first === b.first)
 
-function Card({ title, about, children }: { title: string; about?: string; children?: ReactNode }) {
+function Card({ title, about }: { title: string; about?: string }) {
   return (
-    <div role="group" aria-label={title} className="flex flex-col gap-3 rounded-2xl border bg-card px-5 py-4 text-sm">
-      <div>
-        <h2 className="text-[17px] leading-6 font-medium wrap-anywhere">{title}</h2>
-        {about && <p className="text-muted-foreground wrap-anywhere">{about}</p>}
-      </div>
-      {children}
+    <div role="group" aria-label={title} className="rounded-2xl border bg-card px-5 py-4 text-sm">
+      <h2 className="text-[17px] leading-6 font-medium wrap-anywhere">{title}</h2>
+      {about && <p className="text-muted-foreground wrap-anywhere">{about}</p>}
     </div>
-  )
-}
-function Question({ question, name, busy, onAnswer }: { question: ChatQuestion; name: string; busy: boolean; onAnswer: (text: string) => void }) {
-  const [picked, setPicked] = useState<string[]>([])
-  const { kind, detail, change, options, many } = question
-  const wide = options.some((option) => option.about)
-  const yesNo = kind === 'permission' || kind === 'plan'
-  return (
-    <Card title={question.text} about={question.about}>
-      {change && <CodeBox file={change.file} lines={difference(change.before, change.after).map(({ text, kind }) => ({ text, kind }))} className="[&_[role=region]]:max-h-72" />}
-      {detail && (kind === 'permission'
-        ? <div className="flex max-h-60 gap-2.5 overflow-y-auto rounded-xl border bg-muted/55 px-3 py-2.5 font-mono text-[13px] leading-6" tabIndex={0} role="region" aria-label={`What ${name} wants to run`}><TerminalIcon aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 wrap-anywhere whitespace-pre-wrap">{detail}</span></div>
-        : <div className="max-h-96 overflow-y-auto rounded-xl border px-4 py-3" tabIndex={0} role="region" aria-label="More about this"><Markdown text={detail} /></div>)}
-      {options.length > 0 && (
-        <div className={cn('flex gap-2', wide ? 'flex-col' : 'flex-wrap')}>
-          {options.map(({ label, about }, at) => {
-            const words = <span className="min-w-0">{label}{about && <span className="block font-normal opacity-75">{about}</span>}</span>
-            const look = wide ? 'h-auto justify-start py-2 text-left whitespace-normal' : 'h-auto min-h-8 max-w-full py-1 text-left whitespace-normal'
-            return many
-              ? <Pick key={label} on={picked.includes(label)} className={look} onClick={() => setPicked(picked.includes(label) ? picked.filter((item) => item !== label) : [...picked, label])}>{picked.includes(label) && <CheckIcon aria-hidden />}{words}</Pick>
-              : <Button key={label} size="sm" variant={yesNo && !at ? 'default' : 'outline'} disabled={busy} className={look} onClick={() => onAnswer(label)}>{words}</Button>
-          })}
-        </div>
-      )}
-      {many && <Button size="sm" className="self-start" disabled={busy || !picked.length} onClick={() => onAnswer(options.map(({ label }) => label).filter((label) => picked.includes(label)).join(', '))}>Send answer</Button>}
-    </Card>
   )
 }
