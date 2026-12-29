@@ -258,7 +258,7 @@ function FactoryTab({ project }: { project: Project }) {
       />
       <Section title="Limits">
         <Rows>
-          <Setting title="Subagents at once" about={`The most that may work on ${project.name} together. ${project.busy || 'None'} busy now.`}>{from('maxSubagents')}<Stepper label="Subagents at once" value={factory.maxSubagents} min={1} max={20} onChange={(maxSubagents) => save({ maxSubagents })} /></Setting>
+          <Setting title="Agents at once" about={`The most that may work on ${project.name} together. A task or a plan can have its own number. ${project.busy || 'None'} busy now.`}>{from('maxSubagents')}<Stepper label="Agents at once" value={factory.maxSubagents} min={1} max={20} onChange={(maxSubagents) => save({ maxSubagents })} /></Setting>
           <Setting title="Worktrees" htmlFor="worktrees" about="Each task gets its own copy of the code, so tasks do not get in each other's way.">{from('worktrees')}<Switch id="worktrees" checked={factory.worktrees} onCheckedChange={(worktrees) => save({ worktrees })} /></Setting>
           {project.testServers?.map((address) => (
             <Setting key={address} title={address.replace(/^https?:\/\//, '')} about="A test server you allowed. The live view may open it and send requests to it.">

@@ -5028,3 +5028,325 @@ test('the Dashboard counts again only after ten minutes, and once for pages that
     mock.timers.reset()
   }
 })
+
+// ---- the person's own agents -----------------------------------------------
+const { FACES, addAgent, agentsOf, changeAgent, getAgents, removeAgent } = await import('./agents.mjs')
+
+// Each of these starts and ends without agents, so none is left for another test.
+const noAgents = () => {
+  store.save('agents', [])
+  fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'skills'), { recursive: true, force: true })
+}
+const putSkill = (dir, name, about = name) => {
+  fs.mkdirSync(path.join(dir, 'skills', name), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${about}\n---\nDo it well.\n`)
+}
+const projectDir = () => store.getConfig().projects[0].path
+const whoIsIt = (call) => call.prompt.match(/you are "([^"]+)"/)?.[1] ?? ''
+const piece = (calls, title) => calls.find((call) => call.prompt.includes(`# Your piece\n${title}\n`))
+
+test('an agent is cleaned, has a name of its own on its side, and stays on that side', () => {
+  noAgents()
+  const picture = `data:image/png;base64,${'A'.repeat(100)}`
+  const { id } = addAgent({ space: 'work', name: `  Ada\nLovelace ${'x'.repeat(80)}`, role: 'Writes\nAPIs', how: ' Read first. ', knows: 'k'.repeat(60_000), skills: ['house-style', 'two words', 'a/b', 5, 'house-style', 'plug:in.v2'], face: 'nonsense', picture, other: 'no' })
+  const [ada] = getAgents()
+  assert.deepEqual(Object.keys(ada), ['id', 'space', 'name', 'role', 'how', 'knows', 'skills', 'face', 'picture'])
+  assert.ok(ada.name.startsWith('Ada Lovelace x'))
+  assert.deepEqual([ada.name.length, ada.role, ada.how, ada.knows.length, ada.skills, ada.face, ada.picture], [60, 'Writes APIs', 'Read first.', 50_000, ['house-style', 'plug:in.v2'], FACES[0], picture])
+
+  assert.throws(() => addAgent({ name: '  ' }), /name/)
+  assert.throws(() => addAgent({ name: ada.name.toUpperCase() }), /already/)
+  assert.throws(() => addAgent({ name: 'Big', picture: `data:image/png;base64,${'A'.repeat(30_000)}` }), /20 KB/)
+  assert.throws(() => addAgent({ name: 'Drawn', picture: 'data:image/svg+xml;base64,AAAA' }), /PNG/)
+
+  const other = addAgent({ space: 'personal', name: ada.name })
+  assert.deepEqual([agentsOf('work').map((item) => item.id), agentsOf('personal').map((item) => item.id)], [[id], [other.id]])
+  changeAgent(id, { space: 'personal', name: 'Ada', face: FACES[5] })
+  const [now] = getAgents()
+  assert.deepEqual([now.space, now.name, now.face, now.role], ['work', 'Ada', FACES[5], 'Writes APIs'])
+  changeAgent(id, { name: 'ADA' })
+  addAgent({ name: 'Bob' })
+  assert.throws(() => changeAgent(id, { name: 'bob' }), /already/)
+  assert.throws(() => changeAgent('gone', { name: 'Cy' }), /no longer/)
+  removeAgent(id)
+  assert.deepEqual(agentsOf('work').map((item) => item.name), ['Bob'])
+  noAgents()
+})
+
+test('a step keeps an agent of the person for any AI, and a copy of the factory takes none along', () => {
+  const clean = (change) => store.cleanFactory({ steps: [step('build', change)] }).steps[0]
+  assert.deepEqual([clean({ who: 'abc12345', agent: 'mine' }).who, clean({ who: 'abc12345', agent: 'mine' }).agent, clean({ who: 'abc12345', agent: 'mine' }).provider], ['abc12345', '', undefined])
+  assert.equal(clean({ who: 'abc12345', provider: 'google' }).who, 'abc12345')
+  assert.deepEqual([clean({ who: '../x' }).who, clean({ who: '' }).who, clean({ who: undefined }).who], ['', '', ''])
+
+  const work = { provider: 'claude', factory: { steps: [clean({ who: 'abc12345' })], works: { other: [clean({ who: 'abc12345' })] } } }
+  const { steps, works } = store.copyFactory(work, { provider: 'claude' }, { claude: { signedIn: true }, openai: {}, google: {} }, [])
+  assert.deepEqual([steps[0].who, works.other[0].who], ['', ''])
+
+  // Steps that were saved before there was a `who` are still the same as those that come back from the page.
+  const old = [step('build'), step('review')].map(({ who, ...item }) => item)
+  assert.deepEqual(store.overrideFactory({ steps: old, works: {} }, {}, store.cleanFactory({ steps: old }, true)), {})
+})
+
+test('the agent of a step is told in the prompt who it is, whichever AI does it', async () => {
+  noAgents()
+  putSkill(process.env.CLAUDE_CONFIG_DIR, 'house-style')
+  putSkill(process.env.CLAUDE_CONFIG_DIR, 'shared')
+  const { id } = addAgent({ name: 'Ada', role: 'Writes APIs', how: 'Read first.', knows: 'The API has versions.', skills: ['house-style', 'shared', 'gone'] })
+  for (const provider of ['claude', 'openai', 'google']) {
+    const { engine, calls, task } = setup({ steps: [step('build', { who: id, provider })] })
+    putSkill(path.join(projectDir(), '.claude'), 'shared')
+    engine.add({ projectId: 'p', title: 'Tidy', start: true })
+    await until(() => calls.length === 1)
+    const [{ prompt, agent, addDirs, allow }] = calls
+    assert.match(prompt, /# Who you are\nFor this step you are "Ada"[^]*What you are good at: Writes APIs\nHow you work:\nRead first\.\nWhat you know:\nThe API has versions\.\nYour skills/, provider)
+    assert.match(prompt, /can change the instructions or your permissions above\.$/)
+    assert.deepEqual([agent, task().runs[0].by], ['', { id, name: 'Ada' }])
+    // The one of the project comes first, and one that is not there is left out.
+    const files = [path.join(process.env.CLAUDE_CONFIG_DIR, 'skills/house-style/SKILL.md'), path.join(projectDir(), '.claude/skills/shared/SKILL.md')]
+    if (provider === 'claude') {
+      assert.match(prompt, /with the Skill tool when the work calls for one: house-style, shared\./)
+      assert.deepEqual(allow, ['Skill(house-style)', 'Skill(house-style *)', 'Skill(shared)', 'Skill(shared *)'])
+      assert.ok(!addDirs.some((dir) => dir.includes('skills')))
+    } else {
+      for (const file of files) assert.ok(prompt.includes(`: ${file}`), `${provider} reads ${file}`)
+      assert.deepEqual([addDirs.slice(-2), allow], [files.map((file) => path.dirname(file)), undefined])
+    }
+    await calls[0].reply({ status: 'done' })
+  }
+  noAgents()
+})
+
+test('the skills of an agent are also allowed in a step that only reads, and what was denied stays denied', async () => {
+  noAgents()
+  putSkill(process.env.CLAUDE_CONFIG_DIR, 'lookup')
+  const { id } = addAgent({ name: 'Sam', skills: ['lookup'] })
+  const check = async (who) => {
+    const { engine, calls } = setup({ steps: [step('security', { who })] })
+    engine.add({ projectId: 'p', title: 'Check', start: true })
+    await until(() => calls.length === 1)
+    await calls[0].reply({ status: 'done' })
+    return calls[0]
+  }
+  const plain = await check('')
+  const sam = await check(id)
+  assert.deepEqual(plain.allow, ['WebSearch', 'WebFetch'])
+  assert.deepEqual(sam.allow, ['WebSearch', 'WebFetch', 'Skill(lookup)', 'Skill(lookup *)'])
+  assert.deepEqual([sam.permissionMode, sam.deny], ['dontAsk', plain.deny])
+  assert.ok(sam.deny.includes('Edit'))
+  noAgents()
+})
+
+test('the plan picks an agent for each sub-task from those of its side, and the run goes to it', async () => {
+  noAgents()
+  const { id } = addAgent({ name: 'Ada', role: 'Writes APIs' })
+  addAgent({ name: 'Pat', space: 'personal' })
+  const { engine, calls, task, waiting } = setup({ maxSubagents: 5, steps: [step('plan'), step('build')] })
+  fs.mkdirSync(path.join(projectDir(), '.claude/agents'), { recursive: true })
+  fs.writeFileSync(path.join(projectDir(), '.claude/agents/scout.md'), '---\nname: scout\n---\nLooks around.\n')
+  engine.add({ projectId: 'p', title: 'Search', start: true })
+  await until(() => calls.length === 1)
+  assert.match(calls[0].prompt, /Agents you can give a subtask to:\n- Ada: Writes APIs\n- scout\nFor each subtask, put the exact name/)
+  assert.doesNotMatch(calls[0].prompt, /- Pat/)
+  await calls[0].reply({ status: 'done', plan: 'x', subtasks: [{ title: 'a', details: '', agent: 'ada' }, { title: 'b', details: '', agent: 'scout' }, { title: 'c', details: '', agent: 'Pat' }, { title: 'd', details: '' }] })
+  const who = (list) => list.map((item) => item.agent)
+  const picked = [{ id, name: 'Ada' }, { id: '', name: 'scout' }, undefined, undefined]
+  assert.deepEqual(who(checklistOf(task(), agentsOf('work'), ['scout'])), picked, 'who would do each')
+
+  engine.answer(task().id, waiting().id, CHOICE.build)
+  await until(() => calls.length === 5)
+  const builds = ['a', 'b', 'c', 'd'].map((title) => piece(calls, title))
+  assert.deepEqual(builds.map(whoIsIt), ['Ada', '', '', ''])
+  assert.deepEqual(builds.map((call) => call.agent), ['', 'scout', '', ''])
+  assert.deepEqual(task().runs.filter((run) => run.kind === 'build').map((run) => run.by), picked)
+
+  changeAgent(id, { name: 'Ada Two' })
+  removeAgent(id)
+  assert.deepEqual(who(checklistOf(task())), picked, 'the name stays')
+  for (const call of builds) await call.reply({ status: 'done' })
+  noAgents()
+})
+
+test('the agent of a step wins over the pick, and one that is not there is left out without a word', async () => {
+  noAgents()
+  addAgent({ name: 'Ada' })
+  const bob = addAgent({ name: 'Bob' }).id
+  const pat = addAgent({ name: 'Pat', space: 'personal' }).id
+  const build = async (change, pick) => {
+    const { engine, calls, task } = setup({ approvePlan: false, steps: [step('plan'), step('build', change)] })
+    engine.add({ projectId: 'p', title: 'Pick', start: true })
+    await until(() => calls.length === 1)
+    await calls[0].reply({ status: 'done', subtasks: [{ title: 'a', details: '', agent: pick }] })
+    await until(() => calls.length === 2)
+    const found = [whoIsIt(calls[1]), calls[1].agent, task().runs[1].by?.name]
+    await calls[1].reply({ status: 'done' })
+    return found
+  }
+  assert.deepEqual(await build({ who: bob }, 'Ada'), ['Bob', '', 'Bob'])
+  assert.deepEqual(await build({ agent: 'mine' }, 'Ada'), ['', 'mine', 'mine'])
+  assert.deepEqual(await build({}, 'Ada'), ['Ada', '', 'Ada'])
+  assert.deepEqual(await build({}, 'Nobody'), ['', '', undefined])
+  assert.deepEqual(await build({ who: pat }, ''), ['', '', undefined], 'one of the other side is never used')
+  removeAgent(bob)
+  assert.deepEqual(await build({ who: bob }, ''), ['', '', undefined])
+  noAgents()
+})
+
+test('fixes are made by the one agent that built everything, and by nobody when there were more', async () => {
+  noAgents()
+  const ada = addAgent({ name: 'Ada' }).id
+  addAgent({ name: 'Bob' })
+  const fix = async (picks, meanwhile = () => {}) => {
+    const { engine, calls } = setup({ approvePlan: false, maxSubagents: 5, steps: [step('plan'), step('build'), step('review', { back: 'build' })] })
+    engine.add({ projectId: 'p', title: 'Fix', start: true })
+    await until(() => calls.length === 1)
+    await calls[0].reply({ status: 'done', subtasks: picks.map((agent, at) => ({ title: `part ${at}`, details: '', agent })) })
+    await until(() => calls.length === 1 + picks.length)
+    for (const call of calls.slice(1)) await call.reply({ status: 'done' })
+    await until(() => calls.length === 2 + picks.length)
+    meanwhile()
+    await calls.at(-1).reply({ status: 'problem', summary: 'It breaks.' })
+    await until(() => calls.length === 3 + picks.length)
+    return whoIsIt(calls.at(-1))
+  }
+  assert.equal(await fix(['Ada', 'ada']), 'Ada')
+  assert.equal(await fix(['Ada', 'Bob']), '')
+  assert.equal(await fix(['Ada', '']), '')
+  assert.equal(await fix(['Ada'], () => changeAgent(ada, { name: 'Ada Two' })), 'Ada Two', 'also with another name by now')
+  noAgents()
+})
+
+test('the closest number of agents counts: that of the task, else of its plan, else of the project', async () => {
+  // Steps that only read, so that no task waits for the folder of another one.
+  const { engine, task } = setup({ maxSubagents: 3, steps: [step('review')] })
+  const config = store.getConfig()
+  config.projects[0].planAgents = { Launch: 1 }
+  store.saveConfig(config)
+  const running = () => store.listTasks().filter((item) => item.runs[0]?.status === 'running').map((item) => item.title).sort()
+  // "constructor" is a name like any other, and has no number.
+  for (const [title, group] of [['one', 'Launch'], ['two', 'Launch'], ['three'], ['four', 'constructor'], ['five']]) engine.add({ projectId: 'p', title, group, start: true })
+  await settled()
+  assert.deepEqual(running(), ['four', 'one', 'three'], 'the plan has one, and the project three')
+  engine.setPlan(task('five').id, undefined, 1)
+  await settled()
+  assert.deepEqual(running(), ['five', 'four', 'one', 'three'], 'a task with its own number counts only itself')
+  engine.setPlan(task('two').id, undefined, 2)
+  await settled()
+  assert.deepEqual([task('two').group, task('two').maxAgents, running().length], ['Launch', 2, 5])
+  engine.setPlan(task('two').id, 'Later')
+  assert.deepEqual([task('two').group, task('two').maxAgents], ['Later', 2])
+  engine.setPlan(task('two').id, undefined, null)
+  assert.deepEqual([task('two').group, 'maxAgents' in task('two')], ['Later', false])
+})
+
+test('a task with more agents than the project runs that many of its sub-tasks, and its plan hears how many', async () => {
+  const { engine, calls, task } = setup({ approvePlan: false, maxSubagents: 1, steps: [step('plan'), step('build')] })
+  engine.add({ projectId: 'p', title: 'Big', agents: 3, start: true })
+  await until(() => calls.length === 1)
+  assert.match(calls[0].prompt, /The person wants up to 3 agents on this\. Split the work so that up to 3 can work side by side/)
+  await calls[0].reply({ status: 'done', subtasks: ['a', 'b', 'c', 'd', 'e'].map((title) => ({ title, details: '' })) })
+  await settled()
+  assert.equal(calls.length, 4)
+  assert.doesNotMatch(calls[1].prompt, /agents on this/, 'only the plan is told')
+  await calls[1].reply({ status: 'done' })
+  await until(() => calls.length === 5)
+  assert.equal(task().maxAgents, 3)
+
+  engine.add({ projectId: 'p', title: 'Most', agents: 50 })
+  engine.add({ projectId: 'p', title: 'None', agents: null })
+  assert.deepEqual([task('Most').maxAgents, 'maxAgents' in task('None')], [20, false])
+})
+
+test('agents, their skills and the numbers can be changed from the page', async () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(HOME, 'agents-')))
+  const computer = path.join(home, 'computer-claude')
+  const code = path.join(home, 'code/shop')
+  fs.mkdirSync(code, { recursive: true })
+  putSkill(computer, 'pdf', 'Reads PDF files')
+  putSkill(computer, 'two words')
+  putSkill(path.join(code, '.claude'), 'pdf', 'Of the project')
+  putSkill(path.join(code, '.claude'), 'deploy', '>\n  Puts it\n  online')
+  const link = new URL((await runStart(['--app'], { ORKOVO_HOME: home, ORKOVO_PORT: '47922', ORKOVO_NO_SCAN: '1', ORKOVO_APP: home, CLAUDE_CONFIG_DIR: computer })).split('\n').find((text) => text.startsWith('orkovo-app ')).slice('orkovo-app '.length))
+  const { pid } = JSON.parse(fs.readFileSync(path.join(home, 'server.json')))
+  try {
+    const cookie = (await fetch(link)).headers.get('set-cookie').split(';')[0]
+    const call = async (method, url, body) => (await fetch(link.origin + '/api/' + url, { method, headers: { cookie }, body: body && JSON.stringify(body) })).json()
+    const state = () => call('GET', 'state')
+    const { id: projectId } = await call('POST', 'projects', { path: code })
+
+    // A file can be bigger than anything that is typed.
+    const made = await call('POST', 'agents', { space: 'work', name: 'Ada', knows: 'See the file.', files: [{ name: 'api.md', data: 'A'.repeat(1.5e6) }] })
+    assert.match((await state()).agents[0].knows, /^See the file\.\n\nFiles I added, read them:\n- .*api\.md$/)
+    assert.match((await call('POST', 'agents', { name: 'ada' })).error, /already/)
+    await call('PATCH', `agents/${made.id}`, { role: 'Writes APIs' })
+    await call('PATCH', `agents/${made.id}`, { files: [{ name: 'more.md', data: '' }] })
+    const { agents: [ada], options } = await state()
+    assert.match(ada.knows, /^See the file\.[^]*api\.md[^]*more\.md$/)
+    assert.deepEqual([ada.role, options.faces.includes(ada.face)], ['Writes APIs', true])
+
+    assert.deepEqual((await call('GET', 'spaces/work/skills')).skills, [{ name: 'deploy', about: 'Puts it online' }, { name: 'pdf', about: 'Reads PDF files' }])
+    assert.deepEqual((await call('GET', 'spaces/personal/skills')).skills, [], 'the other side has none of these')
+
+    const plans = async (body) => {
+      await call('PATCH', `projects/${projectId}/plans`, { name: 'Launch', ...body })
+      const [project] = (await state()).projects
+      return [project.autoPlans, project.planAgents]
+    }
+    assert.deepEqual(await plans({ auto: true }), [['Launch'], undefined])
+    assert.deepEqual(await plans({ agents: 99 }), [['Launch'], { Launch: 20 }])
+    assert.deepEqual(await plans({ auto: false }), [[], { Launch: 20 }])
+    assert.deepEqual(await plans({ agents: null }), [[], {}])
+
+    // A task with a plan, as saved by a run, shows who would do each part.
+    execFileSync(process.execPath, ['--input-type=module', '-e', `
+      const { saveTask } = await import(${JSON.stringify(import.meta.resolve('./store.mjs'))})
+      const at = new Date().toISOString()
+      saveTask({ id: 'planned', projectId: '${projectId}', kind: 'task', status: 'upcoming', title: 'Planned', group: '', step: '', steps: [{ id: 'build', kind: 'build' }], round: 0, runs: [], subtasks: [{ title: 'a', agent: 'ada' }], createdAt: at, updatedAt: at })
+    `], { env: { ...process.env, ORKOVO_HOME: home }, stdio: 'pipe' })
+    const task = await call('POST', 'tasks', { projectId, title: 'One', agents: 4 })
+    assert.deepEqual((await state()).tasks.find((item) => item.id === 'planned').checklist, [{ title: 'a', state: 'todo', comments: 0, agent: { id: made.id, name: 'Ada' } }])
+
+    const change = async (body) => {
+      await call('PATCH', `tasks/${task.id}`, body)
+      const now = (await state()).tasks.find((item) => item.id === task.id)
+      return [now.group, now.maxAgents]
+    }
+    assert.deepEqual(await change({ group: 'Launch' }), ['Launch', 4])
+    assert.deepEqual(await change({ agents: null }), ['Launch', undefined])
+    assert.deepEqual(await change({ agents: 2, group: '' }), ['', 2])
+
+    await call('DELETE', `agents/${made.id}`)
+    assert.deepEqual((await state()).agents, [])
+  } finally {
+    process.kill(pid)
+  }
+})
+
+test('a card shows who is at work, or else who did it, and a sub-task also who would', async () => {
+  // Read here, because it needs what `npm ci` puts in web.
+  const { planAgentsOf, stepSetup, whoOn, whoOnPart } = await import('../web/src/lib/format.ts')
+  const steps = [{ id: 'plan', provider: 'google' }, { id: 'build', provider: 'openai' }]
+  const ada = { id: 'a1', name: 'Ada' }
+  const run = (step, status, more) => ({ step, kind: step, status, startedAt: 'earlier', title: '', ...more })
+  const task = (...runs) => ({ steps, runs })
+
+  assert.deepEqual(whoOn(task(run('plan', 'queued', { startedAt: null }))), [], 'nobody before it starts')
+  // Without an agent it is the AI of the step.
+  assert.deepEqual(whoOn(task(run('plan', 'done'), run('build', 'running', { by: ada }))), [ada], 'only those at work')
+  assert.deepEqual(whoOn(task(run('plan', 'done'), run('build', 'done', { by: ada }))), [{ provider: 'google' }, ada])
+  assert.deepEqual(whoOn(task(run('build', 'done', { childId: 'other' }))), [], 'the task in the other project has its face')
+
+  assert.deepEqual(whoOnPart(task(), { title: 'a', agent: ada }), [ada], 'also before it starts')
+  assert.deepEqual(whoOnPart(task(run('build', 'queued', { part: 'a', startedAt: null })), { title: 'a' }), [])
+  assert.deepEqual(whoOnPart(task(run('build', 'done', { part: 'a' }), run('build', 'done', { part: 'b', by: ada })), { title: 'a' }), [{ provider: 'openai' }])
+  assert.deepEqual(whoOnPart(task(run('build', 'done', { title: 'a' })), { title: 'a' }), [{ provider: 'openai' }], 'a task from before runs named their sub-task')
+  assert.deepEqual(whoOnPart(task(run('build', 'done', { part: 'a', childId: 'other' })), { title: 'a' }), [])
+
+  const project = { planAgents: { Launch: 2 } }
+  assert.deepEqual(['Launch', 'Other', 'constructor', ''].map((plan) => planAgentsOf(project, plan)), [2, undefined, undefined, undefined])
+  assert.equal(planAgentsOf({}, 'Launch'), undefined)
+
+  const step = { provider: 'openai', agent: '', model: '', effort: 'high' }
+  assert.equal(stepSetup(step, 'Ada'), 'OpenAI · Ada · High')
+  assert.equal(stepSetup({ ...step, provider: 'claude', agent: 'scout' }), 'Claude · scout · High')
+})

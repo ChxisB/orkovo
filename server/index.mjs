@@ -5,14 +5,15 @@ import os from 'node:os'
 import path from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { HOME, SPACES, claudeDir, holds, readServer, saveServer } from './home.mjs'
-import { EFFORTS, LEVELS, MODELS, MORE_STEPS, NAMES, PROVIDERS, WORK_STEPS, accountOf, accountsInUse, cleanFactory, cleanTags, copyFactory, factoryFor, firstLevel, getConfig, getTask, line, listTasks, load, newId, overrideFactory, saveConfig, savedChanges, splitShared } from './store.mjs'
-import { foldersIn, knownFolders, pickFolder, projectContext, projectFiles, readContextFile, userAgents, watchProject } from './project.mjs'
+import { EFFORTS, LEVELS, MODELS, MORE_STEPS, NAMES, PROVIDERS, WORK_STEPS, accountOf, accountsInUse, agentCount, cleanFactory, cleanTags, copyFactory, factoryFor, firstLevel, getConfig, getTask, line, listTasks, load, newId, overrideFactory, saveConfig, savedChanges, splitShared } from './store.mjs'
+import { foldersIn, knownFolders, pickFolder, projectContext, projectFiles, readContextFile, skillsIn, userAgents, watchProject } from './project.mjs'
+import { FACES, SKILL_NAME, addAgent, changeAgent, getAgents, removeAgent } from './agents.mjs'
 import { addedFile } from './transcript.mjs'
 import { addSchedule, changeSchedule, getCloud, getSchedules, removeSchedule, runDue, syncCloud } from './schedules.mjs'
 import { artifactPage, listArtifacts, scanArtifacts } from './artifacts.mjs'
 import { syncArtifacts, syncProgress } from './previews.mjs'
 import { listNotes, machine, noteFolders, notesFolder, notify, obsidianVaults } from './machine.mjs'
-import { checklistOf, createFactory, planKept } from './factory.mjs'
+import { checklistOf, createFactory, fileAgents, planKept } from './factory.mjs'
 import { createChats, watchChats } from './chats.mjs'
 import { linkCopy, openLink } from './links.mjs'
 import { showAdded, showFile } from './reading.mjs'
@@ -183,6 +184,20 @@ async function checkAccounts(fresh) {
   await keepApart()
 }
 const syncProject = (id) => syncJira(id, { factory, changed })
+// What the person added to what an agent knows is kept as files, and named under it.
+const keepKnown = (body, knows = '') => (body.files?.length ? { ...body, knows: chats.keep({ text: body.knows ?? knows, files: body.files }) } : body)
+// Who can do the sub-tasks of each project, for the checklists. Looked up once for each project.
+function agentsFor(config) {
+  const agents = getAgents()
+  const found = new Map()
+  return (id) => {
+    if (!found.has(id)) {
+      const project = config.projects.find((item) => item.id === id)
+      found.set(id, [agents.filter((item) => item.space === project.space), fileAgents(config, project)])
+    }
+    return found.get(id)
+  }
+}
 const folderAt = (input) => {
   const dir = path.resolve(String(input ?? '').trim().replace(/^~(?=[\\/]|$)/, os.homedir()))
   if (!input || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error('That folder could not be found.')
@@ -194,14 +209,16 @@ const newProject = (dir, space, tags = []) => ({ id: newId(), name: path.basenam
 const routes = {
   'GET /api/state': async () => {
     const config = getConfig()
+    const whoCan = agentsFor(config)
     return {
-      version, home: HOME, startAtLogin: startsAtLogin(), joinChats: joinsChats(), options: { steps: MORE_STEPS, works: WORK_STEPS, models: MODELS, efforts: EFFORTS },
+      version, home: HOME, startAtLogin: startsAtLogin(), joinChats: joinsChats(), options: { steps: MORE_STEPS, works: WORK_STEPS, models: MODELS, efforts: EFFORTS, faces: FACES },
+      agents: getAgents(),
       spaces: { work: await spaceOf(config, 'work'), personal: await spaceOf(config, 'personal') },
       vaults: obsidianVaults(),
       projects: config.projects.map((project) => ({ artifacts: [], ...project, jiraSync: jiraSync(project.id), factory: factoryFor(config, project), busy: factory.busyIn(project.id), filesAt: filesAt.get(project.path) ?? 0, missing: !fs.existsSync(project.path) })),
       // The plan, the flow and the full instructions are only sent with the task itself. Of the sub-tasks, only the list.
       tasks: listTasks().filter((task) => config.projects.some((project) => project.id === task.projectId)).map(({ map, plan, subtasks, base, details, found, tries = [], comments = [], ...task }) => ({
-        ...task, live: factory.views.state(task.id), trying: tries.some((item) => !item.endedAt), comments: comments.length, hasMap: Boolean(map), hasPlan: Boolean(plan), kept: planKept(task), checklist: checklistOf({ ...task, subtasks, comments }),
+        ...task, live: factory.views.state(task.id), trying: tries.some((item) => !item.endedAt), comments: comments.length, hasMap: Boolean(map), hasPlan: Boolean(plan), kept: planKept(task), checklist: checklistOf({ ...task, subtasks, comments }, ...(subtasks?.length ? whoCan(task.projectId) : [])),
         runs: task.runs.map(({ details, next, asks, musts, popped, ...run }) => ({ ...run, activity: factory.activity(run.id), ...(asks && { asks: asks.map(({ answer, ...ask }) => ({ ...ask, activity: factory.asking(ask.id) })) }) })),
       })),
       schedules: getSchedules(), cloud: getCloud(), artifacts: { ...listArtifacts(), syncing: syncProgress() }, machine: await machine(), storage: storage(), trashName: trashName(),
@@ -309,13 +326,20 @@ const routes = {
     if (jira) syncProject(id).catch(() => {}) // what went wrong is shown with the project
   },
   'POST /api/projects/:id/jira/sync': ({ id }) => syncProject(id),
-  // A plan that runs by itself starts its tasks one after the other.
+  // A plan that runs by itself starts its tasks one after the other. It can also have its own number of agents.
   'PATCH /api/projects/:id/plans': ({ id, body }) =>
     configChange((config) => {
       const project = projectOf(config, id)
       const name = line(body.name, 80)
-      project.autoPlans = (project.autoPlans ?? []).filter((other) => other !== name)
-      if (name && body.auto) project.autoPlans.push(name)
+      if (body.auto !== undefined) {
+        project.autoPlans = (project.autoPlans ?? []).filter((other) => other !== name)
+        if (name && body.auto) project.autoPlans.push(name)
+      }
+      if (name && body.agents !== undefined) {
+        const { [name]: _, ...others } = project.planAgents ?? {}
+        const most = agentCount(body.agents)
+        project.planAgents = most ? { ...others, [name]: most } : others
+      }
     }),
   'POST /api/ai/check': async () => (await checkAccounts(true), changed()),
 
@@ -403,6 +427,20 @@ const routes = {
   'PATCH /api/standards/:id': ({ id, body }) => (changed(), changeStandard(id, body)),
   'DELETE /api/standards/:id': ({ id }) => (changed(), removeStandard(id)),
 
+  'POST /api/agents': ({ body }) => (changed(), addAgent(keepKnown(body))),
+  'PATCH /api/agents/:id': ({ id, body }) => (changed(), changeAgent(id, keepKnown(body, getAgents().find((item) => item.id === id)?.knows))),
+  'DELETE /api/agents/:id': ({ id }) => (changed(), removeAgent(id)),
+  // The skills that an agent of this side can have: of its Claude folder and of its projects, once for each name.
+  'GET /api/spaces/:id/skills': ({ id }) => {
+    const config = getConfig()
+    const space = spaceNamed(id)
+    const dirs = [claudeDir(accountOf(config, space)), ...config.projects.filter((project) => project.space === space).map((project) => path.join(project.path, '.claude'))]
+    const found = dirs.flatMap((dir) => skillsIn(path.join(dir, 'skills'))).filter((skill) => SKILL_NAME.test(skill.name))
+    // Of two with one name, the first one found is shown.
+    const once = new Map(found.reverse().map(({ name, about }) => [name, { name, about }]))
+    return { skills: [...once.values()].sort((a, b) => a.name.localeCompare(b.name)) }
+  },
+
   'POST /api/designs/read': ({ body }) => readDesign(body.files, spaceNamed(body.space)),
   // The same design system with the person's answers filled in, so the page can show it before it is saved.
   'POST /api/designs/look': ({ body }) => cleanDesign(body.found, body.answers),
@@ -446,7 +484,7 @@ const routes = {
     // Otherwise the next sync would bring it back.
     if (jira) configChange(({ projects }) => projects.filter((project) => project.id === projectId).forEach((project) => (project.jiraRemoved = [...(project.jiraRemoved ?? []), jira.id].slice(-2000))))
   },
-  'PATCH /api/tasks/:id': ({ id, body }) => factory.setPlan(id, body.group),
+  'PATCH /api/tasks/:id': ({ id, body }) => factory.setPlan(id, body.group, body.agents),
   'POST /api/tasks/:id/dismiss': ({ id }) => factory.dismiss(id),
   'POST /api/tasks/:id/restore': ({ id }) => factory.restore(id),
   'POST /api/tasks/:id/later': ({ id }) => factory.later(id),
@@ -533,7 +571,7 @@ const json = (response, status, value) => send(response, status, JSON.stringify(
 const same = (given) => given?.length === key.length && timingSafeEqual(Buffer.from(given), Buffer.from(key))
 
 // Files come in as base64, so reading them needs more room than anything else.
-const READS_FILES = /^\/api\/(preview|standards\/read|designs\/read|chats(\/[\w-]+\/(send|factory))?|tasks(\/[\w-]+\/comment)?)$/
+const READS_FILES = /^\/api\/(preview|standards\/read|designs\/read|agents(\/[\w-]+)?|chats(\/[\w-]+\/(send|factory))?|tasks(\/[\w-]+\/comment)?)$/
 async function readBody(request, most) {
   let text = ''
   request.setEncoding('utf8') // so a letter split over two chunks stays whole

@@ -1,14 +1,14 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowUpRightIcon, CheckIcon, LayersIcon, PlayIcon, PlusIcon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import { Chip } from '@/components/bits'
+import { AgentsAtOnce, Chip } from '@/components/bits'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { useStore, type Project, type Task } from '@/lib/api'
-import { SPACE, WORK } from '@/lib/format'
+import { planAgentsOf, SPACE, WORK } from '@/lib/format'
 import { peek } from '@/lib/peek'
 
 /** The names of the plans that these tasks are part of. */
@@ -65,7 +65,7 @@ export function useDismiss() {
 }
 
 const ALL = '*'
-/** Shows the tasks of one plan, and lets that plan run by itself. */
+/** Shows the tasks of one plan, lets that plan run by itself, and says how many agents it may have at work. */
 export function PlanBar({ project, tasks, value, onChange }: { project: Project; tasks: Task[]; value: string; onChange: (plan: string) => void }) {
   const { send } = useStore()
   const plans = plansOf(tasks)
@@ -86,6 +86,7 @@ export function PlanBar({ project, tasks, value, onChange }: { project: Project;
         <>
           <span className="text-[13px] text-muted-foreground tabular-nums">{mine.filter((task) => task.status === 'done').length} of {mine.length} done</span>
           <label className="flex items-center gap-2 text-[13px] font-medium"><Switch checked={auto} onCheckedChange={(on) => send('PATCH', `/projects/${project.id}/plans`, { name: value, auto: on })} />Run this plan by itself</label>
+          <span className="flex flex-wrap items-center gap-2 text-[13px] font-medium"><span aria-hidden>Agents at once</span><AgentsAtOnce value={planAgentsOf(project, value)} follows={project.factory.maxSubagents} from="project" onChange={(agents) => send('PATCH', `/projects/${project.id}/plans`, { name: value, agents })} /></span>
           <span className="text-[13px] text-muted-foreground">{stuck ? `The rest waits, because “${stuck.title}” ${stuck.status === 'failed' ? 'went wrong' : 'was stopped'}.` : auto ? 'The next task starts when one is done. You still get its questions.' : 'Off: you start each task.'}</span>
         </>
       )}

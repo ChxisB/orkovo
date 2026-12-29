@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CalendarClockIcon, ChevronRightIcon, ChevronsUpDownIcon, FolderIcon, HouseIcon, LayoutDashboardIcon, ListChecksIcon, MessageSquareIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunIcon, TagIcon } from 'lucide-react'
+import { BotIcon, CalendarClockIcon, ChevronRightIcon, ChevronsUpDownIcon, FolderIcon, HouseIcon, LayoutDashboardIcon, ListChecksIcon, MessageSquareIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunIcon, TagIcon } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { openFind } from '@/components/find'
 import { Edge } from '@/components/resize'
@@ -17,6 +17,7 @@ const PAGES = [
   { to: '/tasks', name: 'Tasks', icon: ListChecksIcon },
   { to: '/chats', name: 'Chats', icon: MessageSquareIcon },
   { to: '/schedules', name: 'Schedules', icon: CalendarClockIcon },
+  { to: '/agents', name: 'Agents', icon: BotIcon },
 ]
 /** The parts of a project under its name. Its name opens the Overview, which has a cog for its settings. */
 const PARTS = [['chat', 'Chats'], ['tasks', 'Tasks'], ['artifacts', 'Artifacts'], ['context', 'Context'], ['related', 'Related']]

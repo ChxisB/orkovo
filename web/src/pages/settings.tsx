@@ -81,7 +81,7 @@ export function FactoryPage({ space }: { space: SpaceId }) {
       />
       <Section title="Limits and safety">
         <Rows>
-          <Setting title="Subagents at once" about="The most that may work on one project together."><Stepper label="Subagents at once" value={factory.maxSubagents} min={1} max={20} onChange={(maxSubagents) => save({ maxSubagents })} /></Setting>
+          <Setting title="Agents at once" about="The most that may work on one project together. A task or a plan can have its own number."><Stepper label="Agents at once" value={factory.maxSubagents} min={1} max={20} onChange={(maxSubagents) => save({ maxSubagents })} /></Setting>
           <Setting title="Worktrees" htmlFor="worktrees" about="Each task gets its own copy of the code. Turn it off to work in the folder itself."><Switch id="worktrees" checked={factory.worktrees} onCheckedChange={(worktrees) => save({ worktrees })} /></Setting>
           <Setting title="Wait for my OK after the plan" htmlFor="approve" about="Nothing is built until you agree with the plan."><Switch id="approve" checked={factory.approvePlan} onCheckedChange={(approvePlan) => save({ approvePlan })} /></Setting>
           <Setting title="Ask me to start waiting tasks" htmlFor="ask-to-start" about="When a project has nothing to do, Orkovo asks if it can start the next task. Without your yes it only goes on with plans that you let run by themselves."><Switch id="ask-to-start" checked={askToStart} onCheckedChange={(next) => send('PATCH', `/spaces/${space}`, { askToStart: next })} /></Setting>

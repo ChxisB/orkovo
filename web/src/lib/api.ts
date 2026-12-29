@@ -6,7 +6,11 @@ export type Provider = 'claude' | 'openai' | 'google'
 /** One of them on one side. `own`: its own sign-in, not the one of the computer. `holder`: the side that has the one of the computer. `problem`: why a sign-in was refused. `withKey`: signed in with an API key, which Orkovo does not use. */
 export type AiAccount = { installed: boolean; signedIn: boolean; plan: string; email: string; own: boolean; holder: '' | SpaceId; problem: string; signingIn: boolean; checking?: boolean; withKey?: boolean; models?: { id: string; name: string; efforts: string[]; /** The one it takes when nobody chose. */ main?: boolean }[]; /** How much of the plan is used, in percent. Empty when nobody tells. */ limits?: Limit[] }
 export type Limit = { name: string; used: number; resets: string | null }
-export type Step = { id: string; kind: string; name: string; about: string; agent: string; model: string; effort: string; back: string; max: number; must: string; /** Who does it. Without one: the default AI of its side, or Claude in a task from before there were others. */ provider?: Provider; /** The AI of another company that it can ask while it works. Without one: nobody. */ ask?: Provider }
+/** An agent that the person set up, for one side. It can do a step of the factory or a sub-task. */
+export type Agent = { id: string; space: SpaceId; name: string; /** What it is good at. */ role: string; how: string; /** What it should know. Files that were added are listed under the words. */ knows: string; skills: string[]; /** A built-in face: a shape and a colour, such as `circle-blue`. */ face: string; /** A small picture of its own, as a data address, or empty. */ picture: string }
+/** Who did something, or would. The `id` is empty for an agent of Claude Code, which is only a name. */
+export type AgentName = { id: string; name: string }
+export type Step = { id: string; kind: string; name: string; about: string; agent: string; /** The id of an agent of the person that does it. A step has this or `agent`, not both. */ who?: string; model: string; effort: string; back: string; max: number; must: string; /** Who does it. Without one: the default AI of its side, or Claude in a task from before there were others. */ provider?: Provider; /** The AI of another company that it can ask while it works. Without one: nobody. */ ask?: Provider }
 /** What a task is about. Each has steps of its own. */
 export type Work = 'code' | 'document' | 'research' | 'other'
 export type Permissions = 'manual' | 'acceptEdits' | 'auto'
@@ -37,13 +41,14 @@ export type Project = {
   /** Links to claude.ai. */ artifacts: string[]
   links: Record<string, Link>; notes: string; factory: Factory; busy: number; filesAt: number; missing: boolean
   /** Plans whose tasks start one after the other, without asking. */ autoPlans?: string[]
+  /** How many agents a plan may have at work at once, by its name. */ planAgents?: Record<string, number>
   /** Servers that are not on this computer, where an AI may try things out. */ testServers?: string[]
   jira?: JiraLink; jiraSync: { busy?: boolean; at?: string; error?: string } | null
 }
 
 export type Question = { kind: 'claude' | 'plan' | 'ship' | 'problem' | 'permission' | 'pause' | 'other'; text: string; options: string[]; detail?: string; /** A pause that all of the task waits for. */ all?: boolean }
 export type Run = {
-  id: string; step: string; kind: string; round: number; title: string; /** It only answered. */ answered?: boolean; /** The sub-task of the plan that it does. */ part?: string
+  id: string; step: string; kind: string; round: number; title: string; /** It only answered. */ answered?: boolean; /** The sub-task of the plan that it does. */ part?: string; /** The agent that does it, if one does. */ by?: AgentName
   status: 'queued' | 'running' | 'waiting' | 'done' | 'stopped' | 'failed'
   answers: { question: string; answer: string; at: string }[]
   worked: number; waited: number; since: string | null; askedAt: string | null; startedAt: string | null; endedAt: string | null
@@ -64,6 +69,7 @@ export type Task = {
   heldBy: string; worktree?: { root: string; path: string; branch: string } | null; branch: string; note?: string
   createdAt: string; updatedAt: string; startedAt: string | null; doneAt: string | null; hasMap: boolean; hasPlan: boolean; runs: Run[]
   /** The plan this task is a part of, or empty. */ group: string
+  /** How many agents may work on it at once, when the task has a number of its own. */ maxAgents?: number
   jira?: { id: string; key: string; url: string; status: string }; /** Why it was dismissed without the person. */ gone?: string
   /** How many there are. */ comments: number
   /** The sub-tasks of its plan. */ checklist?: Part[]
@@ -73,8 +79,8 @@ export type Task = {
   /** What is open to look at now. */ live?: Live; /** An AI tries it out at this moment. */ trying?: boolean
   /** Finished, and the person did not look at it yet. */ ready?: boolean; /** The last thing said was a question, and it got an answer. */ answered?: boolean; /** The person stopped at the plan, and nothing of it is built. */ kept?: boolean; /** What came out of it, in plain words. */ result?: Result
 }
-/** One sub-task of a task. `comments`: how many are about it. */
-export type Part = { title: string; state: 'todo' | 'now' | 'you' | 'stopped' | 'failed' | 'done'; comments: number }
+/** One sub-task of a task. `comments`: how many are about it. `agent`: who did it, or would. */
+export type Part = { title: string; state: 'todo' | 'now' | 'you' | 'stopped' | 'failed' | 'done'; comments: number; agent?: AgentName }
 export type Result = {
   title: string; text: string; before: { what: string; was: string; now: string }[]; same: string
   checks: { text: string; page: string; ok?: boolean }[]; asked: { text: string; state: 'done' | 'partly' | 'missing'; note: string }[]
@@ -168,9 +174,9 @@ export type Design = DesignParts & { id: string; name: string; source: 'files' |
 
 export type State = {
   version: string; home: string; startAtLogin: boolean | null; joinChats: boolean
-  options: { steps: Step[]; works: Factory['works']; models: string[]; efforts: string[] }
+  options: { steps: Step[]; works: Factory['works']; models: string[]; efforts: string[]; /** The built-in faces an agent can have. */ faces: string[] }
   spaces: Record<SpaceId, Space>; /** The Obsidian vaults on this computer. */ vaults: { name: string; path: string }[]
-  projects: Project[]; tasks: Task[]; schedules: Schedule[]
+  projects: Project[]; tasks: Task[]; schedules: Schedule[]; /** Of both sides. */ agents: Agent[]
   standards: Standard[]; standardKinds: string[]; designs: Design[]; designsSynced: string | null
   cloud: { syncedAt: string | null; items: CloudSchedule[] }
   artifacts: { scannedAt: string | null; items: Artifact[]; syncing: { done: number; total: number } | null }
@@ -278,6 +284,8 @@ export function useStore() {
     /** Of this side. */
     standards: ours(state.standards),
     designs: ours(state.designs),
+    // A server from before there were agents sends none. The page can be newer than the server.
+    agents: ours(state.agents ?? []),
     tasks: state.tasks.filter((task) => task.kind === 'task' && ids.has(task.projectId)).map((task) => withSteps(state, task)),
     projectName: (id: string) => state.projects.find((project) => project.id === id)?.name ?? '',
     /** Sends a change, shows any error, and updates the page. Gives undefined if it failed. */

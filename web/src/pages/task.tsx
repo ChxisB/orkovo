@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from 'react'
 import { AlarmClockIcon, ArchiveIcon, EllipsisIcon, InfoIcon, Maximize2Icon, MessageSquareIcon, SquareIcon, Trash2Icon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { ArtifactCard, Gallery } from '@/components/artifact-card'
-import { Quiet, StateWord, useClock, Word, Worked } from '@/components/bits'
+import { AgentsAtOnce, Quiet, StateWord, useClock, Word, Worked } from '@/components/bits'
 import { Checklist, Progress } from '@/components/checklist'
 import { Diff } from '@/components/code'
 import { madeAt, whenRead } from '@/components/comments'
@@ -23,7 +23,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/select'
 import { SheetTitle } from '@/components/ui/sheet'
 import { go, useRead, useStore, withSteps, type ChangedFile, type FullTask, type Task } from '@/lib/api'
-import { aiOf, chatOf, clock, isSnoozed, questionsOf, statusOf, stepName } from '@/lib/format'
+import { aiOf, chatOf, clock, isSnoozed, planAgentsOf, questionsOf, statusOf, stepName } from '@/lib/format'
 import { written } from '@/lib/written'
 
 export default function TaskPage({ id, tab = '' }: { id: string; tab?: string }) {
@@ -257,6 +257,7 @@ function Details({ task, full, open, onChange }: { task: Task; full?: FullTask |
   const { state, send, projectName } = useStore()
   const project = state.projects.find((item) => item.id === task.projectId)
   const related = project ? state.projects.filter((other) => project.links[other.id] && (!task.related || task.related.includes(other.id))) : []
+  const planAgents = project && planAgentsOf(project, task.group)
   return (
     <Dialog open={open} onOpenChange={onChange}>
       <DialogContent className="max-h-[85svh] overflow-y-auto sm:max-w-xl">
@@ -267,6 +268,7 @@ function Details({ task, full, open, onChange }: { task: Task; full?: FullTask |
           <Info name="Project"><a className="underline underline-offset-4" href={`#/projects/${task.projectId}`}>{projectName(task.projectId)}</a></Info>
           {task.startedAt && <Info name="Time"><Worked task={task} /></Info>}
           {task.kind === 'task' && <Info name="Plan"><span className="flex flex-wrap items-center gap-2"><TaskTags task={task} />{task.status !== 'dismissed' && <PlanOf task={task} />}</span></Info>}
+          {project && task.kind === 'task' && task.status !== 'dismissed' && <Info name="Agents at once"><AgentsAtOnce value={task.maxAgents} follows={planAgents ?? project.factory.maxSubagents} from={planAgents === undefined ? 'project' : 'plan'} onChange={(agents) => send('PATCH', `/tasks/${task.id}`, { agents })} /></Info>}
           {related.length > 0 && <Info name="Related projects"><a className="underline underline-offset-4" href={`#/projects/${task.projectId}/related`}>{related.map((other) => `${other.name}, ${LEVEL[project!.links[other.id].level].toLowerCase()}`).join('; ')}</a></Info>}
           {task.branch && <Info name="Branch"><code className="font-mono text-[13px]">{task.branch}</code></Info>}
           {task.worktree && (

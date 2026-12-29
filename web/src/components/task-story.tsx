@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { CheckIcon, ChevronRightIcon, MinusIcon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
+import { Faces, type Doer } from '@/components/agent-face'
 import { AiTile } from '@/components/ai'
 import { Fold, LineRow, Quiet, Word } from '@/components/bits'
 import { Added, canAnswer, madeAt, Place, reading } from '@/components/comments'
@@ -12,7 +13,8 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useViewer } from '@/components/viewer'
 import { keepSame, MOST_ASKS, request, useStore, type Ask, type ChangedFile, type ChatPicture, type Comment, type FullTask, type Provider, type Result, type Run, type Task } from '@/lib/api'
-import { aiName, aiOf, busyRuns, clock, duration, limitOf, plural, questionsOf, sentBack, stepName, workedMs } from '@/lib/format'
+import { aiName, aiOf, busyRuns, clock, doerOf, duration, limitOf, plural, questionsOf, sentBack, stepName, workedMs } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import { written } from '@/lib/written'
 
 /** Everything that was said and done, oldest first. */
@@ -51,14 +53,22 @@ export function Told({ task, full, since, until }: { task: Task; full?: FullTask
 // What a test says about each problem, on the screen and in the task that fixes it.
 const SAID = [['did', 'I did'], ['got', 'It did'], ['should', 'It should']] as const
 
+/** The face and name of who does a step. The face says the name to a screen reader. */
+function By({ who, className, nameClass }: { who: Doer; className?: string; nameClass?: string }) {
+  return <span className={cn('inline-flex max-w-full items-center gap-1.5 align-middle', className)}><Faces who={[who]} /><span aria-hidden className={cn('truncate', nameClass)}>{who.name || aiName(who.provider)}</span></span>
+}
+
 /** One step: what was done, line by line, and what came out of it. */
 function Ran({ task, run, answers, name }: { task: Task; run: Run; /** Its questions to another AI, with the answers. */ answers?: Ask[]; name: string }) {
   const { projectName } = useStore()
   const step = task.steps.find((item) => item.id === run.step)
   const back = task.steps.find((item) => item.id === step?.back)
+  const worked = `${duration(workedMs([run]))}${run.status === 'running' ? ' so far' : ''}`
+  // Who did a step in a related project is shown with the task there.
+  const info = run.childId ? worked : <span className="flex items-center gap-2"><By who={doerOf(task, run)} className="min-w-0" nameClass="@max-sm:hidden" /><span className="shrink-0">{worked}</span></span>
   return (
-    <div className="flex flex-col gap-2">
-      <Fold start name={name} info={`${duration(workedMs([run]))}${run.status === 'running' ? ' so far' : ''}`}>
+    <div className="@container flex flex-col gap-2">
+      <Fold start name={name} info={info}>
         {/* A step that goes on as another chat starts over. */}
         {run.childId ? null : <Lines key={run.sessionId ?? run.chat} task={task} run={run} />}
       </Fold>
@@ -215,7 +225,7 @@ export function Now({ task, files, onPlan, onFiles, onDocument }: { task: Task; 
           <QuestionCard task={task} run={run} />
         </div>
       ))}
-      {busy.map((run) => <NowLine key={run.id}>{again && run === busy[0] && `Fixing what ${again.name} found. `}{busy.length > 1 && run.title && `${run.title}: `}{run.asks?.some((ask) => !ask.endedAt) ? `${aiOf(task, run.step)} waits for the answer, then carries on` : run.activity || 'Starting'}</NowLine>)}
+      {busy.map((run) => <NowLine key={run.id}>{!run.childId && <By who={doerOf(task, run)} className="mr-2 font-medium text-foreground" />}{again && run === busy[0] && `Fixing what ${again.name} found. `}{busy.length > 1 && run.title && `${run.title}: `}{run.asks?.some((ask) => !ask.endedAt) ? `${aiOf(task, run.step)} waits for the answer, then carries on` : run.activity || 'Starting'}</NowLine>)}
       {limit && <NowLine live={false}><span className="flex flex-wrap items-center gap-1">Waiting for your {aiOf(task, task.step)} plan. Carries on by itself at {clock(limit)}.<Quiet onClick={() => send('POST', `/tasks/${task.id}/start`, {})}>Try now</Quiet></span></NowLine>}
       {task.heldBy && <NowLine live={false}>Waiting its turn. This task works in the same folder as “{task.heldBy}”, so it starts when that one is done. Turn on worktrees to let them run side by side.</NowLine>}
       {task.status === 'stopped' && <NowLine live={false}>Stopped. {canAnswer(task) && 'You can ask something first. '}“Continue” goes on from here, nothing is lost.</NowLine>}

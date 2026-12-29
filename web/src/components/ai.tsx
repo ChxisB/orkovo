@@ -123,7 +123,7 @@ const CAN: [string, ReactNode, ReactNode, ReactNode][] = [
   ['Asks you when it needs a yes', <Yes>While it works</Yes>, <Yes>While it works</Yes>, <No>Skips that part, then tells you</No>],
   ['Reads your message while it works', <Yes />, <Yes />, <No>When it is done</No>],
   ['Go on with the same chat in VS Code', <Yes />, <No />, <No />],
-  ['Your Claude agents, and artifacts on claude.ai', <Yes />, <No />, <No />],
+  ['Agents of Claude Code, and artifacts on claude.ai', <Yes />, <No />, <No />],
 ]
 export const AiAbilities = () => (
   <Section>

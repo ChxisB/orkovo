@@ -96,6 +96,21 @@ export function agentsIn(dir) {
 }
 export const userAgents = (account) => agentsIn(path.join(claudeDir(account), 'agents'))
 
+// The description at the top of a SKILL.md: on one line, or over the indented lines below it.
+function frontmatterAbout(text) {
+  const top = text.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? ''
+  const [, first = '', rest = ''] = top.match(/^description:[ \t]*(.*)((?:\r?\n[ \t]+.*)*)/m) ?? []
+  return `${first.trim().replace(/^[>|][-+]?$/, '')} ${rest}`.replace(/\s+/g, ' ').trim().replace(/^(["'])(.*)\1$/, '$2').slice(0, 300)
+}
+
+/** The skills in a folder of them: each is a folder with a SKILL.md, and goes by the name of its folder. */
+export function skillsIn(dir) {
+  return list(dir)
+    .map(({ name }) => ({ name, file: path.join(dir, name, 'SKILL.md') }))
+    .filter(({ file }) => fs.existsSync(file))
+    .map(({ name, file }) => ({ name, about: frontmatterAbout(read(file)), file }))
+}
+
 const MARKDOWN = [
   ['Instructions', '.', /^(CLAUDE|AGENTS)(\.local)?\.md$/],
   ['Instructions', '.claude', /^CLAUDE\.md$/],

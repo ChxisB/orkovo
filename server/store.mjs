@@ -110,7 +110,8 @@ export const PROVIDERS = Object.keys(NAMES)
 // What a task can be about. Each has steps of its own.
 export const WORKS = ['code', 'document', 'research', 'other']
 
-const step = (id, kind, name, about, effort, back = '') => ({ id, kind, name, about, agent: '', model: '', effort, back, max: 3, must: '' })
+// `who` is an agent that the person set up, and `agent` one of Claude Code. A step has one of them at most.
+const step = (id, kind, name, about, effort, back = '') => ({ id, kind, name, about, agent: '', who: '', model: '', effort, back, max: 3, must: '' })
 const FIRST_STEPS = [
   step('plan', 'plan', 'Plan', 'Reads the code, writes the plan and draws the flow', 'xhigh'),
   step('build', 'build', 'Build', 'Makes the changes, split between subagents', 'high'),
@@ -223,11 +224,16 @@ export function splitShared() {
   saveConfig(config)
 }
 
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+// Steps that were saved before there was a `who` have none. That is the same as an empty one.
+const noWho = (key, value) => (key === 'who' && !value ? undefined : value)
+const same = (a, b) => JSON.stringify(a, noWho) === JSON.stringify(b, noWho)
 /** The steps of a factory for one kind of work. */
 export const stepsFor = (factory, work = 'code') => factory.works[work] ?? factory.steps
 
-/** The steps of Work for Personal. An AI, a model or an agent that Personal does not have stays behind: its default does that step. */
+/**
+ * The steps of Work for Personal. An AI, a model or an agent that Personal does not have stays behind: its default does that step.
+ * The person's own agents belong to one side, so none of them goes along.
+ */
 export function copyFactory({ factory, provider: first }, to, ai, agents) {
   const copy = (steps) => steps.map(({ provider, ask, ...item }) => {
     const who = provider ?? first
@@ -236,6 +242,7 @@ export function copyFactory({ factory, provider: first }, to, ai, agents) {
       ...item,
       model: has && (who === 'claude' || ai[who].models?.some(({ id }) => id === item.model)) ? item.model : '',
       agent: has && agents.includes(item.agent) ? item.agent : '',
+      who: '',
       ...(has && (provider || who !== to.provider) && { provider: who }),
       ...(ask && ai[ask].signedIn && ask !== (has ? who : to.provider) && { ask }),
     }
@@ -298,6 +305,10 @@ const oneOf = (value, allowed, label) => {
   return value
 }
 const within = (value, low, high) => Math.min(high, Math.max(low, Math.round(Number(value)) || low))
+/** How many agents a task or a plan asks for, from 1 to 20. Undefined when it asks for no number. */
+export const agentCount = (value) => (value === null || value === undefined || value === '' ? undefined : within(value, 1, 20))
+/** The number that a plan of this project asks for. The person types its name, so only what was saved under it counts. */
+export const planAgents = (project, group) => (group && Object.hasOwn(project.planAgents ?? {}, group) ? project.planAgents[group] : undefined)
 export const line = (value, length) => String(value ?? '').trim().slice(0, length)
 export const cleanTags = (tags) => [...new Set((Array.isArray(tags) ? tags : []).map((tag) => line(tag, 40)).filter(Boolean))].slice(0, 20)
 
@@ -310,15 +321,19 @@ function cleanSteps(input) {
   return input.map((item) => {
     if (!/^[\w-]{1,40}$/.test(item?.id ?? '') || seen.includes(item.id)) throw new Error('Two steps have the same id.')
     const kind = oneOf(item.kind, KINDS, 'Step')
+    // An agent of the person works with any AI, and takes the place of one of Claude Code.
+    const who = /^[\w-]{1,40}$/.test(item.who ?? '') ? String(item.who) : ''
+    const agent = who ? '' : item.agent
     // Without one it follows the default of its side. A model or an agent belongs to one of them.
-    const provider = oneOf(item.provider ?? (item.model || item.agent ? 'claude' : ''), ['', ...PROVIDERS], 'Provider')
+    const provider = oneOf(item.provider ?? (item.model || agent ? 'claude' : ''), ['', ...PROVIDERS], 'Provider')
     const claude = provider === 'claude'
     // The AI of another company that this one may ask while it works.
     const ask = oneOf(item.ask ?? '', ['', ...PROVIDERS], 'Ask another AI')
     const clean = {
       id: item.id, kind, name: line(item.name, 60) || 'Step', about: line(item.about, 2000),
       // An agent name becomes a command argument, so it can't start with a dash.
-      agent: claude && /^(?!-)[\w:.\- ]{0,120}$/.test(item.agent ?? '') ? (item.agent ?? '') : '',
+      agent: claude && /^(?!-)[\w:.\- ]{0,120}$/.test(agent ?? '') ? (agent ?? '') : '',
+      who,
       model: claude ? oneOf(item.model ?? '', MODELS, 'Model') : cleanModel(item.model),
       effort: oneOf(item.effort, ALL_EFFORTS, 'Effort'),
       // Work can only go back to a step that comes before this one.
