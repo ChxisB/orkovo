@@ -455,17 +455,18 @@ window it starts closed.
 
 | Part | What you see |
 | --- | --- |
-| **Context** | The lines added and removed, the cost, the tokens read and written, and how many tokens the chat holds now |
-| **Plan used** | How much of your plan's limits is used, for 5 hours and for this week, what was used today, and how much of each was this chat |
+| **Context** | The lines added and removed, the cost, the tokens read and written, how many tokens the chat holds now, how much of your plan is used for 5 hours, this week and today, and how much of each was this chat |
 | **MCP** | The MCP servers that the chat used, and those you set up yourself, each with whether it is connected |
 | **TODOs** | The tasks of this chat, each with how many of its sub-tasks are done |
 
 - **The cost is an estimate**, not a bill: what the same tokens would cost at
   Anthropic's API prices.
-- **The bars count your whole plan.** The part of this chat is an estimate:
+- **The plan lines count your whole plan.** The part of this chat is an estimate:
   Claude does not say it, so Orkovo works it out from what all the chats of that
   account on this computer cost in the same time. It is too high if you also used
   Claude on another computer or on claude.ai.
+- **When a limit starts again** is in the main menu, when you press the plan line
+  there.
 - **There is no limit for a day.** **Today** says how much of this week's limit
   was used since midnight, also as an estimate. It shows for Claude only, like
   the part of this chat.

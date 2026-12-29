@@ -3,7 +3,6 @@ import { useState, type ReactNode } from 'react'
 import { WorkflowIcon } from 'lucide-react'
 import { SmallHead, StateWord, Word } from '@/components/bits'
 import { FlowDialog } from '@/components/flow-dialog'
-import { LimitRow } from '@/components/meter'
 import { Count, TodoDialog } from '@/components/todo'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
@@ -16,7 +15,7 @@ const DOT: Record<Tone, string> = { plain: 'bg-ring', amber: 'bg-tone-amber', bl
 // A number that nothing keeps is not zero.
 const known = (value: number | null, show: (value: number) => string) => (value === null ? 'Not known' : show(value))
 // A part of a plan, which is only worked out roughly.
-const about = (percent: number) => (percent === 0 ? 'none' : percent < 1 ? 'less than 1%' : `about ${Math.round(percent)}%`)
+const about = (percent: number) => (percent === 0 ? 'none' : percent < 1 ? '<1%' : `about ${Math.round(percent)}%`)
 
 /** `at` is where its numbers are, read again when `stamp` changes. `changes`: where what the chat itself changed is. */
 export function ChatSide({ at, stamp, changes }: { at: string; stamp: string; changes?: string }) {
@@ -32,7 +31,8 @@ export function ChatSide({ at, stamp, changes }: { at: string; stamp: string; ch
   const limits = (account && (account.signedIn || account.checking) && account.limits) || []
   // Its part of them is read again when it used more, or the plan did.
   const { data: part } = useRead<PlanPart>(data?.provider === 'claude' && limits.length ? `${at}/plan` : '', [data?.cost, ...limits.map((limit) => limit.used)].join())
-  const mine = at.startsWith('/tasks/') ? 'This task' : 'This chat'
+  const mine = at.startsWith('/tasks/') ? 'this task' : 'this chat'
+  const share = (percent?: number) => percent !== undefined && <span className="text-muted-foreground"> · {mine} {about(percent)}</span>
   if (!data) return error ? <p role="alert" className="px-4 py-3 text-[13px] text-muted-foreground">{error}</p> : <Spinner aria-label="Loading" className="mx-auto mt-6" />
 
   // The TODOs come from the store, so their ticks move by themselves.
@@ -48,29 +48,15 @@ export function ChatSide({ at, stamp, changes }: { at: string; stamp: string; ch
           <Line name="Tokens read">{known(data.read, short)}</Line>
           <Line name="Tokens written">{known(data.written, short)}</Line>
           <Line name="In the chat now">{known(data.context, (tokens) => `${short(tokens)} tokens`)}</Line>
+          {limits.length ? (
+            <>
+              {limits.map((limit) => <Line key={limit.name} name={limitName(data.provider, limit)}>{limit.used}% used{share(part?.limits[limit.name])}</Line>)}
+              {part?.today && <Line name={`${aiName(data.provider)}, today`}>{about(part.today.all)} of the week{share(part.today.own)}</Line>}
+            </>
+          ) : <Line name={`${aiName(data.provider)} plan`}>Not known</Line>}
         </dl>
         {data.cost !== null && <p className="mt-1.5 text-xs text-muted-foreground">The cost is an estimate: what the same tokens would cost at Anthropic’s API prices.</p>}
         {Boolean(data.unpriced) && <p className="mt-1.5 text-xs text-muted-foreground">{short(data.unpriced!)} tokens were for a model without a known price, and are not in the cost.</p>}
-      </section>
-
-      <section aria-label="Plan use">
-        <SmallHead className="text-foreground">{aiName(data.provider)} plan used</SmallHead>
-        {limits.length ? (
-          <div className="flex flex-col gap-3">
-            {limits.map((limit) => <LimitRow key={limit.name} name={limit.name} label={limitName(data.provider, limit)} limit={limit} note={part?.limits[limit.name] === undefined ? undefined : `${mine}: ${about(part.limits[limit.name])}`} />)}
-            {part?.today && (
-              <div className="flex flex-col gap-1">
-                <div className="flex justify-between gap-3"><span className="font-medium">Today</span><span className="text-muted-foreground tabular-nums">{about(part.today.all)} of the week</span></div>
-                <span className="tabular-nums">{mine}: {about(part.today.own)}</span>
-              </div>
-            )}
-            <p className="text-xs text-muted-foreground">
-              {part && Object.keys(part.limits).length
-                ? `The bars count your whole plan. The part of ${mine.toLowerCase()} is an estimate from the chats on this computer, so it is too high if you also used Claude somewhere else.`
-                : `These count the whole plan, not only ${mine.toLowerCase()}.`}
-            </p>
-          </div>
-        ) : <p className="text-muted-foreground">Not known</p>}
       </section>
 
       <section aria-label="MCP servers">
