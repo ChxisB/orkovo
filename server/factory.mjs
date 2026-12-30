@@ -2,7 +2,7 @@
 // tick() looks at what is saved and does whatever comes next, so a restart loses nothing.
 import fs from 'node:fs'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { HOME, accountEnv, claudeDir } from './home.mjs'
 import { chatFile } from './accounts.mjs'
@@ -841,7 +841,9 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     }
   }
 
-  const apart = (task, project, factory) => isCode(task) && isRepo(project.path) && (factory.worktrees || Boolean(task.from))
+  const apart = (task, project, factory) => isCode(task) && isRepo(project.path) && (factory.worktrees || Boolean(task.from || task.apart))
+  // Whether a task can still move to a copy of its own. Its changes can't be in the folder yet, and a copy only has what is committed.
+  const canMove = (task, project) => isCode(task) && isRepo(project.path) && task.base === undefined && spawnSync('git', ['-C', project.path, 'rev-parse', '-q', '--verify', 'HEAD:./'], { windowsHide: true }).status === 0
 
   // Takes one step forward if it can. Returns true if it changed the task.
   function advance(task, config, project, factory, others) {
@@ -851,12 +853,14 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     if (!runs.length) {
       if (step.kind === 'ship' && reopen(task)) return true
       if (!leavesFolder(step.kind) && !task.worktree && !apart(task, project, factory)) {
-        // Two tasks editing one folder would mix up their changes, so the second one waits.
+        // Two tasks editing one folder would mix up their changes, so the second one gets a copy of its own, or else waits.
         // One that waits itself holds nothing up. Else two tasks could wait for each other for ever.
-        const other = others.find((item) => item.id !== task.id && item.projectId === task.projectId && !item.worktree && !item.heldBy && item.runs.some((run) => !leavesFolder(run.kind)))
-        const moved = (task.heldBy ?? '') !== (other?.title ?? '')
-        task.heldBy = other?.title ?? ''
-        if (other) return moved
+        const other = others.find((item) => item.id !== task.id && item.projectId === task.projectId && !item.worktree && !item.apart && !item.heldBy && item.runs.some((run) => !leavesFolder(run.kind)))
+        if (other && canMove(task, project)) task.apart = true
+        const holder = task.apart ? '' : (other?.title ?? '')
+        const moved = (task.heldBy ?? '') !== holder
+        task.heldBy = holder
+        if (holder) return moved
       }
       const made = makeRuns(task, step, project, relatedTo(config, project, task))
       task.runs.push(...made)
@@ -931,13 +935,12 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   }
 
   // Whether there is no room for another run of this task. The closest number counts: the task's own, else that of its
-  // plan, else the factory's, for all that runs in the project.
+  // plan, for all of that plan together, else the factory's, for each task. So tasks do not wait for each other.
   function full(task, project, factory) {
     const running = [...live.values()].filter((item) => item.projectId === project.id && !item.aside)
-    if (task.maxAgents) return running.filter((item) => item.taskId === task.id).length >= task.maxAgents
-    const most = planAgents(project, task.group)
+    const most = !task.maxAgents && planAgents(project, task.group)
     if (most) return running.filter((item) => getTask(item.taskId)?.group === task.group).length >= most
-    return running.length >= factory.maxSubagents
+    return running.filter((item) => item.taskId === task.id).length >= (task.maxAgents ?? factory.maxSubagents)
   }
 
   function tick() {

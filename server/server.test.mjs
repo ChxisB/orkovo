@@ -1247,10 +1247,14 @@ test('a stopped task that could not be answered says so, and "continue" goes on 
 })
 
 test('a task that is removed while its AI answers gives its place back', async () => {
-  const { engine, calls, task } = setup({ steps: [step('build')], maxSubagents: 1 })
-  engine.add({ projectId: 'p', title: 'Gone', start: true })
+  // A step that only reads, so that the place in the plan is all the second one waits for.
+  const { engine, calls, task } = setup({ steps: [step('review')], maxSubagents: 1 })
+  const config = store.getConfig()
+  config.projects[0].planAgents = { Launch: 1 }
+  store.saveConfig(config)
+  engine.add({ projectId: 'p', title: 'Gone', group: 'Launch', start: true })
   await settled()
-  engine.add({ projectId: 'p', title: 'Next', start: true })
+  engine.add({ projectId: 'p', title: 'Next', group: 'Launch', start: true })
   engine.comment(task('Gone').id, { text: 'Why?' })
   await until(() => calls.length === 2)
   assert.equal(engine.busyIn('p'), 1, 'the answer holds the only place')
@@ -1262,7 +1266,7 @@ test('a task that is removed while its AI answers gives its place back', async (
   assert.deepEqual([task('Next').status, engine.busyIn('p'), calls.length], ['done', 0, 3])
 })
 
-test('unless it says otherwise, a project has one subagent at a time', async () => {
+test('unless it says otherwise, a task has one subagent at a time', async () => {
   const { engine, calls, task } = setup({ approvePlan: false, maxSubagents: null, steps: [step('plan'), step('build')] })
   engine.add({ projectId: 'p', title: 'Theme', start: true })
   await settled()
@@ -1653,6 +1657,85 @@ test('without worktrees, a second task waits before editing the same folder', as
   await settled()
   assert.equal(task('Second').heldBy, '')
   assert.equal(calls.length, 4)
+})
+
+test('tasks of several chats work at the same time, each with one agent', async () => {
+  const { engine, calls, task } = setup({ approvePlan: false, maxSubagents: 1, steps: [step('plan'), step('build')] }, { repo: true })
+  for (const title of ['One', 'Two', 'Three']) engine.add({ projectId: 'p', title, start: true })
+  await until(() => calls.length === 3)
+  for (const call of calls.slice()) await call.reply({ status: 'done', subtasks: ['a', 'b'].map((title) => ({ title, details: '' })) })
+  await until(() => calls.length === 6)
+  await settled()
+  const folderOf = store.getConfig().projects[0].path
+  assert.equal(calls.length, 6, 'one agent for each task')
+  assert.equal(calls[3].cwd, folderOf, 'the first works in the folder itself')
+  assert.equal(new Set(calls.slice(3).map((call) => call.cwd)).size, 3)
+  assert.deepEqual(['One', 'Two', 'Three'].map((title) => [Boolean(task(title).worktree), task(title).heldBy]), [[false, ''], [true, ''], [true, '']])
+  for (let at = 3; at < 9; at++) { await until(() => calls.length > at); await calls[at].reply({ status: 'done' }) }
+  assert.deepEqual(['One', 'Two', 'Three'].map((title) => task(title).status), ['done', 'done', 'done'])
+})
+
+test('a task waits where a copy of its own would not help', async () => {
+  const build = { steps: [step('build'), step('ship')] }
+  // A document is written where the person looks for it.
+  {
+    const { engine, calls, task } = setup({ ...build, approvePlan: false }, { repo: true })
+    engine.add({ projectId: 'p', title: 'Code', start: true })
+    engine.add({ projectId: 'p', title: 'Copy', start: true })
+    await until(() => calls.length === 2)
+    engine.add({ projectId: 'p', title: 'Paper', work: 'other', start: true })
+    await until(() => calls.length === 3)
+    await calls[2].reply({ status: 'done', subtasks: [] })
+    await settled()
+    assert.deepEqual([task('Paper').step, task('Paper').heldBy, calls.length, Boolean(task('Copy').worktree)], ['do', 'Code', 3, true])
+    await calls[0].reply({ status: 'done' })
+    engine.answer(task('Code').id, task('Code').runs.find((run) => run.status === 'waiting').id, CHOICE.leave)
+    await until(() => calls.length === 4)
+    assert.deepEqual([task('Paper').heldBy, calls[3].cwd], ['', store.getConfig().projects[0].path], 'and it does not wait for the one with a copy')
+  }
+  // Its changes are in the folder already.
+  {
+    const { engine, calls, task, waiting } = setup(build, { repo: true })
+    engine.add({ projectId: 'p', title: 'First', start: true })
+    await until(() => calls.length === 1)
+    await calls[0].reply({ status: 'done' })
+    engine.answer(task('First').id, waiting('First').id, CHOICE.leave)
+    assert.equal(task('First').status, 'done')
+    engine.add({ projectId: 'p', title: 'Second', start: true })
+    await until(() => calls.length === 2)
+    engine.comment(task('First').id, { text: 'Bigger' })
+    await until(() => calls.length === 3)
+    await calls[2].reply({ summary: 'Yes.', next: 'change' })
+    assert.deepEqual([task('First').heldBy, task('First').worktree, task('Second').worktree], ['Second', undefined, undefined])
+  }
+  // A copy starts from a commit, and there is none.
+  {
+    const { engine, calls, task } = setup(build)
+    execFileSync('git', ['-C', store.getConfig().projects[0].path, 'init', '-q'])
+    engine.add({ projectId: 'p', title: 'First', start: true })
+    engine.add({ projectId: 'p', title: 'Second', start: true })
+    await until(() => calls.length === 1)
+    await settled()
+    assert.deepEqual([calls.length, task('Second').heldBy], [1, 'First'])
+  }
+  // The project is a folder inside a bigger repository. A copy only has it once it is committed.
+  for (const committed of [false, true]) {
+    const { engine, calls, task } = setup(build, { repo: true })
+    const config = store.getConfig()
+    const root = config.projects[0].path
+    const inner = (config.projects[0].path = path.join(root, 'inner'))
+    store.saveConfig(config)
+    fs.mkdirSync(inner)
+    fs.writeFileSync(path.join(inner, 'b.txt'), 'b\n')
+    if (committed)
+      for (const args of [['add', '.'], ['commit', '-q', '-m', 'inner']]) execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args])
+    engine.add({ projectId: 'p', title: 'First', start: true })
+    engine.add({ projectId: 'p', title: 'Second', start: true })
+    await until(() => calls.length === (committed ? 2 : 1))
+    await settled()
+    assert.deepEqual([calls.length, task('Second').heldBy], committed ? [2, ''] : [1, 'First'])
+    assert.ok(calls.every((call) => fs.existsSync(call.cwd)), 'every AI got a folder that is there')
+  }
 })
 
 test('a finished task that is picked up again does not leave two tasks waiting for each other', async () => {
@@ -5938,9 +6021,9 @@ test('fixes are made by the one agent that built everything, and by nobody when 
   noAgents()
 })
 
-test('the closest number of agents counts: that of the task, else of its plan, else of the project', async () => {
+test('the closest number of agents counts: that of the task, else of its plan, else of the project for each task', async () => {
   // Steps that only read, so that no task waits for the folder of another one.
-  const { engine, task } = setup({ maxSubagents: 3, steps: [step('review')] })
+  const { engine, task } = setup({ maxSubagents: 1, steps: [step('review')] })
   const config = store.getConfig()
   config.projects[0].planAgents = { Launch: 1 }
   store.saveConfig(config)
@@ -5948,10 +6031,7 @@ test('the closest number of agents counts: that of the task, else of its plan, e
   // "constructor" is a name like any other, and has no number.
   for (const [title, group] of [['one', 'Launch'], ['two', 'Launch'], ['three'], ['four', 'constructor'], ['five']]) engine.add({ projectId: 'p', title, group, start: true })
   await settled()
-  assert.deepEqual(running(), ['four', 'one', 'three'], 'the plan has one, and the project three')
-  engine.setPlan(task('five').id, undefined, 1)
-  await settled()
-  assert.deepEqual(running(), ['five', 'four', 'one', 'three'], 'a task with its own number counts only itself')
+  assert.deepEqual(running(), ['five', 'four', 'one', 'three'], 'the plan has one for all its tasks, and the project one for each task')
   engine.setPlan(task('two').id, undefined, 2)
   await settled()
   assert.deepEqual([task('two').group, task('two').maxAgents, running().length], ['Launch', 2, 5])

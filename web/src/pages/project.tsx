@@ -242,8 +242,8 @@ function FactoryTab({ project }: { project: Project }) {
       />
       <Section title="Limits">
         <Rows>
-          <Setting title="Agents at once" about={`The most that may work on ${project.name} together. A task or a plan can have its own number. ${project.busy || 'None'} busy now.`}>{from('maxSubagents')}<Stepper label="Agents at once" value={factory.maxSubagents} min={1} max={20} onChange={(maxSubagents) => save({ maxSubagents })} /></Setting>
-          <Setting title="Worktrees" htmlFor="worktrees" about="Each task gets its own copy of the code, so tasks do not get in each other's way.">{from('worktrees')}<Switch id="worktrees" checked={factory.worktrees} onCheckedChange={(worktrees) => save({ worktrees })} /></Setting>
+          <Setting title="Agents at once" about={`The most that may work on one task together. A task or a plan can have its own number. ${project.busy || 'None'} busy now.`}>{from('maxSubagents')}<Stepper label="Agents at once" value={factory.maxSubagents} min={1} max={20} onChange={(maxSubagents) => save({ maxSubagents })} /></Setting>
+          <Setting title="Worktrees" htmlFor="worktrees" about="Every task gets its own copy of the code. When this is off, a task only gets one if another task is working in the folder.">{from('worktrees')}<Switch id="worktrees" checked={factory.worktrees} onCheckedChange={(worktrees) => save({ worktrees })} /></Setting>
           {project.testServers?.map((address) => (
             <Setting key={address} title={address.replace(/^https?:\/\//, '')} about="A test server you allowed. The live view may open it and send requests to it.">
               <Button variant="ghost" size="sm" aria-label={`Do not allow ${address} any more`} onClick={() => send('PATCH', `/projects/${project.id}`, { testServers: project.testServers!.filter((item) => item !== address) })}><XIcon />Remove</Button>

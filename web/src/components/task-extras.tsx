@@ -112,7 +112,7 @@ export function PlanBar({ project, tasks, value, onChange }: { project: Project;
         <>
           <span className="text-[13px] text-muted-foreground tabular-nums">{mine.filter((task) => task.status === 'done').length} of {mine.length} done</span>
           <label className="flex items-center gap-2 text-[13px] font-medium"><Switch checked={auto} onCheckedChange={(on) => send('PATCH', `/projects/${project.id}/plans`, { name: value, auto: on })} />Run this plan by itself</label>
-          <span className="flex flex-wrap items-center gap-2 text-[13px] font-medium"><span aria-hidden>Agents at once</span><AgentsAtOnce value={planAgentsOf(project, value)} follows={project.factory.maxSubagents} from="project" onChange={(agents) => send('PATCH', `/projects/${project.id}/plans`, { name: value, agents })} /></span>
+          <span className="flex flex-wrap items-center gap-2 text-[13px] font-medium"><span aria-hidden>Agents at once</span><AgentsAtOnce value={planAgentsOf(project, value)} follows={project.factory.maxSubagents} from="project" unset="For each task, as in the project" onChange={(agents) => send('PATCH', `/projects/${project.id}/plans`, { name: value, agents })} /></span>
           <span className="text-[13px] text-muted-foreground">{stuck ? `The rest waits, because “${stuck.title}” ${stuck.status === 'failed' ? 'went wrong' : 'was stopped'}.` : auto ? 'The next task starts when one is done. You still get its questions.' : 'Off: you start each task.'}</span>
         </>
       )}
