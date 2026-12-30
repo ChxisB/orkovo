@@ -31,6 +31,8 @@ export function Told({ task, full, since, until }: { task: Task; full?: FullTask
   // An AI is named where it starts to speak after the person, or after another AI. No name: the person wrote it.
   const speakers = items.map(({ run, comment }) => (run ? task.steps.find((step) => step.id === run.step)?.provider ?? 'claude' : comment!.from))
   const named = (at: number) => Boolean(speakers[at]) && (at === 0 || Boolean(items[at - 1].run?.answers.length) || speakers[at - 1] !== speakers[at])
+  // With one AI, its name is only read out.
+  const several = new Set(speakers.filter(Boolean)).size > 1
   // A one line request is only in the title: the details then hold nothing but the files added to it.
   const asked = written(full?.details || task.title)
   const added = [...(asked.pictures ?? []), ...(asked.documents ?? [])]
@@ -38,7 +40,7 @@ export function Told({ task, full, since, until }: { task: Task; full?: FullTask
     <div className="contents" onClick={onClick}>
       {!since && <Mine {...asked} text={asked.text || (added.some(({ name }) => name === task.title) ? '' : task.title)} />}
       {items.map(({ run, comment }, at) => {
-        const who = named(at) && <Who provider={speakers[at]} />
+        const who = named(at) && <Who provider={speakers[at]} shown={several} />
         if (run) return <Fragment key={run.id}>{who}<Ran task={task} run={run} answers={full?.runs.find((item) => item.id === run.id)?.asks} name={run.answered ? 'Answer' : [stepName(task, run.step), looped.has(run.step) && `round ${run.round + 1}`, runs.some((other) => other !== run && other.step === run.step && other.round === run.round) && run.title].filter(Boolean).join(', ')} /></Fragment>
         const on = comment!.part && <p className="text-xs text-muted-foreground wrap-anywhere">On the sub-task “{comment!.part}”</p>
         if (!comment!.from) return <Mine key={comment!.id} {...written(comment!.text)} under={reading(task, comment!)}>{on}{comment!.about && <Place task={task} about={comment!.about} />}</Mine>

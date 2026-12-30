@@ -56,6 +56,9 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   const [box, setBox] = useState(0)
   const [step, setStep] = useState(NOW)
   const [picked, setPicked] = useState('')
+  // The sub-tasks open from the step line. They open by themselves when one of them needs you or went wrong.
+  const [listPicked, setListPicked] = useState<boolean>()
+  const listOpen = listPicked ?? Boolean(task.checklist?.some((item) => item.state === 'you' || item.state === 'failed'))
   const foot = useRef<HTMLDivElement>(null)
   // A new plan can leave out the sub-task that was open.
   const part = task.checklist?.some((item) => item.title === picked) ? picked : ''
@@ -102,16 +105,16 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
 
   const live: Panel | false = tries.length > 0 && { id: 'live', name: 'Live view', roomy: task.tryOut, view: <LiveView task={task} tries={tries} comments={full?.comments} big={side.big} onNext={toQuestion} /> }
   const made: (Panel | false)[] = [
-    !code && Boolean(task.files?.length) && { id: 'files', name: 'Document', roomy: true, view: <div className="p-4 pt-1"><Files task={task} changes={files} /></div> },
+    !code && Boolean(task.files?.length) && { id: 'files', name: 'Document', roomy: true, view: <div className="p-4"><Files task={task} changes={files} /></div> },
     code && files.length > 0 && { id: 'changes', name: 'Changes', roomy: true, view: <Diff files={files.map((file) => ({ ...file, note: file.binary ? 'This is not a text file, so there is no code to show.' : 'The content did not change, only the file itself.' }))} /> },
   ]
   const panels = ([
     { id: 'overview', name: 'Overview', slim: true, view: <ChatSide at={`/tasks/${id}/side`} stamp={task.updatedAt} /> },
     ...(finished ? [...made, live] : [live, ...made]),
-    task.hasPlan && { id: 'plan', name: planStep, view: <div className="px-5 pt-1 pb-8">{agreed && <p className="mb-3 text-[13px] text-muted-foreground">{task.kept ? `You kept this plan at ${clock(agreed.at)} and stopped there` : `You agreed at ${clock(agreed.at)}`}</p>}{full?.plan && <Markdown text={full.plan} />}</div> },
+    task.hasPlan && { id: 'plan', name: planStep, view: <div className="px-5 pt-4 pb-8">{agreed && <p className="mb-3 text-[13px] text-muted-foreground">{task.kept ? `You kept this plan at ${clock(agreed.at)} and stopped there` : `You agreed at ${clock(agreed.at)}`}</p>}{full?.plan && <Markdown text={full.plan} />}</div> },
     full?.map && { id: 'map', name: 'Flow map', roomy: true, view: <FlowMap key={full.updatedAt} map={full.map} files={files.map((file) => file.path)} busy={active ? task.runs.filter((run) => run.status === 'running').map((run) => run.activity) : []} /> },
-    Boolean(task.sources?.length) && { id: 'sources', name: 'Sources', view: <div className="p-4 pt-1"><Sources items={task.sources!} /></div> },
-    task.artifacts.length > 0 && { id: 'artifacts', name: 'Artifacts', view: <div className="flex flex-col gap-5 px-5 pt-1 pb-8"><Gallery>{task.artifacts.map((item) => <ArtifactCard key={item.slug} item={state.artifacts.items.find((other) => other.url === item.url) ?? { ...item, preview: null }} />)}</Gallery><p className="text-[13px] text-muted-foreground"><a className="underline underline-offset-4" href={`#/projects/${task.projectId}/artifacts`}>Add another one</a> from the project.</p></div> },
+    Boolean(task.sources?.length) && { id: 'sources', name: 'Sources', view: <div className="p-4"><Sources items={task.sources!} /></div> },
+    task.artifacts.length > 0 && { id: 'artifacts', name: 'Artifacts', view: <div className="flex flex-col gap-5 px-5 pt-4 pb-8"><Gallery>{task.artifacts.map((item) => <ArtifactCard key={item.slug} item={state.artifacts.items.find((other) => other.url === item.url) ?? { ...item, preview: null }} />)}</Gallery><p className="text-[13px] text-muted-foreground"><a className="underline underline-offset-4" href={`#/projects/${task.projectId}/artifacts`}>Add another one</a> from the project.</p></div> },
   ] as (Panel | false)[]).filter((panel): panel is Panel => Boolean(panel))
 
   const talks = task.kind === 'task' && task.status !== 'dismissed'
@@ -140,9 +143,8 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
     <>
       {task.kind === 'task' && (task.steps.length > 1 || Boolean(task.checklist?.length)) && (
         <Top>
-          <Progress task={task} />
-          {/* Not before there is a list: whether it starts open goes by the list it starts with. */}
-          {Boolean(task.checklist?.length) && <Checklist task={task} comments={full?.comments ?? []} open={part} onOpen={pick} />}
+          <Progress task={task} list={{ open: listOpen, toggle: () => setListPicked(!listOpen) }} />
+          {listOpen && Boolean(task.checklist?.length) && <Checklist task={task} comments={full?.comments ?? []} open={part} onOpen={pick} />}
         </Top>
       )}
       <Log end={end} gap={finished ? 'gap-[34px] py-7' : undefined}>
@@ -202,8 +204,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   )
   return (
     <>
-      <Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}/chat`]]} badge={atTop && badge} actions={<>{atTop && <Main task={task} />}<More task={task} full={full} /><SideButton side={side} /></>} />
-      <Split side={side} panels={panels} label="Task">{story}</Split>
+      <Split side={side} panels={panels} label="Task" top={<Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}`]]} badge={badge} actions={<>{atTop && <Main task={task} />}<More task={task} full={full} />{!side.open && <SideButton side={side} />}</>} />}>{story}</Split>
     </>
   )
 }

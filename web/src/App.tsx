@@ -42,7 +42,7 @@ function readPath() {
 /** The project that the page is about, when it is about one. The Chats page says which one its open chat is in. */
 function projectOn(state: State, path: string, chat: string) {
   const [, name, id, tab] = path.split('/')
-  const found = name === 'projects' ? id : id === 'new' ? tab : name === 'chats' ? id && chat : name === 'tasks' ? state.tasks.find((task) => task.id === id)?.projectId : ''
+  const found = name === 'projects' ? id : id === 'new' || id === 'of' ? tab : name === 'chats' ? id && chat : name === 'tasks' ? state.tasks.find((task) => task.id === id)?.projectId : ''
   return state.projects.find((item) => item.id === found)
 }
 
@@ -81,7 +81,6 @@ export default function App() {
   const [chose, setChose] = useState(false)
   const [chatProject, setChatProject] = useState('')
   const setView = useCallback((next: View) => { setSaved(next); if (next === 'both') setChose(true) }, [])
-  const [tag, setTag] = useState(() => localStorage.getItem('orkovo-tag') ?? '')
   /** The first steps: 'first' takes the whole window, 'saved' shows what is ready, until you go on. */
   const [setup, setSetup] = useState<'first' | 'saved' | ''>()
   const [menuWidth, setMenuWidth] = useWidth('menu')
@@ -118,8 +117,7 @@ export default function App() {
   }, [refresh])
   useEffect(() => {
     if (saved) localStorage.setItem('orkovo-space', saved)
-    localStorage.setItem('orkovo-tag', tag)
-  }, [saved, tag])
+  }, [saved])
 
   if (!state)
     return (
@@ -145,7 +143,6 @@ export default function App() {
   const swap = (next: View) => {
     if (next === view) return
     setView(next)
-    setTag('')
     setSetup('')
     // A page about one project, task or chat stays only when the new view has its project too.
     const [, name, id] = path.split('/')
@@ -156,25 +153,23 @@ export default function App() {
     setPath(to)
     go(to)
   }
-  // A tag that no project of this view uses would hide everything.
-  const known = state.projects.some((item) => viewsOf(item).includes(view) && item.tags.includes(tag)) ? tag : ''
   const problem = error || (state.version !== __VERSION__ && 'Orkovo was updated. To switch to the new version, close and open the Orkovo app. If a task is running, wait until it is done.')
   const banner = problem && <p role="alert" className="border-b border-tone-amber-line bg-tone-amber-bg px-6 py-2 text-sm text-tone-amber-fg">{problem}</p>
-  const store = { state, view, setView, space, tag: known, setTag, refresh, setChatProject }
+  const store = { state, view, setView, space, refresh, setChatProject }
   const leave = (next: SpaceId) => { setSetup(''); setView(next); setPath('/'); go('/') }
   if (setup === 'first')
     return (
       <StoreContext value={store}>
-        <div className="h-svh min-h-[560px] bg-sidebar p-2"><main className="flex h-full flex-col overflow-hidden rounded-xl border bg-background">{banner}<Setup onClose={leave} /></main></div>
+        <main className="flex h-svh min-h-[560px] flex-col overflow-hidden bg-background">{banner}<Setup onClose={leave} /></main>
       </StoreContext>
     )
   // The settings of a side can be opened before it is ready. A side with a folder on it needs no first steps, and neither does Combined.
   const settingUp = view !== 'both' && !project?.both && (setup === 'saved' || (canSetUp(state) && !state.spaces[view].ready && !shared)) && !['settings', 'add', 'clean-up'].includes(path.split('/')[1])
   return (
     <StoreContext value={store}>
-      <SidebarProvider style={{ '--sidebar-width': menuWidth ? `${menuWidth}px` : '17rem' } as CSSProperties}>
-        <AppSidebar path={path} onSwap={swap} width={menuWidth} onWidth={setMenuWidth} />
-        <SidebarInset className="h-[calc(100svh-1rem)] min-h-[560px] min-w-0 overflow-hidden">
+      <SidebarProvider style={{ '--sidebar-width': menuWidth ? `${menuWidth}px` : '260px' } as CSSProperties}>
+        <AppSidebar path={path} project={project} onSwap={swap} width={menuWidth} onWidth={setMenuWidth} />
+        <SidebarInset className="h-svh min-h-[560px] min-w-0 overflow-hidden">
           {banner}
           {settingUp ? <Setup key={space} side={space} onSaved={() => setSetup('saved')} onClose={leave} /> : <Page path={path} view={view} space={space} />}
         </SidebarInset>

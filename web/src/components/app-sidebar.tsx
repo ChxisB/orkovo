@@ -1,17 +1,18 @@
 import { useState } from 'react'
-import { BotIcon, CalendarClockIcon, ChevronRightIcon, ChevronsUpDownIcon, FolderIcon, HouseIcon, LayoutDashboardIcon, MessageSquareIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunIcon, TagIcon } from 'lucide-react'
+import { BotIcon, CalendarClockIcon, ChevronRightIcon, FolderIcon, FolderOpenIcon, HouseIcon, LayoutDashboardIcon, MessageSquareIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunIcon } from 'lucide-react'
 import { useTheme } from 'next-themes'
-import { Chip } from '@/components/bits'
+import { Chip, Word } from '@/components/bits'
+import { timeOf, useChats } from '@/components/chat'
 import { openFind } from '@/components/find'
-import { LimitRow, Meter } from '@/components/meter'
+import { holds, Unsent } from '@/components/message-box'
+import { LimitRow } from '@/components/meter'
 import { Edge } from '@/components/resize'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from '@/components/ui/sidebar'
-import { payerOf, SIDES, useStore, viewsOf, withSteps, type Project, type View } from '@/lib/api'
-import { AI, aiName, isOpen, limitName, planLines, plural, SPACE, VIEW, waits } from '@/lib/format'
-import { chatsOf } from '@/lib/kept'
+import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarSeparator } from '@/components/ui/sidebar'
+import { payerOf, SIDES, useStore, viewsOf, withSteps, type Project, type Task, type View } from '@/lib/api'
+import { AI, aiName, goingOf, limitName, menuLines, planLines, planWords, plural, SPACE, VIEW, waits, wordOf, type Listed } from '@/lib/format'
+import { chatsOf, openIn } from '@/lib/kept'
 import { cn } from '@/lib/utils'
 
 const PAGES = [
@@ -21,171 +22,188 @@ const PAGES = [
   { to: '/schedules', name: 'Schedules', icon: CalendarClockIcon },
   { to: '/agents', name: 'Agents', icon: BotIcon },
 ]
-/** The parts of a project under its name. Its name opens the Overview, which has a cog for its settings. */
-const PARTS = [['chat', 'Chats'], ['artifacts', 'Artifacts'], ['context', 'Context'], ['related', 'Related']]
+/** A line of the menu. */
+const ROW = 'h-[30px] gap-2.5 text-[13px] [&>svg]:text-muted-foreground'
+/** A line of a chat, under its project. `pr-2!`: its button would leave room for the arrow of the project above it. */
+const SUB = 'h-7 pr-2! pl-[34px] text-[13px]'
+/** How many chats an open project shows before "Show all". */
+const FIRST = 6
 
 const needs = (count: number) => `${count} ${count === 1 ? 'needs' : 'need'} you`
 export const keys = (letter: string) => (/Mac/.test(navigator.userAgent) ? `⌘${letter}` : `Ctrl ${letter}`)
 
-/** You are in Work, in Personal or in Combined, which has the folders that are on both. The menu at the top changes that. */
-export function AppSidebar({ path, onSwap, width, onWidth }: { path: string; onSwap: (view: View) => void; /** How wide it was dragged. */ width?: number; onWidth: (width?: number) => void }) {
-  const { state, here, projects, tasks, view, tag, setTag } = useStore()
-  // Which projects were opened or closed by hand. The others show their parts while you are in them.
+/** You are in Work, in Personal or in Combined, which has the folders that are on both. The buttons at the top change that. */
+export function AppSidebar({ path, project: opened, onSwap, width, onWidth }: { path: string; /** The one the page is about. */ project?: Project; onSwap: (view: View) => void; /** How wide it was dragged. */ width?: number; onWidth: (width?: number) => void }) {
+  const { state, projects, tasks, view } = useStore()
+  // Which projects were opened or closed by hand. The others show their chats while you are in them.
   const [folded, setFolded] = useState<Record<string, boolean | undefined>>({})
   const { resolvedTheme, setTheme } = useTheme()
   const needYou = waits(tasks)
-  // A task is found in Chats, so its page belongs there too.
-  const isOn = (to: string) => (to === '/' ? path === '/' : path.startsWith(to) || (to === '/chats' && path.startsWith('/tasks/')))
-  const { name: side, icon: Side } = VIEW[view]
+  const isOn = (to: string) => (to === '/' ? path === '/' : path.startsWith(to) && !path.startsWith('/chats/new'))
   // Combined is there once it can have something in it.
   const combined = view === 'both' || state.projects.some((project) => project.both) || Boolean(state.spaces.work.ready && state.spaces.personal.ready)
-  const visible = new Set(here.map((project) => project.id))
+  const visible = new Set(projects.map((project) => project.id))
   const views = (combined ? [...SIDES, 'both' as const] : SIDES).map((id) => {
     const all = state.projects.filter((project) => viewsOf(project).includes(id))
     // What waits in a folder that this view has too is not somewhere else.
     const elsewhere = new Set(all.filter((project) => !visible.has(project.id)).map((project) => project.id))
     const count = id === 'both' ? `${plural(all.length, 'folder')} in both` : plural(all.length, 'project')
-    return { id, ...VIEW[id], count, waiting: waits(state.tasks.filter((task) => task.kind === 'task' && elsewhere.has(task.projectId))) }
+    return { id, name: VIEW[id].name, count, waiting: waits(state.tasks.filter((task) => task.kind === 'task' && elsewhere.has(task.projectId))) }
   })
-  const other = views.find((item) => item.waiting)
-  // Before there were two sides, people used tags with these names.
-  const tags = [...new Set(here.flatMap((project) => project.tags))].filter((name) => !(name.toLowerCase() in SPACE)).sort((a, b) => a.localeCompare(b))
   const dark = resolvedTheme === 'dark'
-  // The project you are in and the part of it, also on the page of one of its tasks.
-  const [, page, at, tab] = path.split('/')
+  const [, page, at, tab, part] = path.split('/')
   const task = page === 'tasks' ? state.tasks.find((item) => item.id === at && item.kind === 'task') : undefined
-  const current = page === 'projects' ? at : task?.projectId
-  // Its settings are reached from the Overview, so there the name of the project stays lit.
-  const part = task ? 'chat' : PARTS.some(([id]) => id === tab) ? tab : 'overview'
-  // The project you are in stays listed when the tag leaves it out, as this menu is the way to its parts.
-  const listed = here.filter((project) => project.id === current || projects.includes(project))
+  const current = opened?.id
 
   return (
-    <Sidebar variant="inset">
-      <SidebarHeader className="gap-3">
-        <SidebarMenu>
+    <Sidebar>
+      <SidebarHeader className="gap-px px-2 pt-2.5 pb-0">
+        <div role="group" aria-label={combined ? 'Work, Personal or Combined' : 'Work or Personal'} className="mb-2 flex gap-0.5 rounded-lg bg-sidebar-accent p-0.5">
+          {views.map(({ id, name, count, waiting }) => (
+            <button key={id} type="button" aria-pressed={id === view} title={waiting ? `${needs(waiting)} in ${name}` : count} onClick={() => onSwap(id)} className="relative h-7 min-w-0 flex-1 rounded-md text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-sm">
+              <span className="block truncate px-1">{name}</span>
+              {waiting > 0 && <><span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-tone-amber" /><span className="sr-only">. {needs(waiting)}</span></>}
+            </button>
+          ))}
+        </div>
+        <SidebarMenu className="gap-px">
           <SidebarMenuItem>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <SidebarMenuButton className="h-10">
-                  <span className="relative flex size-[26px] shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                    <Side className="size-3.5" />
-                    {other && <span className="absolute -top-1 -right-1 size-2.5 rounded-full border-2 border-sidebar bg-tone-amber" />}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate font-semibold">{side}{tag && <span className="font-normal text-muted-foreground">, {tag}</span>}</span>
-                  <span className="sr-only">Switch between {combined ? 'Work, Personal and Combined' : 'Work and Personal'}{other && `. ${needs(other.waiting)} in ${other.name}`}</span>
-                  <ChevronsUpDownIcon className="text-muted-foreground" />
-                </SidebarMenuButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-60">
-                <DropdownMenuRadioGroup aria-label={combined ? 'Work, Personal or Combined' : 'Work or Personal'} value={view} onValueChange={(id) => onSwap(id as View)}>
-                  {views.map(({ id, name, icon: Icon, count, waiting }) => (
-                    <DropdownMenuRadioItem key={id} value={id} className="gap-2.5 py-1.5">
-                      <span className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-background"><Icon className="size-3.5" /></span>
-                      <span className="grid leading-tight">
-                        <span className="font-medium">{name}</span>
-                        <span className="text-xs text-muted-foreground">{waiting > 0 ? <span className="text-tone-amber-fg">{needs(waiting)}</span> : count}</span>
-                      </span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-                {tags.length > 0 && <><DropdownMenuSeparator /><DropdownMenuLabel className="text-xs text-muted-foreground">Only with the tag</DropdownMenuLabel></>}
-                {tags.map((name) => <DropdownMenuCheckboxItem key={name} checked={tag === name} onCheckedChange={(on) => setTag(on ? name : '')} className="gap-2.5"><TagIcon className="mx-1.5 text-muted-foreground" />{name}</DropdownMenuCheckboxItem>)}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <SidebarMenuButton asChild isActive={path.startsWith('/chats/new')} className={cn(ROW, 'font-medium')}>
+              <a href="#/chats/new" aria-current={path.startsWith('/chats/new') ? 'page' : undefined}><SquarePenIcon /><span className="flex-1">New chat</span><Unsent id={`new chat ${view}`} /></a>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+          <SidebarMenuItem>
+            <SidebarMenuButton onClick={openFind} className={ROW}>
+              <SearchIcon /><span className="flex-1">Search</span><kbd className="rounded border px-1 font-sans text-[11px] text-muted-foreground">{keys('K')}</kbd>
+            </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
-        <div className="flex items-center gap-1">
-          <button type="button" onClick={openFind} className="flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-[9px] border bg-background pr-1.5 pl-2.5 text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
-            <SearchIcon aria-hidden className="size-3.5" />Search<kbd className="ml-auto rounded-md bg-muted px-1.5 py-0.5 font-sans text-xs">{keys('K')}</kbd>
-          </button>
-          <Button asChild variant="ghost" size="icon-sm" title="New chat" className="rounded-[9px] text-muted-foreground"><a href="#/chats/new"><SquarePenIcon /><span className="sr-only">New chat</span></a></Button>
-        </div>
+        <SidebarSeparator className="my-2" />
       </SidebarHeader>
 
-      <SidebarContent className="gap-1 [scrollbar-width:thin]">
-        <SidebarGroup className="py-1">
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {PAGES.map((page) => (
-                <SidebarMenuItem key={page.to}>
-                  <SidebarMenuButton asChild isActive={isOn(page.to)}><a href={`#${page.to}`} aria-current={isOn(page.to) ? 'page' : undefined}><page.icon />{page.name}</a></SidebarMenuButton>
-                  {page.to === '/' && needYou > 0 && <SidebarMenuBadge className="text-tone-amber-fg!" aria-label={needs(needYou)}>{needYou}</SidebarMenuBadge>}
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
+      <SidebarContent className="gap-0 [scrollbar-width:thin]">
+        <SidebarGroup className="px-2 py-0">
+          <SidebarMenu className="gap-px">
+            {PAGES.map((page) => (
+              <SidebarMenuItem key={page.to}>
+                <SidebarMenuButton asChild isActive={isOn(page.to)} className={ROW}><a href={`#${page.to}`} aria-current={isOn(page.to) ? 'page' : undefined}><page.icon />{page.name}</a></SidebarMenuButton>
+                {page.to === '/' && needYou > 0 && <SidebarMenuBadge className="top-[5px]! text-tone-amber-fg!" aria-label={needs(needYou)}>{needYou}</SidebarMenuBadge>}
+              </SidebarMenuItem>
+            ))}
+          </SidebarMenu>
         </SidebarGroup>
 
-        <SidebarGroup className="py-1">
-          <SidebarGroupLabel className="font-normal text-muted-foreground">{tag ? `${tag} projects` : 'Projects'}</SidebarGroupLabel>
-          <SidebarGroupAction asChild title="Add a project" className="top-2 text-muted-foreground"><a href="#/add"><PlusIcon /><span className="sr-only">Add a project</span></a></SidebarGroupAction>
-          <SidebarGroupContent>
-            <SidebarMenu className="gap-0.5">
-              {listed.map((project) => {
-                const mine = state.tasks.filter((item) => item.projectId === project.id && item.kind === 'task').map((item) => withSteps(state, item))
-                const open = mine.filter(isOpen).length
-                const waiting = waits(mine)
-                const expanded = folded[project.id] ?? project.id === current
-                const on = project.id === current && part === 'overview'
-                return (
-                  <SidebarMenuItem key={project.id}>
-                    <SidebarMenuButton asChild isActive={on}>
-                      <a href={`#/projects/${project.id}`} aria-current={on ? 'page' : undefined} onClick={() => setFolded((now) => ({ ...now, [project.id]: undefined }))}>
-                        <FolderIcon /><span className="truncate">{project.name}</span>
-                        {!expanded && waiting > 0 && <span className="ml-auto text-xs text-tone-amber-fg tabular-nums" aria-label={needs(waiting)}>{waiting}</span>}
+        <SidebarGroup className="px-2 pt-2.5">
+          <div className="flex h-8 shrink-0 items-center justify-between gap-2 pr-1 pl-2 text-xs text-muted-foreground">
+            <h2>Projects</h2>
+            <Button asChild variant="ghost" size="icon-xs" className="text-muted-foreground" title="Add a project"><a href="#/add"><PlusIcon /><span className="sr-only">Add a project</span></a></Button>
+          </div>
+          <SidebarMenu className="gap-px">
+            {projects.map((project) => {
+              const mine = state.tasks.filter((item) => item.projectId === project.id && item.kind === 'task').map((item) => withSteps(state, item))
+              const waiting = waits(mine)
+              const inside = project.id === current
+              const expanded = folded[project.id] ?? inside
+              // Its Overview and the other parts that are not a chat: those have tabs at the top.
+              const on = inside && page === 'projects' && tab !== 'chat'
+              // From elsewhere, back to what was left there. A new chat with nothing in it is not something left.
+              const to = () => {
+                const left = openIn(project.id)
+                const back = !inside && (left.task || (left.chat && (left.chat !== 'new' || holds(`new chat ${project.id}`))))
+                return `#${back ? chatsOf(project.id, mine) : `/projects/${project.id}`}`
+              }
+              const lit = !inside ? [] : page === 'chats' ? [at] : page === 'tasks' ? [at, task?.chat] : tab === 'chat' ? [part || openIn(project.id).chat] : []
+              return (
+                <SidebarMenuItem key={project.id}>
+                  <div className="group/row relative">
+                    <SidebarMenuButton asChild isActive={on} className={ROW}>
+                      {/* The menu is not drawn again when a chat is kept, so the address is looked up once more on a press. */}
+                      <a href={to()} aria-current={on ? 'page' : undefined} onClick={(event) => { event.currentTarget.href = to(); setFolded((now) => ({ ...now, [project.id]: undefined })) }}>
+                        {expanded ? <FolderOpenIcon /> : <FolderIcon />}<span className="min-w-0 flex-1 truncate">{project.name}</span>
+                        {!expanded && waiting > 0 && <span className="-mr-6 text-xs text-tone-amber-fg tabular-nums group-focus-within/row:opacity-0 group-hover/row:opacity-0" aria-label={needs(waiting)}>{waiting}</span>}
                       </a>
                     </SidebarMenuButton>
-                    <SidebarMenuAction aria-expanded={expanded} aria-label={`${expanded ? 'Hide' : 'Show'} the parts of ${project.name}`} className="text-muted-foreground" onClick={() => setFolded((now) => ({ ...now, [project.id]: !expanded }))}><ChevronRightIcon className={cn('transition-transform', expanded && 'rotate-90')} /></SidebarMenuAction>
-                    {expanded && (
-                      <SidebarMenuSub className="mr-0 pr-0">
-                        {PARTS.map(([id, name]) => {
-                          const here = project.id === current && part === id
-                          // Back to where you left it. Already there, it shows the list.
-                          const to = () => `#${id === 'chat' && !here ? chatsOf(project.id, mine) : `/projects/${project.id}/${id}`}`
-                          return (
-                            <SidebarMenuSubItem key={id}>
-                              <SidebarMenuSubButton asChild isActive={here} className="text-[13px]">
-                                {/* The menu is not drawn again when a chat is kept, so the address is looked up once more on a press. */}
-                                <a href={to()} aria-current={here ? 'page' : undefined} onClick={(event) => { event.currentTarget.href = to() }}>
-                                  <span>{name}</span>
-                                  {id === 'chat' && (waiting || open) > 0 && <span className={cn('ml-auto text-xs tabular-nums', waiting ? 'text-tone-amber-fg' : 'text-muted-foreground')} aria-label={waiting ? needs(waiting) : plural(open, 'open task')}>{waiting || open}</span>}
-                                </a>
-                              </SidebarMenuSubButton>
-                            </SidebarMenuSubItem>
-                          )
-                        })}
-                      </SidebarMenuSub>
-                    )}
-                  </SidebarMenuItem>
-                )
-              })}
-              {!listed.length && <SidebarMenuItem><SidebarMenuButton asChild className="text-muted-foreground"><a href="#/add"><PlusIcon />Add a project</a></SidebarMenuButton></SidebarMenuItem>}
-            </SidebarMenu>
-          </SidebarGroupContent>
+                    <SidebarMenuAction aria-expanded={expanded} aria-label={`${expanded ? 'Hide' : 'Show'} the chats of ${project.name}`} className="top-[5px]! text-muted-foreground opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100" onClick={() => setFolded((now) => ({ ...now, [project.id]: !expanded }))}><ChevronRightIcon className={cn('transition-transform', expanded && 'rotate-90')} /></SidebarMenuAction>
+                  </div>
+                  {expanded && <MenuChats project={project} tasks={mine} lit={lit} />}
+                </SidebarMenuItem>
+              )
+            })}
+            {!projects.length && <SidebarMenuItem><SidebarMenuButton asChild className={cn(ROW, 'text-muted-foreground')}><a href="#/add"><PlusIcon />Add a project</a></SidebarMenuButton></SidebarMenuItem>}
+          </SidebarMenu>
         </SidebarGroup>
       </SidebarContent>
 
-      <SidebarFooter className="gap-1">
+      <SidebarFooter className="gap-px px-2 pt-1 pb-2.5">
         <PlanMeter project={state.projects.find((project) => project.id === current)} />
         <div className="flex items-center gap-1">
-          <SidebarMenuButton asChild isActive={path.startsWith('/settings')} className="flex-1"><a href="#/settings"><SettingsIcon />Settings</a></SidebarMenuButton>
-          <Button variant="ghost" size="icon-sm" className="rounded-[9px] text-muted-foreground" title={dark ? 'Light mode' : 'Dark mode'} aria-label={dark ? 'Light mode' : 'Dark mode'} onClick={() => setTheme(dark ? 'light' : 'dark')}>{dark ? <SunIcon /> : <MoonIcon />}</Button>
+          <SidebarMenuButton asChild isActive={path.startsWith('/settings')} className={cn(ROW, 'flex-1')}><a href="#/settings"><SettingsIcon />Settings</a></SidebarMenuButton>
+          <Button variant="ghost" size="icon-sm" className="text-muted-foreground" title={dark ? 'Light mode' : 'Dark mode'} aria-label={dark ? 'Light mode' : 'Dark mode'} onClick={() => setTheme(dark ? 'light' : 'dark')}>{dark ? <SunIcon /> : <MoonIcon />}</Button>
         </div>
-        <p className="text-center text-xs text-muted-foreground tabular-nums">Orkovo {state.version}</p>
       </SidebarFooter>
       <Edge side="right" label="Width of the menu" min={220} max={() => Math.min(440, window.innerWidth - 560)} width={width} onWidth={onWidth} className="hidden md:block" />
     </Sidebar>
   )
 }
 
-/** A line for each signed-in AI that tells how much of its plan is used: the limit it is closest to. Press to see every limit. Or that someone has to sign in first. */
+/** The chats of an open project, and its tasks that no chat made. Only an open project is read. */
+function MenuChats({ project, tasks, lit }: { project: Project; tasks: Task[]; /** The one that is open. */ lit: (string | undefined)[] }) {
+  const { chats } = useChats('', project.id)
+  const [all, setAll] = useState(false)
+  if (!chats) return null
+  const lines = menuLines(chats, tasks, project.id)
+  if (!lines.length) return <p className={cn(SUB, 'flex items-center text-muted-foreground')}>No chats yet</p>
+  const isLit = (line: Listed) => lit.includes((line.chat ?? line.task).id)
+  return (
+    <SidebarMenu aria-label={`Chats in ${project.name}`} className="mt-px gap-px">
+      {/* The open one stays in view, however far down it is. */}
+      {lines.filter((line, at) => all || at < FIRST || isLit(line)).map((line) => {
+        const { id, title } = line.chat ?? line.task
+        const on = isLit(line)
+        return (
+          <SidebarMenuItem key={id}>
+            <SidebarMenuButton asChild isActive={on} className={SUB}>
+              <a href={line.chat ? `#/projects/${project.id}/chat/${id}` : `#/tasks/${id}`} title={title} aria-current={on ? 'page' : undefined}>
+                <span className="min-w-0 flex-1 truncate">{title}</span><Right line={line} on={on} />
+              </a>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        )
+      })}
+      {lines.length > FIRST && <SidebarMenuItem><SidebarMenuButton aria-expanded={all} onClick={() => setAll(!all)} className={cn(SUB, 'text-muted-foreground')}>{all ? 'Show less' : 'Show all'}</SidebarMenuButton></SidebarMenuItem>}
+    </SidebarMenu>
+  )
+}
+
+/** What a chat's line says on the right: that it waits for you, that it works, that something is not sent, or since when. */
+export function Right({ line, on }: { line: Listed; on: boolean }) {
+  const { chat, at } = line
+  if (chat?.state === 'ask') return <Word tone="amber">Answer</Word>
+  // What the line is about: its task, or the TODO that the chat speaks for.
+  const about = line.chat ? line.todo : line.task
+  const going = about && goingOf(about)
+  if (going === 'you' || going === 'check') return <Word tone={wordOf(about!).tone}>{wordOf(about!).label}</Word>
+  if (going === 'working' || chat?.state === 'work') return <Word tone="blue" live>Working</Word>
+  // The open chat shows its box.
+  if (chat && !on && holds(chat.id)) return <Unsent id={chat.id} />
+  return <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">{timeOf({ state: 'done', at })}</span>
+}
+
+/** One line for a plan: whose it is, and how much of it is used. */
+const PlanLine = ({ name, words, used }: { name: string; words: string; /** The folder that is open works with this one. */ used?: boolean }) => (
+  <span className="flex items-baseline gap-2" title={`${name}: ${words}${used ? ', in use' : ''}`}>
+    <span className={cn('shrink-0', used && 'font-medium text-foreground')}>{name}{used && <span className="sr-only">, in use</span>}</span>
+    <span className="ml-auto min-w-0 truncate">{words}</span>
+  </span>
+)
+
+/** A line for each signed-in AI that tells how much of its plan is used. Press to see every limit. Or that someone has to sign in first. */
 function PlanMeter({ project }: { /** The one that is open. */ project?: Project }) {
-  const { state, view, space, here } = useStore()
+  const { state, view, space, projects } = useStore()
   const { ai, provider } = state.spaces[space]
   // A folder on both sides can work with either Claude plan, so both of those are shown.
   const two = view === 'both' || Boolean(project?.both)
-  const inUse = !two ? [] : project?.both ? [payerOf(project)] : here.filter((item) => item.both).map(payerOf)
+  const inUse = !two ? [] : project?.both ? [payerOf(project)] : projects.filter((item) => item.both).map(payerOf)
   const claude = !two ? [] : SIDES.map((side) => {
     const account = state.spaces[side].ai.claude
     return { side, account, used: inUse.includes(side), line: planLines(state.spaces[side].ai).find(({ id }) => id === 'claude') }
@@ -201,36 +219,10 @@ function PlanMeter({ project }: { /** The one that is open. */ project?: Project
       {(two || others.length > 0) && (
         <Popover>
           <PopoverTrigger asChild>
-            <button type="button" className="@container flex flex-col gap-1.5 rounded-md px-2 py-1.5 text-left text-xs outline-none hover:bg-sidebar-accent focus-visible:ring-3 focus-visible:ring-ring/50">
-              {two && (
-                <span className="grid grid-cols-[minmax(0,auto)_auto_minmax(1.5rem,1fr)_auto] items-center gap-1.5">
-                  <span className="col-span-4 text-muted-foreground">Claude plans</span>
-                  {claude.map(({ side, account, used, line }) => (
-                    <span key={side} className="contents">
-                      <span className={cn('truncate', used && 'font-medium')}>{SPACE[side].name}</span>
-                      <span className="whitespace-nowrap text-muted-foreground">{used && 'in use'}</span>
-                      {line ? (
-                        <>
-                          <Meter label={`${SPACE[side].name}, ${limitName('claude', line.most)}`} used={line.most.used} />
-                          <span className="text-right text-muted-foreground tabular-nums">{line.most.used}%<span className="@max-[15rem]:hidden"> used</span></span>
-                        </>
-                      ) : <span className="col-span-2 truncate text-right text-muted-foreground">{account.signedIn ? 'No figures' : account.checking ? 'Looking' : 'Not signed in'}</span>}
-                    </span>
-                  ))}
-                </span>
-              )}
-              {others.length > 0 && (
-                <span className="grid grid-cols-[minmax(0,auto)_minmax(1.5rem,1fr)_auto] items-center gap-1.5">
-                  {others.map(({ id, most }) => (
-                    <span key={id} className="contents">
-                      <span className="truncate">{limitName(id, most).replace('this week', 'week')}</span>
-                      <Meter label={limitName(id, most)} used={most.used} />
-                      {/* A menu that was dragged narrow has no room for the word. */}
-                      <span className="text-right text-muted-foreground tabular-nums">{most.used}%<span className="@max-[13rem]:hidden"> used</span></span>
-                    </span>
-                  ))}
-                </span>
-              )}
+            <button type="button" className="flex flex-col gap-1 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground tabular-nums outline-none hover:bg-sidebar-accent focus-visible:ring-3 focus-visible:ring-ring/50">
+              {claude.map(({ side, account, used, line }) => <PlanLine key={side} name={`Claude, ${SPACE[side].name}`} used={used} words={line ? planWords(line) : account.signedIn ? 'No figures' : account.checking ? 'Looking' : 'Not signed in'} />)}
+              {others.map((line) => <PlanLine key={line.id} name={aiName(line.id)} words={planWords(line)} />)}
+              <span className="sr-only">Used of each plan. Show every limit.</span>
             </button>
           </PopoverTrigger>
           <PopoverContent side="top" align="start" className="max-h-(--radix-popover-content-available-height) w-80 gap-4 overflow-y-auto p-4 text-[13px]">

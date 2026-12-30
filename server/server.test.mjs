@@ -5444,6 +5444,22 @@ test('the chat lists have one line for each task, in place of the chats of its s
   assert.deepEqual(inGroups([], []), [])
 })
 
+test('an open project in the menu lists its own chats, and the tasks that no chat made, without what comes next or was dismissed', async () => {
+  const { limitTitle, menuLines, planWords } = await import('../web/src/lib/format.ts')
+  const task = (id, status, more) => ({ id, status, runs: [], steps: [], step: '', updatedAt: new Date().toISOString(), ...more })
+  const chat = (id, projectId, more) => ({ id, projectId, state: 'open', at: new Date().toISOString(), ...more })
+  const lines = menuLines(
+    [chat('mine', 'shop'), chat('other', 'api'), chat('step', 'shop', { task: { id: 'alone' } })],
+    [task('alone', 'stopped'), task('made', 'stopped', { chat: 'mine' }), task('next', 'upcoming'), task('gone', 'dismissed')],
+    'shop',
+  )
+  assert.deepEqual(lines.map((line) => line.chat?.id ?? line.task.id).sort(), ['alone', 'mine'])
+  const limits = [['5 hours', 4], ['This week', 2], ['This week, Opus', 71]].map(([name, used]) => ({ name, used }))
+  assert.equal(planWords({ limits, most: limits[2] }), '4% 5 hours · 2% week · 71% week, Opus')
+  assert.equal(planWords({ limits: limits.slice(0, 2), most: limits[0] }), '4% 5 hours · 2% week')
+  assert.deepEqual([...limits, { name: '3 days' }].map(limitTitle), ['5-hour limit', 'Weekly limit', 'Weekly limit, Opus', '3-day limit'])
+})
+
 test('what was typed and not sent is kept, and the Chats of a project lead back to the task or chat that was open', async (t) => {
   const { chatsOf, drafts, keepOpen, openIn } = await import('../web/src/lib/kept.ts')
   const kept = new Map()
@@ -5521,12 +5537,55 @@ test('the line of a chat says how many of its TODOs are done, and that something
   const task = (chat, status) => ({ chat, status, kind: 'task' })
   const tasks = [task('c', 'done'), task('c', 'active'), task('c', 'dismissed'), task('other', 'done')]
   const value = { state: { projects: [], standards: [], designs: [], tasks }, view: 'work', space: 'work', tag: '' }
-  const row = (id, current) => renderToStaticMarkup(createElement(StoreContext.Provider, { value },
-    createElement(ChatRow, { chat: { id, title: 'Shop', state: 'done', at: new Date().toISOString() }, short: true, current }))).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+  const row = (id) => renderToStaticMarkup(createElement(StoreContext.Provider, { value },
+    createElement(ChatRow, { chat: { id, title: 'Shop', state: 'done', at: new Date().toISOString() } }))).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
 
   assert.match(row('c'), /^Shop 1\/2 TODOs done \d\d:\d\d$/)
   assert.match(row('left'), /^Shop Draft \d\d:\d\d$/)
-  assert.match(row('left', true), /^Shop \d\d:\d\d$/, 'the open chat shows its box')
+})
+
+test('the menu keeps every project, leads back to the chat that was left and says how each chat is doing, and a project still lists its tasks and says Draft', async (t) => {
+  const kept = new Map([['orkovo-tag', 'web'], ['orkovo-open api', '{"chat":"left"}'], ['orkovo-draft new chat shop', 'half a sentence'], ['orkovo-draft typed', 'half']])
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => void kept.set(key, value), removeItem: (key) => void kept.delete(key) } })
+  t.after(() => (before ? Object.defineProperty(globalThis, 'localStorage', before) : delete globalThis.localStorage))
+  const { createServer } = await import('../web/node_modules/vite/dist/node/index.js')
+  const vite = await createServer({ root: path.join(import.meta.dirname, '../web'), appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] } })
+  t.after(() => vite.close())
+  const load = (file) => vite.ssrLoadModule(`/src/${file}.tsx`)
+  const { StoreContext } = await vite.ssrLoadModule('/src/lib/api.ts')
+  const { createElement } = (await import('../web/node_modules/react/index.js')).default
+  const { renderToStaticMarkup } = (await import('../web/node_modules/react-dom/server.node.js')).default
+
+  const project = (id, name, tags) => ({ id, name, path: `/made-up/${id}`, space: 'work', tags, factory: { steps: [], works: {} } })
+  const task = (id, projectId, title) => ({ id, projectId, title, kind: 'task', status: 'failed', runs: [], steps: [], step: '', updatedAt: new Date().toISOString() })
+  const side = { ready: true, provider: 'claude', ai: { claude: { signedIn: true, limits: [] }, openai: { signedIn: false }, google: { signedIn: false } } }
+  const state = { projects: [project('shop', 'Shop', ['web']), project('api', 'Payments', [])], standards: [], designs: [], tasks: [task('a', 'shop', 'Fix the basket'), task('b', 'api', 'Fix the refunds')], spaces: { work: side, personal: side } }
+  const { SidebarProvider } = await load('components/ui/sidebar')
+  const html = (element) => renderToStaticMarkup(createElement(StoreContext.Provider, { value: { state, view: 'work', space: 'work' } }, createElement(SidebarProvider, null, element)))
+  const words = (element) => html(element).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+
+  const { AppSidebar, Right } = await load('components/app-sidebar')
+  const menu = html(createElement(AppSidebar, { path: '/projects/shop', project: state.projects[0], onSwap() {}, onWidth() {} }))
+  // A tag saved before the filter went hides nothing. Another project leads back to its chat, the open one to its Overview.
+  assert.match(menu, /href="#\/projects\/api\/chat"[^]*?Payments/)
+  assert.match(menu, /href="#\/projects\/shop"[^]*?Shop/)
+
+  const line = (chat, todo, on = false) => words(createElement(Right, { line: { chat: { id: 'c', state: 'done', ...chat }, todo, at: new Date().toISOString() }, on }))
+  assert.equal(line({ state: 'ask' }), 'Answer')
+  assert.equal(line({ state: 'work' }), 'Working')
+  assert.equal(line({}, task('t', 'shop', 'Broken')), 'Problem')
+  assert.equal(line({ id: 'typed' }), 'Draft')
+  // The open chat shows its box, so its line keeps the time.
+  assert.match(line({ id: 'typed' }, undefined, true), /^\d\d:\d\d$/)
+
+  const { default: ChatsPage } = await load('pages/chats')
+  const all = words(createElement(ChatsPage, { id: 'of', projectId: 'api' }))
+  assert.match(all, /Fix the refunds/)
+  assert.doesNotMatch(all, /Fix the basket/)
+
+  const { ProjectOverview } = await load('components/project-overview')
+  assert.match(words(createElement(ProjectOverview, { project: state.projects[0] })), /New chat Draft/)
 })
 
 test('the menu has a line for each signed-in AI that tells its usage, with the limit it is closest to', async () => {

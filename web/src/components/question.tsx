@@ -68,7 +68,7 @@ const typed = new Map<string, string>()
 
 /** One question. A click on an answer sends it, and the work goes on.
     It is a pop-up, unless it is `compact`: for a list of several, with the answers side by side and `more` below them. */
-export function Question({ asked, compact, more, waiting = 0, onClose }: { asked: Asked; compact?: boolean; more?: ReactNode; /** How many wait behind this one. */ waiting?: number; onClose?: () => void }) {
+export function Question({ asked, compact, more, under, waiting = 0, onClose }: { asked: Asked; compact?: boolean; more?: ReactNode; /** Right under the words that are asked. */ under?: ReactNode; /** How many wait behind this one. */ waiting?: number; onClose?: () => void }) {
   const { key, name, kind, text, from, about, detail, change, options, many, plan } = asked
   const id = useId()
   const box = useRef<HTMLElement>(null)
@@ -154,7 +154,7 @@ export function Question({ asked, compact, more, waiting = 0, onClose }: { asked
         ref={box} role={compact ? undefined : 'dialog'} aria-labelledby={id} aria-describedby={described} data-question={compact ? undefined : ''} onKeyDown={onKeyDown}
         className={cn('flex flex-col', !compact && 'max-h-[max(13rem,min(72svh,calc(100svh_-_17rem)))] rounded-2xl border border-control bg-card')}
       >
-        <div className={cn('flex flex-col gap-2 px-4 pt-3', !compact && 'min-h-9 overflow-y-auto pb-0.5')}>
+        <div className={cn('flex flex-col gap-2', !compact && 'min-h-9 overflow-y-auto px-4 pt-3 pb-0.5')}>
           <div className="shrink-0">
             {(from || waiting > 0) && (
               <p className="flex gap-3 text-xs leading-5 font-medium text-muted-foreground">
@@ -162,7 +162,8 @@ export function Question({ asked, compact, more, waiting = 0, onClose }: { asked
                 {waiting > 0 && <span className="shrink-0">{plural(waiting, 'more question')} {waiting === 1 ? 'waits' : 'wait'}</span>}
               </p>
             )}
-            <h2 id={id} className="text-[15px] leading-6 font-semibold text-pretty wrap-anywhere">{text}</h2>
+            <h2 id={id} className={cn('text-pretty wrap-anywhere', compact ? 'text-sm font-medium' : 'text-[15px] leading-6 font-semibold')}>{text}</h2>
+            {under}
           </div>
           {change && <CodeBox file={change.file} lines={difference(change.before, change.after).map(({ text, kind }) => ({ text, kind }))} className="shrink-0 [&_[role=region]]:max-h-[24svh]" />}
           {detail && (command
@@ -171,23 +172,24 @@ export function Question({ asked, compact, more, waiting = 0, onClose }: { asked
           {about && <p id={`${id}-about`} className="shrink-0 text-[13px] leading-5 text-muted-foreground wrap-anywhere">{about}</p>}
         </div>
         {options.length > 0 && (
-          <div role="group" aria-label="Answers" className={cn('mt-2 flex', compact ? 'flex-wrap items-center gap-2 px-4' : 'max-h-[30svh] shrink-0 flex-col overflow-y-auto px-1.5 py-0.5')}>
+          <div role="group" aria-label="Answers" className={cn('mt-2 flex', compact ? 'flex-wrap items-center gap-2' : 'max-h-[30svh] shrink-0 flex-col overflow-y-auto px-1.5 py-0.5')}>
             {options.map((option, n) => (
               <button
                 key={option.label} type="button" data-row aria-keyshortcuts={n < 9 ? String(n + 1) : undefined} aria-pressed={many ? picked.includes(option.label) : undefined} aria-disabled={Boolean(busy)}
                 onFocus={() => setAt(n)} onClick={() => pick(n)}
-                className={cn('flex shrink-0 items-baseline gap-2.5 text-left text-sm font-medium outline-none wrap-anywhere hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-disabled:opacity-60', compact ? 'min-h-9 items-center rounded-lg border border-control px-3 py-1.5' : 'rounded-[10px] px-2.5 py-1.5', !compact && n === at && 'bg-muted')}
+                className={cn('flex shrink-0 items-baseline gap-2.5 text-left text-sm font-medium outline-none wrap-anywhere hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-disabled:opacity-60', compact ? 'min-h-7 items-center rounded-md border border-control px-2.5 py-1 text-[13px]' : 'rounded-[10px] px-2.5 py-1.5', !compact && n === at && 'bg-muted')}
               >
-                <span aria-hidden className="w-2.5 shrink-0 text-muted-foreground tabular-nums">{n + 1}</span>
+                {!compact && <span aria-hidden className="w-2.5 shrink-0 text-muted-foreground tabular-nums">{n + 1}</span>}
                 <span className="min-w-0">{option.label}{option.about && <span className="block text-[13px] leading-5 font-normal text-muted-foreground">{option.about}</span>}</span>
                 {many && picked.includes(option.label) && <CheckIcon aria-hidden className="ml-auto size-4 shrink-0 self-center" />}
                 {busy === option.label && <span className="ml-auto text-[13px] font-normal text-muted-foreground">Sending</span>}
               </button>
             ))}
+            {compact && <Quiet aria-expanded={writing} onClick={() => setWriting(!writing)}>Say something else</Quiet>}
           </div>
         )}
         {writing && (
-          <form className={cn('mt-1.5 flex shrink-0 gap-2', compact ? 'px-4' : 'px-2.5')} onSubmit={(event) => { event.preventDefault(); answer(ready) }}>
+          <form className={cn('mt-1.5 flex shrink-0 gap-2', !compact && 'px-2.5')} onSubmit={(event) => { event.preventDefault(); answer(ready) }}>
             <Input
               data-row autoFocus={compact && options.length > 0} aria-label={fieldHint(asked)} placeholder={fieldHint(asked)} value={own} autoComplete="off"
               onFocus={() => setAt(options.length)}
@@ -199,9 +201,8 @@ export function Question({ asked, compact, more, waiting = 0, onClose }: { asked
             {(many || own.trim()) && <Button type="submit" disabled={!ready || Boolean(busy)}>{many ? 'Send answer' : 'Answer'}</Button>}
           </form>
         )}
-        <div className="flex shrink-0 flex-wrap items-center gap-x-1 px-1.5 py-1">
+        <div className={cn('flex shrink-0 flex-wrap items-center gap-x-1', compact ? '-mx-2.5 [&:has(>span:only-child)]:hidden' : 'px-1.5 py-1')}>
           {!compact && onClose && <Quiet onClick={onClose}>Esc to close</Quiet>}
-          {compact && options.length > 0 && <Quiet aria-expanded={writing} onClick={() => setWriting(!writing)}>Something else</Quiet>}
           <span className="mr-auto" />
           {plan && <Quiet aria-haspopup="dialog" onClick={() => setReading(true)}><FileTextIcon />Read the plan</Quiet>}
           {more}

@@ -122,13 +122,13 @@ export function PlanBar({ project, tasks, value, onChange }: { project: Project;
 
 /** A task that waits: may it start? In the corner, so you can go on with what you do. */
 export function AskToStart({ path }: { path: string }) {
-  const { state, space, here, send, projectName } = useStore()
+  const { state, space, projects, send, projectName } = useStore()
   const dismiss = useDismiss()
   const [busy, setBusy] = useState('')
   // Each side asks about one task of its own. Either one counts when its project is in this view.
-  const task = [space, otherSide(space)].map((side) => state.tasks.find((item) => item.id === state.spaces[side].asking && item.status === 'upcoming')).find((item) => item && here.some((project) => project.id === item.projectId))
+  const task = [space, otherSide(space)].map((side) => state.tasks.find((item) => item.id === state.spaces[side].asking && item.status === 'upcoming')).find((item) => item && projects.some((project) => project.id === item.projectId))
   if (!task || busy === task.id || path.startsWith(`/tasks/${task.id}`)) return null
-  const asks = here.find((project) => project.id === task.projectId)!.space
+  const asks = projects.find((project) => project.id === task.projectId)!.space
   const answer = async (act: () => Promise<unknown>) => { setBusy(task.id); await act(); setBusy('') }
   return (
     <section aria-label="Can I start this task?" className="fixed right-4 bottom-4 z-40 flex w-[352px] flex-col gap-3 rounded-2xl border bg-popover p-4 text-popover-foreground shadow-lg">

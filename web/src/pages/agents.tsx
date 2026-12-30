@@ -32,7 +32,7 @@ function usedBy(id: string, factory: Factory, projects: Project[]) {
 }
 
 export default function AgentsPage() {
-  const { state, space, agents, here, send } = useStore()
+  const { state, space, agents, projects, send } = useStore()
   /** The one that is being changed, or 'new'. */
   const [open, setOpen] = useState('')
 
@@ -44,7 +44,7 @@ export default function AgentsPage() {
           {agents.length ? (
             <Rows>
               {agents.map((agent) => {
-                const used = usedBy(agent.id, state.spaces[space].factory, here)
+                const used = usedBy(agent.id, state.spaces[space].factory, projects)
                 const isOpen = open === agent.id
                 return (
                   <div key={agent.id}>

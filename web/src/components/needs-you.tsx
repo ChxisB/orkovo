@@ -15,12 +15,14 @@ const since = (task: Task) => questionsOf(task).map((run) => run.askedAt ?? '').
 /** One entry for each task, the one that waits longest first. */
 export function NeedsYou({ tasks }: { tasks: Task[] }) {
   return (
-    <section aria-label="Needs you" className="flex flex-col gap-2">
-      <SmallHead><span aria-hidden className="size-1.5 rounded-full bg-tone-amber" /><span className="text-tone-amber-fg">Needs you: {tasks.length}</span></SmallHead>
-      <ul className="flex flex-col gap-3">{[...tasks].sort((a, b) => since(a).localeCompare(since(b))).map((task) => <Entry key={task.id} task={task} />)}</ul>
+    <section aria-label="Needs you">
+      <SmallHead className="text-xs"><span aria-hidden className="size-1.5 rounded-full bg-tone-amber" />Needs you</SmallHead>
+      <ul>{[...tasks].sort((a, b) => since(a).localeCompare(since(b))).map((task) => <Entry key={task.id} task={task} />)}</ul>
     </section>
   )
 }
+
+const LINK = 'rounded outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50'
 
 function Entry({ task }: { task: Task }) {
   const { projectName, send } = useStore()
@@ -28,27 +30,39 @@ function Entry({ task }: { task: Task }) {
   const taskQuestion = useTaskQuestion()
   const questions = questionsOf(task).filter((run) => !isSnoozed(run))
   const failed = task.status === 'failed' ? task.runs.findLast((run) => run.error) : undefined
-  const steps = [...new Set((questions.length ? questions : failed ? [failed] : []).map((run) => where(task, run)))]
   const made = task.work && task.work !== 'code' ? 'files' : 'changes'
+  const open = { href: `#/tasks/${task.id}`, onClick: peek(task.id) }
+  const name = <a {...open} className={LINK}>{task.title}</a>
+  // A plan is read in the task before anyone agrees to it, so it takes one line here.
+  if (questions.length === 1 && questions[0].question!.kind === 'plan') {
+    return (
+      <li className="flex min-h-10 flex-wrap items-center gap-x-3 border-t py-1.5 text-sm">
+        <span className="min-w-0 truncate">{name}</span>
+        <span className="text-[13px] text-muted-foreground">{projectName(task.projectId)} · {made === 'changes' ? 'asks to start building' : 'asks you about its plan'}</span>
+        <Button asChild size="sm" variant="outline" className="ml-auto h-7 border-control"><a {...open}>Answer<span className="sr-only">: {task.title}</span></a></Button>
+      </li>
+    )
+  }
   return (
-    <li aria-labelledby={id} className="overflow-hidden rounded-2xl border border-control bg-card">
-      <div className="flex items-start gap-3 bg-muted/55 px-4 py-2.5">
-        <div className="min-w-0 flex-1">
-          <h3 id={id} className="text-sm leading-5 font-semibold wrap-anywhere"><a href={`#/tasks/${task.id}`} onClick={peek(task.id)} className="rounded outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">{task.title}</a></h3>
-          <p className="text-xs leading-5 text-muted-foreground wrap-anywhere">{[projectName(task.projectId), steps.length > 1 ? `${questions.length} questions` : steps[0]].filter(Boolean).join(' · ')}</p>
-        </div>
-        <span className="shrink-0 text-xs leading-5 text-muted-foreground">{ago(since(task))}</span>
-      </div>
-      {questions.map((run) => {
-        const asked = taskQuestion(task, run, steps.length > 1 ? where(task, run) : undefined)
+    <li aria-labelledby={id} className="border-t pt-3.5 pb-3">
+      {questions.map((run, at) => {
+        const asked = taskQuestion(task, run)
+        const step = questions.length > 1 && where(task, run)
         return (
-          <div key={asked.key} className="border-t">
-            <Question asked={asked} compact more={run.question!.kind === 'ship' && <a href={`#/tasks/${task.id}/${made}`} className="px-2.5 text-[13px] font-medium underline underline-offset-4">Look at the result first</a>} />
+          <div key={asked.key} className={at ? 'mt-3' : undefined}>
+            <Question
+              asked={asked} compact more={run.question!.kind === 'ship' && <a href={`#/tasks/${task.id}/${made}`} className="px-2.5 text-[13px] font-medium underline underline-offset-4">Look at the result first</a>}
+              under={<p id={at ? undefined : id} className="text-[13px] leading-5 text-muted-foreground wrap-anywhere">{projectName(task.projectId)} · {name}{step && ` · ${step}`} · {ago(since(task))}</p>}
+            />
           </div>
         )
       })}
       {!questions.length && (
-        <div className="flex flex-col gap-3 border-t px-5 py-4 text-sm">
+        <div className="flex flex-col gap-2 text-sm">
+          <div>
+            <h3 id={id} className="font-medium wrap-anywhere">{name}</h3>
+            <p className="text-[13px] leading-5 text-muted-foreground wrap-anywhere">{[projectName(task.projectId), failed && where(task, failed), ago(since(task))].filter(Boolean).join(' · ')}</p>
+          </div>
           <p className="max-h-40 overflow-y-auto text-tone-red-fg wrap-anywhere">{failed?.error || 'It went wrong.'}</p>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => send('POST', `/tasks/${task.id}/start`, {})}>Carry on</Button>

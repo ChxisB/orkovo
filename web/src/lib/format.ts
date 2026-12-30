@@ -22,6 +22,9 @@ export const aiName = (provider: Provider = 'claude') => AI[provider].name
 /** A limit with the AI that it is of, such as "Claude, this week". */
 export const limitName = (provider: Provider, limit: Limit) => `${aiName(provider)}, ${limit.name[0].toLowerCase() + limit.name.slice(1)}`
 
+/** A limit's name in the panel beside a chat, such as "5-hour limit" or "Weekly limit, Opus". */
+export const limitTitle = ({ name }: Limit) => name.replace(/^(\d+) (hour|day)s?/, '$1-$2 limit').replace(/^This week/, 'Weekly limit')
+
 /** For the menu: each signed-in AI that tells how much of its plan is used, with every limit and the one it is closest to. */
 export const planLines = (ai: Record<Provider, AiAccount>) =>
   // One that was signed out still has its old figures, so those are left out.
@@ -29,6 +32,10 @@ export const planLines = (ai: Record<Provider, AiAccount>) =>
     const limits = ai[id].limits!
     return { id, limits, most: limits.reduce((top, limit) => (limit.used > top.used ? limit : top)) }
   })
+
+/** A plan in the few words of the menu, such as "4% 5 hours · 2% week": its first two limits, and the closest one when that is another. */
+export const planWords = ({ limits, most }: { limits: Limit[]; most: Limit }) =>
+  [...new Set([...limits.slice(0, 2), most])].map((limit) => `${limit.used}% ${limit.name.replace(/^this /i, '')}`).join(' · ')
 
 export const WORK: Record<Work, { name: string; about: string; icon: LucideIcon }> = {
   code: { name: 'Code', about: 'App, website or API', icon: CodeXmlIcon },
@@ -318,6 +325,11 @@ export function inGroups(chats: Chat[] | undefined, tasks: Task[], searching = f
     return items.length ? [[name, items] as [string, Listed[]]] : []
   })
 }
+
+/** The lines under an open project in the menu: its chats, and its `tasks` that no chat made. What comes next and what was dismissed stay on the Chats page. */
+export const menuLines = (chats: Chat[], tasks: Task[], project: string) =>
+  inGroups(chats.filter((chat) => chat.projectId === project && !chat.task), tasks)
+    .flatMap(([group, items]) => (group === 'Up next' || group === 'No longer needed' ? [] : items))
 
 /** `worked` and `waited` hold what is finished; `since` and `askedAt` are when the part that still goes on began. */
 const going = (from: string | null | undefined, on: boolean) => (on && from ? Math.max(0, Date.now() - new Date(from).getTime()) : 0)

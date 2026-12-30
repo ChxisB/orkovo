@@ -15,15 +15,15 @@ import { AI, folderName, gigabytes, plural, SPACE } from '@/lib/format'
 
 /** In Combined: the folders on both sides, and the way to the settings of each side. */
 export function CombinedPage() {
-  const { here } = useStore()
+  const { projects } = useStore()
   return (
     <Page title="Combined settings" className="max-w-[760px]" about="Each folder on both sides takes its settings from one side, and Claude works on it with one of your two plans. Running work finishes on the plan it started with. Orkovo never changes plans by itself.">
-      {here.map((project) => (
+      {projects.map((project) => (
         <Section key={project.id} title={project.name} about={<span className="font-mono text-xs wrap-anywhere">{project.path}</span>} action={<Button asChild variant="ghost" size="sm"><a href={`#/projects/${project.id}/factory`}>Project settings<span className="sr-only"> of {project.name}</span></a></Button>}>
           <Rows><SharedSettings project={project} brief /></Rows>
         </Section>
       ))}
-      {!here.length && <Section aria-label="Folders on both sides"><Nothing>No folder is on both sides yet. <a className="underline underline-offset-4" href="#/add">Add one</a> as Both, or set a project to Both in its settings.</Nothing></Section>}
+      {!projects.length && <Section aria-label="Folders on both sides"><Nothing>No folder is on both sides yet. <a className="underline underline-offset-4" href="#/add">Add one</a> as Both, or set a project to Both in its settings.</Nothing></Section>}
       <Section title="Work and Personal settings" about="Everything else is set for one side at a time.">
         <Rows>
           {SIDES.map((side) => (

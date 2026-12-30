@@ -1,13 +1,13 @@
-// The sidebar beside a chat or a task, as OpenCode has it: what the work used, its MCP servers and its TODOs.
+// The panel beside a chat or a task: its TODOs, what the work used, and the MCP servers it has.
 import { useState, type ReactNode } from 'react'
-import { WorkflowIcon } from 'lucide-react'
-import { SmallHead, StateWord, Word } from '@/components/bits'
+import { CircleAlertIcon, CircleCheckIcon, CircleIcon, CircleXIcon, LoaderCircleIcon, WorkflowIcon } from 'lucide-react'
+import { Word } from '@/components/bits'
 import { FlowDialog } from '@/components/flow-dialog'
-import { Count, TodoDialog } from '@/components/todo'
+import { TodoDialog } from '@/components/todo'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { useRead, useStore, withSteps, type PlanPart, type Side } from '@/lib/api'
-import { aiName, dollars, limitName, short, statusNow, whole, type Tone } from '@/lib/format'
+import { useRead, useStore, withSteps, type PlanPart, type Side, type Task } from '@/lib/api'
+import { aiName, dollars, limitName, limitTitle, short, statusNow, whole, type Tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const SERVER: Record<string, [string, Tone]> = { connected: ['Connected', 'green'], 'needs-auth': ['Needs sign-in', 'amber'], failed: ['Failed', 'red'], used: ['Used', 'plain'], pending: ['Connecting', 'plain'], disabled: ['Turned off', 'plain'] }
@@ -16,6 +16,7 @@ const DOT: Record<Tone, string> = { plain: 'bg-ring', amber: 'bg-tone-amber', bl
 const known = (value: number | null, show: (value: number) => string) => (value === null ? 'Not known' : show(value))
 // A part of a plan, which is only worked out roughly.
 const about = (percent: number) => (percent === 0 ? 'none' : percent < 1 ? '<1%' : `about ${Math.round(percent)}%`)
+const SECTION = 'px-4 pt-3 pb-3.5'
 
 /** `at` is where its numbers are, read again when `stamp` changes. `changes`: where what the chat itself changed is. */
 export function ChatSide({ at, stamp, changes }: { at: string; stamp: string; changes?: string }) {
@@ -32,65 +33,45 @@ export function ChatSide({ at, stamp, changes }: { at: string; stamp: string; ch
   // Its part of them is read again when it used more, or the plan did.
   const { data: part } = useRead<PlanPart>(data?.provider === 'claude' && limits.length ? `${at}/plan` : '', [data?.cost, ...limits.map((limit) => limit.used)].join())
   const mine = at.startsWith('/tasks/') ? 'this task' : 'this chat'
-  const share = (percent?: number) => percent !== undefined && <span className="text-muted-foreground"> · {mine} {about(percent)}</span>
+  const share = (percent?: number) => percent !== undefined && `${mine[0].toUpperCase()}${mine.slice(1)} used ${about(percent)} of it.`
   if (!data) return error ? <p role="alert" className="px-4 py-3 text-[13px] text-muted-foreground">{error}</p> : <Spinner aria-label="Loading" className="mx-auto mt-6" />
 
   // The TODOs come from the store, so their ticks move by themselves.
   const todos = data.todos.flatMap((id) => { const task = state.tasks.find((item) => item.id === id); return task ? [withSteps(state, task)] : [] })
+  // Today's use is told in parts of the week, so it goes with that limit.
+  const week = limits.find((limit) => limit.name === 'This week') ?? limits[0]
 
   return (
-    <div className="flex flex-col gap-4 px-4 pb-6 text-[13px]">
-      <section aria-label="TODOs">
-        <SmallHead className="text-foreground">TODOs</SmallHead>
-        {!todos.length ? <p className="text-muted-foreground">Ask for work in the chat to get a TODO.</p> : (
-          <ul className="-mx-2 flex flex-col gap-1">
-            {todos.map((task) => {
-              // What is worked on, or waits for the person, stands out.
-              const tone = task.status === 'active' ? statusNow(task).tone : 'plain'
-              return (
-                <li key={task.id}>
-                  <button type="button" aria-haspopup="dialog" onClick={() => setTodo({ id: task.id, open: true })} className={cn('flex w-full flex-col gap-1 rounded-[10px] border border-transparent px-2 py-1.5 text-left outline-none hover:border-border focus-visible:ring-3 focus-visible:ring-ring/50', tone === 'blue' && 'border-tone-blue-line bg-tone-blue-bg hover:border-tone-blue', tone === 'amber' && 'border-tone-amber-line bg-tone-amber-bg hover:border-tone-amber')}>
-                    <span className="line-clamp-2 font-medium wrap-anywhere">{task.title}</span>
-                    <StateWord task={task} />
-                    <Count task={task} />
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        )}
+    <div className="flex flex-col divide-y pb-6 text-[13px]">
+      <section aria-label="TODOs" className={SECTION}>
+        <Head action={todos.length > 0 && <span className="text-xs text-muted-foreground tabular-nums">{todos.filter((task) => task.status === 'done').length} of {todos.length}<span className="sr-only"> done</span></span>}>TODOs</Head>
+        {!todos.length ? <p className="text-muted-foreground">Ask for work in the chat to get a TODO.</p> : <ul>{todos.map((task) => <TodoLine key={task.id} task={task} onOpen={() => setTodo({ id: task.id, open: true })} />)}</ul>}
       </section>
 
-      <section aria-label="Context">
-        <SmallHead className="text-foreground" action={<Button variant="outline" size="sm" aria-haspopup="dialog" onClick={() => setFlow(true)}><WorkflowIcon />Flow</Button>}>Context</SmallHead>
-        <dl className="flex flex-col gap-1">
-          <Line name="Lines changed">{data.added === null ? 'Not known' : <><span className="text-tone-green-fg">+{whole(data.added)}</span><span className="ml-2 text-tone-red-fg">−{whole(data.removed ?? 0)}</span></>}</Line>
-          <Line name="Cost">{known(data.cost, dollars)}</Line>
-          <Line name="Tokens read">{known(data.read, short)}</Line>
-          <Line name="Tokens written">{known(data.written, short)}</Line>
-          <Line name="In the chat now">{known(data.context, (tokens) => `${short(tokens)} tokens`)}</Line>
-          {limits.length ? (
-            <>
-              {limits.map((limit) => <Line key={limit.name} name={limitName(data.provider, limit)}>{limit.used}% used{share(part?.limits[limit.name])}</Line>)}
-              {part?.today && <Line name={`${aiName(data.provider)}, today`}>{about(part.today.all)} of the week{share(part.today.own)}</Line>}
-            </>
-          ) : <Line name={`${aiName(data.provider)} plan`}>Not known</Line>}
+      <section aria-label="Context" className={SECTION}>
+        <Head action={<Button variant="outline" size="sm" aria-haspopup="dialog" className="h-7 border-control px-2.5 text-[13px]" onClick={() => setFlow(true)}><WorkflowIcon />Flow</Button>}>Context</Head>
+        <dl>
+          <Line name="Changed">{data.added === null ? 'Not known' : <><span className="text-tone-green-fg">+{whole(data.added)}</span><span className="ml-2 text-tone-red-fg">−{whole(data.removed ?? 0)}</span></>}</Line>
+          <Line name="Cost" more={data.cost === null ? '' : 'An estimate: what the same tokens would cost at Anthropic’s API prices.'}>{known(data.cost, dollars)}</Line>
+          <Line name="Tokens in the chat" more={`${known(data.read, short)} tokens read and ${known(data.written, short)} written in all.`}>{known(data.context, short)}</Line>
+          {limits.length ? limits.map((limit) => (
+            <Line key={limit.name} name={limitTitle(limit)} more={[`${limitName(data.provider, limit)}.`, share(part?.limits[limit.name]), limit === week && part?.today && `Today: ${about(part.today.all)} of the week, ${mine} ${about(part.today.own)}.`].filter(Boolean).join(' ')}>{limit.used}% used</Line>
+          )) : <Line name={`${aiName(data.provider)} plan`}>Not known</Line>}
         </dl>
-        {data.cost !== null && <p className="mt-1.5 text-xs text-muted-foreground">The cost is an estimate: what the same tokens would cost at Anthropic’s API prices.</p>}
         {Boolean(data.unpriced) && <p className="mt-1.5 text-xs text-muted-foreground">{short(data.unpriced!)} tokens were for a model without a known price, and are not in the cost.</p>}
       </section>
 
-      <section aria-label="MCP servers">
-        <SmallHead className="text-foreground">MCP</SmallHead>
-        {!data.servers?.length ? <p className="text-muted-foreground">{data.servers ? 'None used so far.' : 'Quick chats start without MCP servers.'}</p> : (
+      {!!data.servers?.length && (
+        <section aria-label="MCP in use" className={SECTION}>
+          <Head>MCP in use</Head>
           <ul className="flex flex-col gap-1.5">
             {data.servers.map(({ name, status }) => {
               const [word, tone] = SERVER[status] ?? [status, 'plain']
               return <li key={name} className="flex items-center gap-2"><span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', DOT[tone])} /><span className="min-w-0 flex-1 truncate" title={name}>{name}</span><Word tone={tone}>{word}</Word></li>
             })}
           </ul>
-        )}
-      </section>
+        </section>
+      )}
 
       <TodoDialog task={todos.find((task) => task.id === todo.id)} open={todo.open} onOpenChange={(open) => setTodo((now) => ({ ...now, open }))} />
       <FlowDialog open={flow} onOpenChange={setFlow} tasks={todos} own={changes} stamp={stamp} />
@@ -98,4 +79,36 @@ export function ChatSide({ at, stamp, changes }: { at: string; stamp: string; ch
   )
 }
 
-const Line = ({ name, children }: { name: string; children: ReactNode }) => <div className="flex items-baseline justify-between gap-3"><dt className="text-muted-foreground">{name}</dt><dd className="min-w-0 text-right tabular-nums">{children}</dd></div>
+const Head = ({ children, action }: { children: ReactNode; action?: ReactNode }) => <div className="mb-1.5 flex min-h-7 items-center justify-between gap-3"><h2 className="text-xs font-medium text-muted-foreground">{children}</h2>{action}</div>
+
+/** One TODO: how it is doing, its name and how many of its mini tasks are done. Press to see its plan. */
+function TodoLine({ task, onOpen }: { task: Task; onOpen: () => void }) {
+  const { send } = useStore()
+  const { label, tone } = statusNow(task)
+  const list = task.checklist ?? []
+  const done = task.status === 'done'
+  const Icon = done ? CircleCheckIcon : tone === 'blue' ? LoaderCircleIcon : tone === 'amber' ? CircleAlertIcon : tone === 'red' ? CircleXIcon : CircleIcon
+  return (
+    <li className="flex items-start gap-2">
+      <button type="button" aria-haspopup="dialog" onClick={onOpen} className="flex min-w-0 flex-1 gap-2.5 rounded-md py-1.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50">
+        <Icon aria-hidden className={cn('mt-0.5 size-4 shrink-0', done ? 'text-tone-green' : tone === 'blue' ? 'text-tone-blue motion-safe:animate-spin' : tone === 'amber' ? 'text-tone-amber' : tone === 'red' ? 'text-tone-red' : 'text-muted-foreground')} />
+        <span className="min-w-0 flex-1">
+          <span className={cn('line-clamp-2 wrap-anywhere', done && 'text-muted-foreground line-through', tone === 'blue' && 'font-medium')}>{task.title}</span>
+          <span className="block text-xs text-muted-foreground tabular-nums">
+            {tone === 'plain' || done ? label : <span className={cn('font-medium', tone === 'blue' ? 'text-tone-blue-fg' : tone === 'amber' ? 'text-tone-amber-fg' : tone === 'red' ? 'text-tone-red-fg' : 'text-tone-green-fg')}>{label}</span>}
+            {!done && list.length > 0 && <> · {list.filter((item) => item.state === 'done').length} of {list.length}<span className="sr-only"> done</span></>}
+          </span>
+        </span>
+      </button>
+      {task.status === 'upcoming' && <Button variant="outline" size="sm" className="mt-1.5 h-7 border-control px-2.5 text-[13px]" aria-label={`Start: ${task.title}`} onClick={() => send('POST', `/tasks/${task.id}/start`, {})}>Start</Button>}
+    </li>
+  )
+}
+
+/** `more` shows when the line is pointed at, and is read out with it. */
+const Line = ({ name, more, children }: { name: string; more?: string; children: ReactNode }) => (
+  <div className="flex items-baseline justify-between gap-4 py-[3px]" title={more || undefined}>
+    <dt className="text-muted-foreground">{name}</dt>
+    <dd className="min-w-0 text-right tabular-nums">{children}{more && <span className="sr-only">. {more}</span>}</dd>
+  </div>
+)

@@ -13,7 +13,7 @@ import { PART } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /** How many of the mini tasks are done, with a thin bar. Nothing for a task without any. */
-export function Count({ task }: { task: Task }) {
+function Count({ task }: { task: Task }) {
   const list = task.checklist ?? []
   if (!list.length) return null
   const done = list.filter((item) => item.state === 'done').length
