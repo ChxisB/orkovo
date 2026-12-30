@@ -17,7 +17,11 @@ import { cn } from '@/lib/utils'
 
 // shortcut: attached files are kept only while the page is open, use IndexedDB when they must survive a restart
 /** The files that wait in each box. */
-export const attached = new Map<string, File[]>()
+const attached = new Map<string, File[]>()
+/** Whether the box with this id holds words or files that were not sent. */
+export const holds = (id: string) => Boolean(drafts.get(id) || attached.get(id)?.length)
+/** Says so, on what leads to the box. */
+export const Unsent = ({ id }: { id: string }) => holds(id) && <span className="text-xs font-normal text-muted-foreground">Draft</span>
 /** Normal answers straight away and changes nothing. The Factory plans, asks, builds and checks. Test tries the app and changes nothing. */
 export type Mode = 'normal' | 'factory' | 'test'
 /** `auto` says that the wording picked the Factory, and `stay` that the person picked Normal by hand. */

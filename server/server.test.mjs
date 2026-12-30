@@ -5505,6 +5505,30 @@ test('a task made from a chat is a TODO of it: the line of the chat speaks for i
   assert.deepEqual(lines(inGroups([], [task('lost', 'failed', 'removed chat')])), { 'Needs you': ['lost'] }, 'no work is lost with its chat')
 })
 
+test('the line of a chat says how many of its TODOs are done, and that something was not sent', async (t) => {
+  const kept = new Map([['orkovo-draft left', 'half a sentence']])
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => void kept.set(key, value), removeItem: (key) => void kept.delete(key) } })
+  t.after(() => (before ? Object.defineProperty(globalThis, 'localStorage', before) : delete globalThis.localStorage))
+  // Loaded by vite, as above, with the React of web.
+  const { createServer } = await import('../web/node_modules/vite/dist/node/index.js')
+  const vite = await createServer({ root: path.join(import.meta.dirname, '../web'), appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] } })
+  t.after(() => vite.close())
+  const { ChatRow } = await vite.ssrLoadModule('/src/components/chat.tsx')
+  const { StoreContext } = await vite.ssrLoadModule('/src/lib/api.ts')
+  const { createElement } = (await import('../web/node_modules/react/index.js')).default
+  const { renderToStaticMarkup } = (await import('../web/node_modules/react-dom/server.node.js')).default
+  const task = (chat, status) => ({ chat, status, kind: 'task' })
+  const tasks = [task('c', 'done'), task('c', 'active'), task('c', 'dismissed'), task('other', 'done')]
+  const value = { state: { projects: [], standards: [], designs: [], tasks }, view: 'work', space: 'work', tag: '' }
+  const row = (id, current) => renderToStaticMarkup(createElement(StoreContext.Provider, { value },
+    createElement(ChatRow, { chat: { id, title: 'Shop', state: 'done', at: new Date().toISOString() }, short: true, current }))).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+
+  assert.match(row('c'), /^Shop 1\/2 TODOs done \d\d:\d\d$/)
+  assert.match(row('left'), /^Shop Draft \d\d:\d\d$/)
+  assert.match(row('left', true), /^Shop \d\d:\d\d$/, 'the open chat shows its box')
+})
+
 test('the menu has a line for each signed-in AI that tells its usage, with the limit it is closest to', async () => {
   const { planLines } = await import('../web/src/lib/format.ts')
   const limit = (name, used) => ({ name, used, resets: null })

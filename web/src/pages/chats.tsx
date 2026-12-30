@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { PlusIcon, SearchIcon } from 'lucide-react'
 import { ChatStart, Conversation, useChats } from '@/components/chat'
-import { attached, QuietTrigger } from '@/components/message-box'
+import { holds, QuietTrigger, Unsent } from '@/components/message-box'
 import { Bar, Page } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/
 import { Spinner } from '@/components/ui/spinner'
 import { WorkList } from '@/components/work-list'
 import { useStore, type Chat } from '@/lib/api'
-import { drafts, keepOpen, save } from '@/lib/kept'
+import { keepOpen, save } from '@/lib/kept'
 
 export default function ChatsPage({ id = '', projectId }: { id?: string; projectId?: string }) {
   const { view, setChatProject } = useStore()
@@ -41,7 +41,7 @@ function List({ chats }: { chats?: Chat[] }) {
   return (
     <Page
       title="Chats" className="max-w-[720px]"
-      actions={<Button asChild size="sm" variant="outline"><a href="#/chats/new"><PlusIcon />New chat</a></Button>}
+      actions={<Button asChild size="sm" variant="outline"><a href="#/chats/new"><PlusIcon />New chat<Unsent id={`new chat ${view}`} /></a></Button>}
     >
       <div className="relative"><SearchIcon aria-hidden className="absolute top-3 left-3.5 size-4 text-muted-foreground" /><Input type="search" aria-label="Search chats and tasks" placeholder="Search chats, tasks and projects" value={search} onChange={(event) => setSearch(event.target.value)} className="h-10 rounded-xl pl-10" /></div>
       {!chats && <Spinner aria-label="Loading" className="mx-auto mt-4 size-5" />}
@@ -58,7 +58,7 @@ function NewChat({ wanted }: { wanted?: string }) {
   /** The project on screen, also from before you left. */
   const [last, setLast] = useState(() => localStorage.getItem(projectKey) ?? '')
   // Words or files that wait stay with it. Looked up each time, as they can be typed just before a newer chat arrives.
-  const held = drafts.get(draft) || attached.get(draft)?.length ? last : ''
+  const held = holds(draft) ? last : ''
   const project = [chosen, held, wanted, projects[0]?.id].map((id) => here.find((item) => item.id === id)).find(Boolean)
   const shown = project?.id
   if (shown && shown !== last) setLast(shown)
