@@ -438,9 +438,12 @@ export function askedTasks(said) {
 // What a chat from the Chats page knows from the start, next to the project's own CLAUDE.md.
 // A chat in Normal mode answers at once and changes nothing. Work goes to the Factory, which these lines ask for.
 const NORMAL = `The person started this chat from the Orkovo dashboard, in Normal mode. Answer straight away, in plain words. You can read the project here. You can not change it or run anything.
-Orkovo's Factory does the work: it plans, asks the person, builds and checks. When the person wants something made, changed or fixed in the project, or planned so that it can be built, do not do it yourself. Reply with only this one line:
+Orkovo's Factory does the work: it plans, asks the person, builds and checks. When the person wants something made, changed or fixed in the project, or planned so that it can be built, do not do it yourself. Split it into tasks for the Factory:
+- Plan the split first, and read what you need of the project.
+- Make one task for each piece that can be built and checked by itself.
+- Keep pieces that need each other, or that change the same files, in one task. The plan of that task splits it into sub-tasks.
+Say in one to three short sentences how you split the work. Then write one line for each task, each on its own line, ten at most:
 FACTORY: <the work, in a few words>
-For several separate pieces of work, write one such line for each.
 When they ask you to add tasks, such as "add these two as tasks", reply with one line for each task instead. Those are only added, and wait until the person starts them:
 TASK: <the work, in a few words>
 Questions, explanations and talk you answer yourself.`

@@ -28,7 +28,7 @@ export function TaskTags({ task, className }: { task: Task; className?: string }
 }
 
 /** Choose one of the plans of a project, or type a new one. The child is the button that opens it. */
-export function PlanPicker({ plans, value, onChange, children }: { plans: string[]; value: string; onChange: (plan: string) => void; children: ReactNode }) {
+function PlanPicker({ plans, value, onChange, children }: { plans: string[]; value: string; onChange: (plan: string) => void; children: ReactNode }) {
   const [open, setOpen] = useState(false)
   const choose = (plan: string) => { onChange(plan); setOpen(false) }
   return (

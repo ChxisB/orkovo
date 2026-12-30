@@ -99,7 +99,7 @@ export function AppSidebar({ path, onSwap, width, onWidth }: { path: string; onS
           <button type="button" onClick={openFind} className="flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-[9px] border bg-background pr-1.5 pl-2.5 text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
             <SearchIcon aria-hidden className="size-3.5" />Search<kbd className="ml-auto rounded-md bg-muted px-1.5 py-0.5 font-sans text-xs">{keys('K')}</kbd>
           </button>
-          <Button asChild variant="ghost" size="icon-sm" title="New task" className="rounded-[9px] text-muted-foreground"><a href="#/"><SquarePenIcon /><span className="sr-only">New task</span></a></Button>
+          <Button asChild variant="ghost" size="icon-sm" title="New chat" className="rounded-[9px] text-muted-foreground"><a href="#/chats/new"><SquarePenIcon /><span className="sr-only">New chat</span></a></Button>
         </div>
       </SidebarHeader>
 

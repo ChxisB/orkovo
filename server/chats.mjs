@@ -5,6 +5,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { HOME, WAITING, accountEnv, claudeAccounts, claudeDir, file, holds } from './home.mjs'
 import { joinsChats } from './hooks.mjs'
+import { listArtifacts } from './artifacts.mjs'
 import { numbersOf, partsOf } from './activity.mjs'
 import { CHOICE, REPLY, fences, forOthers, providerOf, relatedTo, shareAfter, shareBefore } from './factory.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
@@ -202,7 +203,13 @@ function withTasks(item, normal, handed) {
     ...tasks.flatMap(({ title, start }, at) => {
       if (!normal && !made[at]) return []
       const task = made[at] && getTask(made[at].task)
-      const waits = task?.status === 'upcoming' ? { starts: true } : task?.steps.some((step) => step.kind === 'plan') && { plans: true }
+      // The line only promises an OK when the plan will wait: the task says so, or the settings of its project do.
+      const asks = () => {
+        const config = getConfig()
+        const project = config.projects.find(({ id }) => id === task.projectId)
+        return task.approve || Boolean(project && factoryFor(config, project).approvePlan)
+      }
+      const waits = task?.status === 'upcoming' ? { starts: true } : task?.steps.some((step) => step.kind === 'plan') && { plans: asks() }
       return { kind: 'factory', at: item.at, text: title, ...(!start && { later: true }), ...(task && { taskId: task.id, ...waits }) }
     }),
   ]
@@ -640,9 +647,16 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
 
   function steer(id, own, message) {
     remember(id, message)
+    own.byHand = false // only the first message is Factory chosen by hand
     if (!own.say(message.whole ?? message.text)) own.late.push(message.whole ?? message.text) // Claude is closing: this starts it again
   }
 
+  // `asked` is what was chosen for work that is not a task yet, so an answer to the chat's question keeps it. Work that
+  // went to the Factory (`stands`) keeps its kind; else a later message whose words name one counts.
+  function askedOf(id, body) {
+    const { asked = {} } = load('chats', {})[id] ?? {}
+    return { ...asked, work: asked.stands ? asked.work ?? body.work : body.work ?? asked.work }
+  }
   // Claude Code names its MCP servers at the start of each answer. They are only saved when that changed.
   const keepServers = (id, servers) => JSON.stringify(load('chats', {})[id]?.servers) !== JSON.stringify(servers) && know(id, { servers })
   function notesFor(config, project, related, normal) {
@@ -666,16 +680,18 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       })
     const details = [fresh > 1 && `This is one of ${fresh} tasks from a chat. Do only what the title of this task names.`, message?.text, said.length && `The chat this came from:\n\n${said.join('\n\n').slice(-40_000)}`].filter(Boolean).join('\n\n')
     const paths = [...new Set([...(load('chats', {})[id]?.paths ?? []), ...(message?.paths ?? [])])]
+    // An artifact that the text links to goes along with each task.
+    const artifacts = fresh ? listArtifacts().items.filter((item) => details.includes(item.url)).map(({ slug, title, url }) => ({ slug, title, url })) : []
     const made = []
     try {
       for (const { title, start } of wanted) {
         // One that was named before is not made again. It is noted once more, so this line of the chat shows it too.
-        if (!known.has(title)) known.set(title, factory.add({ projectId: project.id, title, work, details: withFiles(details, paths).whole, start }, { approve }).id)
+        if (!known.has(title)) known.set(title, factory.add({ projectId: project.id, title, work, details: withFiles(details, paths).whole, artifacts, start }, { approve }).id)
         made.push({ title, task: known.get(title), at: Date.now() })
       }
     } finally {
-      // Also the ones made before one could not be.
-      if (made.length) know(id, { handed: [...handed, ...made] })
+      // Also the ones made before one could not be. What comes after them is chosen anew.
+      if (made.length) know(id, { handed: [...handed, ...made], asked: undefined })
     }
     return made
   }
@@ -687,7 +703,8 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     const wanted = askedTasks(said).tasks.filter(({ start }) => !start || (own.mode === 'normal' && !own.stay))
     if (!wanted.length) return
     try {
-      makeTasks(id, wanted, { work: own.work, approve: true, known: own.made })
+      // Factory chosen by hand leaves the OK on a plan to the project. Work that the chat starts by itself waits for one.
+      makeTasks(id, wanted, { work: own.work, approve: !own.byHand, known: own.made })
     } catch (error) {
       console.error(new Date().toISOString(), 'A chat could not be handed to the Factory:', error.message)
     }
@@ -699,7 +716,7 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
   // Whether another program wrote in the chat since the last answer here.
   const wentOn = ({ target, size }, since) => Boolean(target) && pageRows(target, pageStart(target, size), size).some((row) => Date.parse(row.at) > since + 1000)
 
-  function launch(id, { provider = 'claude', thread, project: given, cwd, title, prompt, resume, mode, stay, work }) {
+  function launch(id, { provider = 'claude', thread, project: given, cwd, title, prompt, resume, mode, stay, byHand, work }) {
     if (!cwd || !fs.existsSync(cwd)) throw new Error('The folder this chat worked in is gone, so it cannot go on.')
     const config = getConfig()
     // As it is now: whose plan does the work can have changed since, while an earlier answer was made.
@@ -717,7 +734,7 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     fs.mkdirSync(FILES_DIR, { recursive: true, mode: 0o700 })
     const normal = mode === 'normal'
     const brief = notesFor(config, project, related, normal)
-    const own = { running: true, provider, project, cwd, account, side, title, mode, stay, work, at: Date.now(), text: '', question: null, late: [], made: new Map() }
+    const own = { running: true, provider, project, cwd, account, side, title, mode, stay, byHand, work, at: Date.now(), text: '', question: null, late: [], made: new Map() }
     here.set(id, own)
     // The other side gets the chat too, unless a newer answer in it is under way.
     const share = () => claudes && here.get(id) === own && shareAfter(project.id, id, cwd, account)
@@ -774,7 +791,7 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       share()
       changed()
       if (!own.late.length || own.stopped) return
-      launch(id, { provider, thread, project, cwd, title, prompt: own.late.join('\n\n'), resume: id, mode, stay: own.stay, work: own.work })
+      launch(id, { provider, thread, project, cwd, title, prompt: own.late.join('\n\n'), resume: id, mode, stay: own.stay, byHand: own.byHand, work: own.work })
     })
   }
 
@@ -870,8 +887,9 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       const title = firstLine(message.text, 60)
       const provider = PROVIDERS.includes(body.provider) ? body.provider : getConfig().spaces[project.space].provider
       const mode = body.mode === 'normal' ? 'normal' : undefined
-      launch(id, { provider, project, cwd: project.path, title, prompt: message.whole, mode, stay: body.stay === true, work: body.work })
-      know(id, { title, ...(provider !== 'claude' && { provider }), ...(mode && { mode, paths: message.paths }) })
+      launch(id, { provider, project, cwd: project.path, title, prompt: message.whole, mode, stay: body.stay === true, byHand: body.byHand === true, work: body.work })
+      const asked = { work: body.work, byHand: body.byHand === true, stands: body.byHand === true || body.auto === true }
+      know(id, { title, ...(provider !== 'claude' && { provider }), ...(mode && { mode, paths: message.paths, asked }) })
       remember(id, message)
       return { id }
     },
@@ -884,8 +902,9 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       const question = own?.running ? own.question && shownQuestion(own) : run?.question && { id: askedId(run) }
       if (body.question && body.question !== question?.id) throw new Error('That question has already been answered.')
       const message = body.lost ? lostOf(id) : messageFrom(body)
-      const how = { stay: body.stay === true, work: body.work }
-      if (mode === 'normal' && message.paths.length) know(id, { paths: [...(load('chats', {})[id]?.paths ?? []), ...message.paths] })
+      const asked = askedOf(id, body)
+      const how = { stay: body.stay === true, byHand: asked.byHand === true, work: asked.work }
+      if (mode === 'normal') know(id, { asked, paths: [...(load('chats', {})[id]?.paths ?? []), ...message.paths] })
       // A Claude that waits is of no use once the chat went on somewhere else, or the project uses another account.
       const kept = Boolean(own?.warm) && !away && own.account === accountFor(getConfig(), project, provider) && !wentOn(chat.inner, own.turned)
       if (own?.warm && !kept) drop(own)
@@ -917,7 +936,7 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
         // Two programs in one chat would mix up its history. So a chat that is open somewhere else, without message.mjs, goes on in a copy.
         if (away) next = randomUUID()
         launch(next, { provider, thread, project, cwd, title: chat.title, prompt: message.whole, resume: id, mode, ...how })
-        know(next, { title: chat.title, ...(mode && { mode }), ...(away && { copyOf: away.where, at: Date.now() }) })
+        know(next, { title: chat.title, ...(mode && { mode, asked }), ...(away && { copyOf: away.where, at: Date.now() }) })
         remember(next, message)
       }
       if (body.lost) engine.forget(id)
@@ -948,9 +967,10 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       const message = String(body.text ?? '').trim() || body.files?.length ? messageFrom(body) : undefined
       const title = message ? firstLine(message.text, 80) : String(body.title ?? '').trim()
       if (!title) throw new Error('Say what you want done.')
-      // Unless the person chose the Factory by hand, the plan waits for their OK.
+      // Unless the person chose the Factory by hand, now or for work that is not a task yet, the plan waits for their OK.
       // `later`: only add it, as the answer asked.
-      const [made] = makeTasks(id, [{ title, start: body.later !== true }], { work: body.work, message, approve: !message || body.auto === true })
+      const asked = askedOf(id, body)
+      const [made] = makeTasks(id, [{ title, start: body.later !== true }], { work: asked.work, message, approve: !asked.byHand && (!message || body.auto === true) })
       return { id: made.task, projectId: project.id }
     },
     /** Lets go of every Claude that waits for a next message, as after a sign-in or a change of settings. */

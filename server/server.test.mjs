@@ -2652,6 +2652,87 @@ test('a Normal chat answers quickly and changes nothing, and hands work to the F
   await first.end()
 })
 
+test('a chat started on the Factory by hand splits work into tasks, and only its first message goes without an OK', async () => {
+  const { chats, calls, dir, look } = setupChats()
+  const artifact = { slug: 'chat-mock-up', title: 'Mock-up', url: 'https://claude.ai/artifact/chat-mock-up' }
+  remember([{ ...artifact, mine: true }])
+  const asked = `fix the total and add a dark mode, as in ${artifact.url}`
+  const { id } = chats.start({ project: 'p', text: asked, mode: 'normal', byHand: true })
+  const answer = 'I split it in two.\nFACTORY: fix the total\nFACTORY: add a dark mode'
+  saveChat(dir, id, [me(asked), claude(answer, 1)])
+  calls[0].onTurn(answer)
+  const made = store.listTasks()
+  assert.deepEqual(made.map((task) => [task.title, task.status, task.approve]).sort(), [['add a dark mode', 'active', undefined], ['fix the total', 'active', undefined]])
+  assert.deepEqual(made.map((task) => task.artifacts), [[artifact], [artifact]])
+  // The chat only promises an OK for the plan when there will be one.
+  const promised = () => look(id).items.filter((item) => item.kind === 'factory').map((item) => item.plans)
+  assert.deepEqual(promised(), [true, true])
+  const config = store.getConfig()
+  config.projects[0].overrides.approvePlan = false
+  store.saveConfig(config)
+  assert.deepEqual(promised(), [false, false])
+  // The same Claude takes the next message.
+  chats.send(id, { text: 'and a sign-up page' })
+  calls[0].onTurn('FACTORY: add a sign-up page')
+  assert.equal(store.listTasks().find((task) => task.title === 'add a sign-up page').approve, true)
+  await calls[0].end()
+  // Also one that is sent while the first answer is still being written.
+  const other = chats.start({ project: 'p', text: 'fix the logo', mode: 'normal', byHand: true }).id
+  const call = calls.at(-1)
+  chats.send(other, { text: 'and the footer' })
+  call.says('FACTORY: fix the footer')
+  assert.equal(store.listTasks().find((task) => task.title === 'fix the footer').approve, true)
+  await call.end()
+  remember([{ ...artifact, deleted: true }])
+})
+
+test('the answer to a question of a chat keeps what was chosen for the work', async () => {
+  const { chats, calls, dir } = setupChats()
+  const made = (title) => store.listTasks().find((task) => task.title === title)
+  const picked = () => chats.start({ project: 'p', text: 'the two sign-in services', mode: 'normal', byHand: true, work: 'research' }).id
+  // The words of an answer can name another kind of work. The pick stands.
+  const id = picked()
+  calls[0].onTurn('Which two?')
+  chats.send(id, { text: 'the ones on the login page', work: 'code' })
+  calls[0].onTurn('FACTORY: compare the sign-in services')
+  assert.deepEqual([made('compare the sign-in services').work, made('compare the sign-in services').approve], ['research', undefined])
+  await calls[0].end()
+  // An answer that the page takes for work goes to the Factory by itself, and keeps them too.
+  const other = picked()
+  saveChat(dir, other, [me('the two sign-in services'), claude('Which two?', 1)])
+  chats.toFactory(other, { text: 'add both of them', work: 'code', auto: true })
+  assert.deepEqual([made('add both of them').work, made('add both of them').approve], ['research', undefined])
+  // Work that only its wording sent to the Factory keeps its kind too, and still waits for an OK.
+  const worded = chats.start({ project: 'p', text: 'research the sign-in services', mode: 'normal', auto: true, work: 'research' }).id
+  calls.at(-1).onTurn('Which two?')
+  chats.send(worded, { text: 'the ones on the login page', work: 'code' })
+  calls.at(-1).onTurn('FACTORY: compare the login page services')
+  assert.deepEqual([made('compare the login page services').work, made('compare the login page services').approve], ['research', true])
+  await calls.at(-1).end()
+  // Claude stopped before it read the message, and it is sent again, without a kind of work.
+  const lost = picked()
+  await calls.at(-1).fail('The limit is reached.')
+  mock.timers.enable({ apis: ['Date'], now: Date.now() + 5000 })
+  try {
+    assert.equal(chats.page({ open: lost }).chat.waiting[0].lost, true)
+    chats.send(lost, { lost: true })
+  } finally {
+    mock.timers.reset()
+  }
+  calls.at(-1).says('FACTORY: compare them again')
+  assert.deepEqual([made('compare them again').work, made('compare them again').approve], ['research', undefined])
+  await calls.at(-1).end()
+  // A question in Normal chose nothing: a later message that names a kind of work counts, and one that does not keeps it.
+  const asked = chats.start({ project: 'p', text: 'what is on the login page?', mode: 'normal', work: 'code' }).id
+  calls.at(-1).onTurn('A form. What next?')
+  chats.send(asked, { text: 'research the others', work: 'research' })
+  calls.at(-1).onTurn('Which ones?')
+  chats.send(asked, { text: 'the cheap ones' })
+  calls.at(-1).onTurn('FACTORY: find cheap ones')
+  assert.deepEqual([made('find cheap ones').work, made('find cheap ones').approve], ['research', true])
+  await calls.at(-1).end()
+})
+
 test('someone who stays in Normal is offered the Factory, and can send a message there', async () => {
   const { chats, calls, dir, look } = setupChats()
   const { id } = chats.start({ project: 'p', text: 'fix the total', mode: 'normal', stay: true })

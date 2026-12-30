@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ListChecksIcon, PlusIcon, SearchIcon } from 'lucide-react'
+import { PlusIcon, SearchIcon } from 'lucide-react'
 import { ChatStart, Conversation, useChats } from '@/components/chat'
 import { attached, QuietTrigger } from '@/components/message-box'
 import { Bar, Page } from '@/components/page'
@@ -41,7 +41,7 @@ function List({ chats }: { chats?: Chat[] }) {
   return (
     <Page
       title="Chats" className="max-w-[720px]"
-      actions={<><Button asChild size="sm" variant="ghost"><a href="#/tasks/new"><ListChecksIcon />New task</a></Button><Button asChild size="sm" variant="outline"><a href="#/chats/new"><PlusIcon />New chat</a></Button></>}
+      actions={<Button asChild size="sm" variant="outline"><a href="#/chats/new"><PlusIcon />New chat</a></Button>}
     >
       <div className="relative"><SearchIcon aria-hidden className="absolute top-3 left-3.5 size-4 text-muted-foreground" /><Input type="search" aria-label="Search chats and tasks" placeholder="Search chats, tasks and projects" value={search} onChange={(event) => setSearch(event.target.value)} className="h-10 rounded-xl pl-10" /></div>
       {!chats && <Spinner aria-label="Loading" className="mx-auto mt-4 size-5" />}
