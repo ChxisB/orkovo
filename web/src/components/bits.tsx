@@ -129,12 +129,12 @@ export function Stepper({ value, min, max, label, onChange }: { value: number; m
   )
 }
 /** How many agents work at once: a number of its own, or else the one of its plan or project, which is then shown. */
-export function AgentsAtOnce({ value, follows, from, onChange }: { value?: number; follows: number; from: 'plan' | 'project'; /** null: follow the plan or project again. */ onChange: (value: number | null) => void }) {
+export function AgentsAtOnce({ value, follows, from, unset = `Same as the ${from}`, onChange }: { value?: number; follows: number; from: 'plan' | 'project'; unset?: string; /** null: follow the plan or project again. */ onChange: (value: number | null) => void }) {
   return (
     <span className="flex flex-wrap items-center gap-2">
       <Stepper label="Agents at once" value={value ?? follows} min={1} max={20} onChange={onChange} />
       {value === undefined
-        ? <span className="text-[13px] font-normal text-muted-foreground">Same as the {from}</span>
+        ? <span className="text-[13px] font-normal text-muted-foreground">{unset}</span>
         : <Quiet type="button" onClick={() => onChange(null)}><Undo2Icon />Use the {from} setting ({follows})</Quiet>}
     </span>
   )

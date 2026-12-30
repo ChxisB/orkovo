@@ -114,7 +114,7 @@ export function statusOf(task: Task): Status {
   if (task.heldBy) return 'held'
   if (busyRuns(task).length) return 'working'
   if (limitOf(task)) return 'limit'
-  // It could go on, but as many as may work on this project do so already.
+  // It could go on, but as many as may work on this plan do so already.
   return task.runs.some((run) => run.status === 'queued' && run.step === task.step && run.round === task.round) ? 'held' : 'working'
 }
 /** Not started, waiting for the person, or busy: everything that belongs in the list on the left. */

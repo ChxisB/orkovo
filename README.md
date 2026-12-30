@@ -215,8 +215,8 @@ came from. In research, every source is opened again to see if it really says so
 
 | Setting | Starts as | What it does |
 | --- | --- | --- |
-| Agents at once | 1 | The most that may work on one project together, from 1 to 20. With more, work is done sooner and your plan is used up faster. A [plan or a task](#how-many-work-at-once) can have its own number |
-| Worktrees | Off | Gives each task its own copy of the code, so tasks can run side by side |
+| Agents at once | 1 | The most that may work on one task together, from 1 to 20. With more, work is done sooner and your plan is used up faster. A [plan or a task](#how-many-work-at-once) can have its own number |
+| Worktrees | Off | Gives every task its own copy of the code. When off, a task [only gets one](#how-many-work-at-once) if another task is working in the folder |
 | Wait for my OK after the plan | On | Nothing is built until you agree with the plan |
 | Permissions | Only ask at Ship | Or ask before risky commands, or before every change |
 
@@ -234,12 +234,26 @@ side by side. You choose how many, from 1 to 20. The closest number counts:
 | --- | --- |
 | **The task**: when you write it, or under **Details** in its menu, also while it works | That task alone |
 | **The plan**: beside the plan, on the Overview of a project | All tasks of that [plan](#plans) together |
-| **The project**: in its settings | Everything that works in that project |
-| **The side**: in **Settings**, **Factory** | Every project of Work or Personal that has no number of its own |
+| **The project**: in its settings | Each task in that project |
+| **The side**: in **Settings**, **Factory** | Each task in every project of Work or Personal that has no number of its own |
 
 A task or a plan with its own number uses that one, also when it is higher than
 the project's. The planner is told the number of a task or a plan, so it splits
 the work to match when it can.
+
+Tasks do not wait for each other, so several chats can have work going at the
+same time. This uses up your AI plan faster. To limit a group of tasks together,
+put them in a [plan](#plans) and give it a number.
+
+With worktrees off, a second code task gets its own copy of the code when
+another task is working in the folder. That copy is on its own branch and starts
+from the last commit: changes that are not committed, and files Git ignores, are
+not in it. A task still waits for the other one when:
+
+- the folder does not use Git, or is not in the last commit (there is none yet,
+  or Git ignores the folder, or it is new),
+- the work is not code, such as a document, or
+- its own changes are already in the folder.
 
 ## Agents
 
@@ -1007,9 +1021,10 @@ flowchart LR
   With [two accounts](#work-and-personal), each side counts towards its own.
 - **Your data.** Settings, tasks and history are in `~/.orkovo`, in an SQLite
   database named `orkovo.db`.
-- **Worktrees.** When they are on, the copies the AI works in are in
-  `~/.orkovo/worktrees`. Do not remove that folder while a task is unfinished:
-  changes that are not committed yet would be lost.
+- **Worktrees.** When they are on, or two tasks would work in the same folder,
+  the copies the AI works in are in `~/.orkovo/worktrees`. Do not remove that
+  folder while a task is unfinished: changes that are not committed yet would be
+  lost.
 - **Local only.** The server listens on `127.0.0.1` and only answers with the
   key that the app gives its own window.
 - **Look only is a rule, not a lock.** The AI is told not to change a related
