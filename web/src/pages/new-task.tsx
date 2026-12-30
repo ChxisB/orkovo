@@ -10,7 +10,7 @@ import { loopTarget } from '@/components/step-flow'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { artifactsOf, go, stepsOf, useStore, type Task, type Work } from '@/lib/api'
+import { artifactsOf, go, payerOf, stepsOf, useStore, type Task, type Work } from '@/lib/api'
 import { guessWork, planAgentsOf, plural, SPACE, titleOf, WORK, WORKS } from '@/lib/format'
 import { drafts } from '@/lib/kept'
 import { cn } from '@/lib/utils'
@@ -20,8 +20,8 @@ const NEXT: Record<string, string> = { plan: 'Writes a plan', build: 'Makes chan
 const flip = (list: string[], id: string) => (list.includes(id) ? list.filter((item) => item !== id) : [...list, id])
 
 export default function NewTaskPage({ projectId, artifact }: { projectId?: string; artifact?: string }) {
-  const { state, here, projects, send, space } = useStore()
-  const [text, setText] = useState(() => drafts.get(`home ${space}`))
+  const { state, here, projects, send, view } = useStore()
+  const [text, setText] = useState(() => drafts.get(`home ${view}`))
   const [picked, setWork] = useState<Work>()
   const work = picked ?? guessWork(text) ?? 'code'
   const [chosen, setChosen] = useState(projectId && projectId !== '-' ? projectId : '')
@@ -37,7 +37,7 @@ export default function NewTaskPage({ projectId, artifact }: { projectId?: strin
 
   const related = state.projects.filter((other) => project.links[other.id] && project.links[other.id].level !== 'none')
   const mine = artifactsOf(state, project)
-  const { claudeAi } = state.spaces[project.space]
+  const { claudeAi } = state.spaces[payerOf(project)]
   const steps = stepsOf(project.factory, work)
   const own = work === 'code' ? project.overrides : project.overrides.works?.[work]
   const loops = steps.filter((step) => loopTarget(steps, step))
@@ -53,7 +53,7 @@ export default function NewTaskPage({ projectId, artifact }: { projectId?: strin
     })
     setBusy(false)
     if (!task) return
-    drafts.delete(`home ${space}`)
+    drafts.delete(`home ${view}`)
     if (!start) toast.success('Added to Up next.')
     go(start ? `/tasks/${task.id}` : '/chats')
   }

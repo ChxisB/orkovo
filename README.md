@@ -65,7 +65,7 @@ a part and do it later.
 | Can I set up agents of my own? | Yes, if you want to. [Each has its own knowledge and skills](#agents), and it works without them too |
 | Can I choose how many work at once? | Yes. For each [side, project, plan or task](#how-many-work-at-once) |
 | Can I watch it try out the work? | Yes. The [live view](#live-view) shows the website, app, API or document while it is checked, and you can take over |
-| Can I keep work and my own projects apart? | Yes. [Work and Personal each have their own](#work-and-personal) accounts and settings, and share none |
+| Can I keep work and my own projects apart? | Yes. [Work and Personal each have their own](#work-and-personal) accounts and settings. Only a folder that you put [on both sides](#one-folder-on-both-sides) is shared |
 | Can I just ask something? | Yes. [Press Tab for Normal](#normal-factory-and-test) |
 | Can it test my app like a person would? | Yes. [Press Tab for Test](#normal-factory-and-test), say what to try, and it shows what it found |
 | Can I see a change before it is built? | Yes. A [flow map](#flow-maps) shows how it works now and how it will work |
@@ -189,7 +189,8 @@ These are the steps for code you start with:
 - **Rounds have a limit.** A step checks the work in up to 3 rounds, or any
   number from 2 to 9. After that the task stops and asks you.
 - **Work and Personal each have a factory.** A project follows the one of
-  [its side](#work-and-personal), until you change a step for that project.
+  [its side](#work-and-personal), or of **Settings from** for a folder on both
+  sides, until you change a step for that project.
 
 ### Kinds of work
 
@@ -454,23 +455,26 @@ window it starts closed.
 
 | Part | What you see |
 | --- | --- |
-| **Context** | The lines added and removed, the cost, the tokens read and written, and how many tokens the chat holds now |
-| **Plan used** | How much of your plan's limits is used, for 5 hours and for this week, what was used today, and how much of each was this chat |
-| **MCP** | The MCP servers it has, and whether each is connected |
+| **Context** | The lines added and removed, the cost, the tokens read and written, how many tokens the chat holds now, how much of your plan is used for 5 hours, this week and today, and how much of each was this chat |
+| **MCP** | The MCP servers that the chat used, and those you set up yourself, each with whether it is connected |
 | **TODOs** | The tasks of this chat, each with how many of its sub-tasks are done |
 
 - **The cost is an estimate**, not a bill: what the same tokens would cost at
   Anthropic's API prices.
-- **The bars count your whole plan.** The part of this chat is an estimate:
+- **The plan lines count your whole plan.** The part of this chat is an estimate:
   Claude does not say it, so Orkovo works it out from what all the chats of that
   account on this computer cost in the same time. It is too high if you also used
   Claude on another computer or on claude.ai.
+- **When a limit starts again** is in the main menu, when you press the plan line
+  there.
 - **There is no limit for a day.** **Today** says how much of this week's limit
   was used since midnight, also as an estimate. It shows for Claude only, like
   the part of this chat.
 - **What is not known says so.** OpenAI and Google do not keep tokens or a cost,
   and Google keeps no changes either.
 - **A Normal chat** of Claude starts without MCP servers.
+- **Connectors of claude.ai and servers of plugins** show once the chat uses
+  them.
 
 In a chat, the TODOs are the tasks that were made from it, and the numbers count
 their work too. What a TODO asks pops up in the chat. On a task, they are the task
@@ -616,7 +620,9 @@ another AI while it works** choose who it can ask.
 - **At most 3 questions** each time the step is done. The AI that is asked cannot
   ask anyone else.
 - **Work and Personal stay apart.** A step only asks an AI that is signed in on
-  its own side.
+  its own side. For a [folder on both sides](#one-folder-on-both-sides), Claude is
+  that of the plan in use, and OpenAI and Google are those of the side in
+  **Settings from**.
 - **No answer is no problem.** If the other plan has run out, the task says so and
   the step carries on.
 
@@ -630,6 +636,11 @@ Google does not tell Orkovo.
 When a plan runs out during a task, the task waits and says until when. It then
 carries on by itself from the step it was in, as long as Orkovo runs. Steps with
 another AI go on. A chat does not carry on by itself.
+
+A [folder on both sides](#one-folder-on-both-sides) has two Claude plans, and the
+menu shows both. When the one in use runs out, the task says which, and **Carry on
+with Personal** (or **Work**) lets it go on with the other. That changes the plan
+in use for the whole folder. Orkovo never changes it by itself.
 
 ### Good to know
 
@@ -645,13 +656,13 @@ another AI go on. A chat does not carry on by itself.
 
 ## Work and Personal
 
-Every project is on one of two sides, **Work** or **Personal**. You are always in
-one of them and switch with the menu at the top left. Home, the Dashboard, Chats
-and the list of projects then show only that side. If something on the other
-side needs you, the menu says so.
+Every project is on one of two sides, **Work** or **Personal**, or on
+[both](#one-folder-on-both-sides). You switch with the menu at the top left. Home,
+the Dashboard, Chats and the list of projects then show only that side. If
+something that is not in view needs you, the menu says so.
 
-Nothing is shared between the two. Each side has its own factory, limits,
-[agents](#agents),
+The two sides share nothing but the folders that you put on both. Each side has
+its own factory, limits, [agents](#agents),
 [AI accounts](#claude-openai-and-google), claude.ai connection, Obsidian vault,
 Jira, standards and design systems.
 
@@ -664,14 +675,43 @@ keep it. If the page chooses it by itself, sign out on that website in your
 browser first. Accounts are told apart by their email address, so one email with
 two plans counts as one account.
 
-- **Move a project** to the other side with **Work or Personal** in its settings (the
-  cog on its Overview). Its notes folder, design system and Jira link stay behind.
+- **Move a project** to the other side with **Work, Personal or Both** in its
+  settings (the cog on its Overview). Its notes folder, design system and Jira link
+  stay behind.
 - **Projects do not see across.** A project starts with no access to one on the
   other side, also when they have the same tag.
 - **Chats follow the project.** A chat that began with another account goes on as
-  a copy, with the account of its project's side.
+  a copy, with the account of its project's side, or of the plan in use.
 - **This computer** has what counts for both: starting when you log in, writing in
   chats of other programs, and cleaning up storage.
+
+### One folder on both sides
+
+A folder can be on Work and on Personal at once, so that you can use both Claude
+plans for it. It is one project, with one list of tasks. Choose **Both** when you
+add it, press **Use on both sides** on the **Add a project** page for a project
+that is on the other side, or choose **Both** in the project's settings.
+
+The menu at the top left then also has **Combined**, which shows only the folders
+that are on both. They show in Work and in Personal too. Such a folder has two
+more choices, in its settings and under **Settings** in Combined:
+
+- **Settings from** says whose steps, agents, limits, standards, design system, Obsidian
+  vault and Jira count for it, and whose OpenAI and Google accounts. It is
+  **Work** or **Personal**, never a mix.
+- **Claude plan in use** says which plan does Claude's work, and whether claude.ai
+  is used. You change it, Orkovo never does. Running work finishes on the plan it
+  started with. A chat of such a folder shows whose plan it last worked with.
+
+**Both Claude accounts can get what is in this folder's chats.** Claude keeps
+chats, and what it remembers about a folder, with the account. For a folder on
+both sides, Orkovo copies them to the other account, so that it can carry on
+where the first one stopped. It deletes none of them, and keeps the newest of
+each. Choosing one side again stops the copying, and what was copied already
+stays in both accounts.
+
+Nothing else is shared. Every other project, and each side's accounts and
+settings, stay as they were.
 
 <details>
 <summary><b>Using the second account in VS Code or a terminal</b></summary>

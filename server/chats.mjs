@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { HOME, WAITING, accountEnv, claudeAccounts, claudeDir, file, holds } from './home.mjs'
 import { joinsChats } from './hooks.mjs'
 import { numbersOf, partsOf } from './activity.mjs'
-import { CHOICE, REPLY, fences, forOthers, providerOf, relatedTo } from './factory.mjs'
+import { CHOICE, REPLY, fences, forOthers, providerOf, relatedTo, shareAfter, shareBefore } from './factory.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
 import { CHATS, chatFile } from './accounts.mjs'
 import { alwaysOf, permissionOf } from './asks.mjs'
@@ -14,13 +14,15 @@ import { notesFolder } from './machine.mjs'
 import { bringChat, sessionsFolder } from './project.mjs'
 import { COMMENTS, TASK_STEP, askedTasks, chatNotes } from './prompts.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
-import { NAMES, PROVIDERS, accountOf, factoryFor, getConfig, getTask, listTasks, load, newId, readLog, save, savedChanges } from './store.mjs'
+import { NAMES, PROVIDERS, accountFor, accountOf, factoryFor, getConfig, getTask, know, listTasks, load, newId, payerOf, readLog, savedChanges, sidesOf } from './store.mjs'
 import { FILES, STOPPED, aboutChat, addedFrom, addedPicture, addedPictures, allPictures, firstLine, firstWords, helperChanges, itemsOf, outputOf, pageRows, pageStart, pictureAt, readBytes, rowsSince } from './transcript.mjs'
 
 const TREES = path.join(HOME, 'worktrees')
 const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}$/
 const PROGRAMS = { 'claude-vscode': 'VS Code', 'claude-desktop': 'the Claude app' }
 const STATES = { busy: 'work', shell: 'work', idle: 'open', waiting: 'ask' }
+// Where Claude Code says a server comes from, when the person or their project set it up. The rest come with plugins and claude.ai.
+const OWN_SERVERS = ['user', 'local', 'project']
 // What a chat in Normal mode runs with, so that an answer comes at once. It can read the project, and change nothing.
 const QUICK = { claude: { model: 'sonnet', effort: 'low', tools: 'Read,Grep,Glob', quick: true }, openai: { effort: 'low' }, google: { effort: 'low' } }
 // How long Claude stays for the next message of such a chat.
@@ -231,14 +233,20 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
 
     const add = (id, project, cwd, account, target, stat, seen) => {
       // It came along to another account. The one that Claude wrote to last is the real one.
-      if (stat && chats.get(id)?.at > new Date(stat.mtimeMs).toISOString()) return
+      const before = chats.get(id)?.at
+      const written = stat && new Date(stat.mtimeMs).toISOString()
+      if (stat && before > written) return
       const { task, run } = runs.get(id) ?? {}
       const own = here.get(id)
       const away = own?.running ? null : open.get(id)
       const busy = run && ['running', 'waiting'].includes(run.status)
       const provider = own?.provider ?? (task ? providerOf(task, run.step) : mine[id]?.provider ?? 'claude')
-      // What is open somewhere else with an account that this side does not use is never written into.
-      const foreign = Boolean(away) && account !== accountOf(config, project.space)
+      // What is open somewhere else with an account that this project does not use is never written into.
+      const foreign = Boolean(away) && !sidesOf(project).some((one) => accountOf(config, one) === account)
+      // For a folder on both sides: whose account it last worked with, which is that of the newest file. A copy has the
+      // time of what it was copied from, so with two of those, what was noted then counts.
+      const wrote = provider === 'claude' && stat && before !== written && sidesOf(project).find((one) => accountOf(config, one) === account)
+      const side = project.both && ((own?.running && own.side) || wrote || mine[id]?.side || (provider === 'claude' ? payerOf(project) : project.space))
       const title = task ? [task.title, run.title].filter((part, at, both) => part && both.indexOf(part) === at).join(': ') : seen?.title || mine[id]?.title || seen?.first
       if (!title || (!task && title.startsWith(TASK_STEP.slice(0, 40)))) return // empty, or a step of a task that was removed
       if (target) saved.set(id, target)
@@ -246,7 +254,8 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
         id, title, projectId: project.id, project: project.name,
         where: own?.running || task || (mine[id] && !away) ? 'Orkovo' : away?.where ?? PROGRAMS[seen?.program] ?? 'Terminal',
         state: own?.running ? (own.question ? 'ask' : 'work') : busy ? (run.question ? 'ask' : 'work') : away?.state ?? 'done',
-        at: new Date(stat?.mtimeMs ?? own.at).toISOString(),
+        at: written ?? new Date(own.at).toISOString(),
+        ...(side && { side }),
         ...(away?.synced && !foreign && { synced: true }),
         ...(foreign && { foreign: true }),
         ...(provider !== 'claude' && { provider }),
@@ -275,7 +284,10 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
         add(name.slice(0, -6), project, project.path, undefined, target, stat, about(target, stat))
       }
     // Just started, or it never came to a start: nothing is saved yet.
-    for (const [id, own] of here) if (!chats.has(id) && projects.some((project) => project.id === own.project.id)) add(id, own.project, own.cwd, own.account)
+    for (const [id, own] of here) {
+      const project = projects.find((item) => item.id === own.project.id)
+      if (project && !chats.has(id)) add(id, project, own.cwd, own.account)
+    }
     return chats
   }
 
@@ -484,6 +496,9 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     }
     know(known)
     for (const name of used) if (!servers.has(name)) servers.set(name, { name, status: 'used' })
+    // Only what was used, and what the person set up. One that was still connecting at the start had connected by the time it was used.
+    const shown = [...servers].flatMap(([key, { name, status, source }]) =>
+      used.has(key) || OWN_SERVERS.includes(source) ? [{ name, status: used.has(key) && status === 'pending' ? 'used' : status }] : [])
 
     const tokens = others && !sum.answers ? null : sum
     const code = blind && !lines ? null : sum
@@ -493,7 +508,7 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       context: main?.provider === 'claude' && main.target ? (await numbersOf([main.target])).context : null,
       provider, account,
       // A Normal chat of Claude starts without any.
-      servers: quick && !servers.size ? null : [...servers.values()],
+      servers: quick && !shown.length ? null : shown,
       todos: [...new Set([...listed, ...tasks].map((task) => task.id))],
     }
   }
@@ -527,12 +542,13 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
   }
 
   function chatWork(id) {
-    const { task, inner } = must(id)
+    const { task, side, inner } = must(id)
     const { provider, target, project, mode, handed = [], taskId } = inner
     const runs = taskId ? getTask(taskId)?.runs.filter((run) => (run.chat ?? run.sessionId) === id) ?? [] : []
     return {
       tasks: tasksNamed(handed.map((item) => item.task)), listed: tasksNamed(taskId ? [taskId] : []), own: { provider, target, task: Boolean(task) },
-      provider, account: inner.account ?? accountOf(getConfig(), project.space, provider),
+      // A folder on both sides keeps a copy of the chat in both accounts, so it is that of the side that last worked with it.
+      provider, account: side ? accountOf(getConfig(), side, provider) : inner.account ?? accountOf(getConfig(), project.space, provider),
       known: [...runs.flatMap((run) => run.servers ?? []), ...(load('chats', {})[id]?.servers ?? [])],
       quick: mode === 'normal' && provider === 'claude',
     }
@@ -540,14 +556,14 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
   function taskWork(taskId) {
     const task = taskAt(taskId)
     const config = getConfig()
-    const space = config.projects.find((item) => item.id === task.projectId)?.space
+    const project = config.projects.find((item) => item.id === task.projectId)
     // The chat of the run that started last is the one that says how full it is.
     const started = task.runs.filter((run) => run.startedAt).sort((a, b) => a.startedAt.localeCompare(b.startedAt))
     const run = started.findLast((item) => runFile(task, item)) ?? started.at(-1)
-    const provider = run ? providerOf(task, run.step) : task.steps.length ? providerOf(task, task.step) : config.spaces[space]?.provider ?? 'claude'
+    const provider = run ? providerOf(task, run.step) : task.steps.length ? providerOf(task, task.step) : config.spaces[project?.space]?.provider ?? 'claude'
     return {
       tasks: tasksNamed([task.id, ...(task.comments ?? []).flatMap((item) => item.tasks ?? []).map((one) => one.id)]),
-      main: run && { provider, target: runFile(task, run) }, provider, account: accountOf(config, space, provider),
+      main: run && { provider, target: runFile(task, run) }, provider, account: accountFor(config, project, provider),
     }
   }
 
@@ -627,7 +643,6 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     if (!own.say(message.whole ?? message.text)) own.late.push(message.whole ?? message.text) // Claude is closing: this starts it again
   }
 
-  const know = (id, more) => save('chats', { ...load('chats', {}), [id]: { ...load('chats', {})[id], ...more } })
   // Claude Code names its MCP servers at the start of each answer. They are only saved when that changed.
   const keepServers = (id, servers) => JSON.stringify(load('chats', {})[id]?.servers) !== JSON.stringify(servers) && know(id, { servers })
   function notesFor(config, project, related, normal) {
@@ -684,20 +699,28 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
   // Whether another program wrote in the chat since the last answer here.
   const wentOn = ({ target, size }, since) => Boolean(target) && pageRows(target, pageStart(target, size), size).some((row) => Date.parse(row.at) > since + 1000)
 
-  function launch(id, { provider = 'claude', thread, project, cwd, title, prompt, resume, mode, stay, work }) {
+  function launch(id, { provider = 'claude', thread, project: given, cwd, title, prompt, resume, mode, stay, work }) {
     if (!cwd || !fs.existsSync(cwd)) throw new Error('The folder this chat worked in is gone, so it cannot go on.')
     const config = getConfig()
-    // Always the account of the project's side, also for a chat that began with another one.
-    const account = accountOf(config, project.space, provider)
+    // As it is now: whose plan does the work can have changed since, while an earlier answer was made.
+    const project = config.projects.find((item) => item.id === given.id) ?? given
+    // Always the account of the project's side, also for a chat that began with another one. A folder on both sides has
+    // that of the side whose plan does the work.
+    const account = accountFor(config, project, provider)
     const claudes = provider === 'claude'
     if (resume && claudes) bringChat(resume, cwd, account)
+    if (claudes) shareBefore(project, cwd, account)
+    const side = project.both ? (claudes ? payerOf(project) : project.space) : undefined
+    if (side) know(id, { side })
     const related = relatedTo(config, project)
     const notes = notesFolder(config.spaces[project.space].obsidian, project)
     fs.mkdirSync(FILES_DIR, { recursive: true, mode: 0o700 })
     const normal = mode === 'normal'
     const brief = notesFor(config, project, related, normal)
-    const own = { running: true, provider, project, cwd, account, title, mode, stay, work, at: Date.now(), text: '', question: null, late: [], made: new Map() }
+    const own = { running: true, provider, project, cwd, account, side, title, mode, stay, work, at: Date.now(), text: '', question: null, late: [], made: new Map() }
     here.set(id, own)
+    // The other side gets the chat too, unless a newer answer in it is under way.
+    const share = () => claudes && here.get(id) === own && shareAfter(project.id, id, cwd, account)
     changed()
     let asking = Promise.resolve() // one question at a time, even when Claude asks for several things at once
     const { done, say, stop, interrupt, pid } = runAI({
@@ -711,12 +734,13 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
         keep: STAYS,
         onTurn: () => {
           Object.assign(own, { running: false, warm: true, turned: Date.now() })
+          share()
           changed()
         },
       }),
       deny: fences(config, project, related),
       addDirs: [FILES_DIR, ...related.map((item) => item.path), ...(notes ? [notes] : [])],
-      env: { ...(!normal && config.spaces[project.space].claudeAi && CLAUDE_AI), ...accountEnv(account) },
+      env: { ...(!normal && config.spaces[payerOf(project)].claudeAi && CLAUDE_AI), ...accountEnv(account) },
       // Words mean that it is at work, also when it just looked done.
       onText: (text) => {
         Object.assign(own, { text, ...(own.warm && { warm: false, running: true }) })
@@ -747,6 +771,7 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     }).finally(() => {
       ours.delete(pid)
       Object.assign(own, { running: false, warm: false, question: null, summingUp: false })
+      share()
       changed()
       if (!own.late.length || own.stopped) return
       launch(id, { provider, thread, project, cwd, title, prompt: own.late.join('\n\n'), resume: id, mode, stay: own.stay, work: own.work })
@@ -861,8 +886,8 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       const message = body.lost ? lostOf(id) : messageFrom(body)
       const how = { stay: body.stay === true, work: body.work }
       if (mode === 'normal' && message.paths.length) know(id, { paths: [...(load('chats', {})[id]?.paths ?? []), ...message.paths] })
-      // A Claude that waits is of no use once the chat went on somewhere else, or the project's side uses another account.
-      const kept = Boolean(own?.warm) && !away && own.account === accountOf(getConfig(), project.space, provider) && !wentOn(chat.inner, own.turned)
+      // A Claude that waits is of no use once the chat went on somewhere else, or the project uses another account.
+      const kept = Boolean(own?.warm) && !away && own.account === accountFor(getConfig(), project, provider) && !wentOn(chat.inner, own.turned)
       if (own?.warm && !kept) drop(own)
       let next = id
       if (own?.running) {
