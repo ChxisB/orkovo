@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils'
 const says = ({ repeat, days, time, at }: Pick<Schedule, 'repeat' | 'days' | 'time' | 'at'>) => (repeat ? `${repeats(days!)}, ${time}` : `Once, ${when(at)}`)
 
 export default function SchedulesPage() {
-  const { state, view, space, tag, projects, projectName, send } = useStore()
+  const { state, view, space, projects, projectName, send } = useStore()
   const [adding, setAdding] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const ids = new Set(projects.map((project) => project.id))
@@ -44,7 +44,7 @@ export default function SchedulesPage() {
               </Row>
             ))}
           </Rows>
-        ) : <Nothing>{!state.schedules.length ? 'No schedules yet. Press New schedule to make one.' : view === 'both' && !tag ? 'No schedules for your folders on both sides.' : `No schedules for your ${tag || view} projects.`}</Nothing>}
+        ) : <Nothing>{!state.schedules.length ? 'No schedules yet. Press New schedule to make one.' : view === 'both' ? 'No schedules for your folders on both sides.' : `No schedules for your ${view} projects.`}</Nothing>}
       </Section>
       <Section
         title="From claude.ai"

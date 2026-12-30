@@ -1,5 +1,7 @@
-// What an AI said and did, one thing below the other, the way Claude Code shows it in VS Code. The chat and the task use this.
+// What an AI said and did, one thing below the other. What it did takes one line, which opens to the change or the output.
+// The chat and the task use this.
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { BotIcon, ChevronRightIcon, EyeIcon, FilePenIcon, FileTextIcon, GlobeIcon, SearchIcon, TerminalIcon, WrenchIcon, type LucideIcon } from 'lucide-react'
 import { Added, CodeBox } from '@/components/code'
 import { Markdown } from '@/components/markdown'
 import { Links, Pictures } from '@/components/viewer'
@@ -9,20 +11,19 @@ import { cn } from '@/lib/utils'
 
 export type AiItem = Extract<ChatItem, { kind: 'claude' | 'note' | 'step' }>
 
-// The line down the left goes from the dot of one thing to the dot of the next. So it stops where something else comes.
-const LINE = 'relative min-w-0 pl-[18px] before:absolute before:top-2.5 before:-bottom-6 before:left-[3.5px] before:hidden before:w-px before:bg-border has-[+[data-said]]:before:block'
-
 /** One thing that was said or done. */
 export const Said = memo(function Said({ item, name, writing }: { item: AiItem; name: string; /** It is being written at this moment, so it is not read out yet. */ writing?: boolean }) {
   return (
-    <div data-said aria-live={writing ? 'off' : undefined} className={LINE}>
-      <span aria-hidden className={cn('absolute left-0 size-2 rounded-full', item.kind === 'claude' ? 'top-2' : 'top-1.5', item.kind !== 'step' ? 'bg-ring' : item.unfinished ? 'border border-muted-foreground bg-background' : item.failed ? 'bg-tone-red' : 'bg-tone-green')} />
+    // What it did one after the other stands close together.
+    <div data-step={item.kind === 'step' ? '' : undefined} aria-live={writing ? 'off' : undefined} className="min-w-0 [[data-step]+&[data-step]]:-mt-2">
       {item.kind === 'claude' ? <><span className="sr-only">{name}: </span><Markdown text={item.text} /></>
         : item.kind === 'note' ? <p className={cn('text-[13px] leading-5 wrap-anywhere', item.bad ? 'text-tone-red-fg' : 'text-muted-foreground')}>{item.text}</p>
         : <Step step={item} />}
     </div>
   )
 })
+
+const DID: Record<ChatStep['did'], LucideIcon> = { read: FileTextIcon, change: FilePenIcon, run: TerminalIcon, find: SearchIcon, web: GlobeIcon, help: BotIcon, look: EyeIcon, other: WrenchIcon }
 
 function Step({ step: { did, text, failed, unfinished, command, output, more, change, pictures, links } }: { step: ChatStep }) {
   // A command that failed did run, so its line does not say by itself that it failed.
@@ -33,14 +34,20 @@ function Step({ step: { did, text, failed, unfinished, command, output, more, ch
   const [link] = links?.length === 1 ? links : []
   const named = link && namedIn(text, link)
   const cut = more ? <p className="text-muted-foreground">{plural(more, 'more line')} not shown</p> : null
-  return (
-    <div className="flex flex-col gap-1.5 text-[13px] leading-5">
-      <p className={cn('wrap-anywhere', failed ? 'text-tone-red-fg' : 'text-muted-foreground')}>
+  const Icon = DID[did] ?? WrenchIcon
+  const line = (
+    <>
+      <Icon aria-hidden className={cn('mt-[3px] size-3.5 shrink-0', failed ? 'text-tone-red-fg' : 'text-muted-foreground')} />
+      <span className={cn('min-w-0 wrap-anywhere', failed ? 'text-tone-red-fg' : 'text-muted-foreground')}>
         <Words text={text} named={named} link={link} quiet={failed || unfinished} />
         {unfinished && <span className="font-medium"> · not finished</span>}
         {unsaid && <span className="font-medium"> · failed</span>}
         {change && <span className="ml-2 inline-block"><Added added={change.added} removed={change.removed} /></span>}
-      </p>
+      </span>
+    </>
+  )
+  const detail = (change || ran || output) && (
+    <div className="flex flex-col gap-1.5">
       {change && <CodeBox inline file={change.file} lines={change.lines} cut={change.cut} />}
       {(ran || output) && (
         <div className="divide-y overflow-hidden rounded-xl border bg-muted/55 font-mono text-xs leading-5">
@@ -49,6 +56,22 @@ function Step({ step: { did, text, failed, unfinished, command, output, more, ch
           {output && <Clip label="Output" text={output} end={failed} above={failed && cut} below={!failed && cut} className="text-muted-foreground" />}
         </div>
       )}
+    </div>
+  )
+  // A link in the line can't be inside what opens and closes it.
+  const folds = detail && !named
+  return (
+    <div className="flex flex-col gap-1.5 text-[13px] leading-5">
+      {folds ? (
+        // What failed is open, so that why can be read at once.
+        <details open={failed} className="group/step">
+          <summary className="flex cursor-pointer list-none items-start gap-2 rounded outline-none focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+            {line}
+            <ChevronRightIcon aria-hidden className="mt-[3px] size-3.5 shrink-0 text-muted-foreground opacity-0 group-open/step:rotate-90 group-open/step:opacity-100 group-hover/step:opacity-100 group-has-focus-visible/step:opacity-100" />
+          </summary>
+          <div className="mt-1.5">{detail}</div>
+        </details>
+      ) : <><p className="flex items-start gap-2">{line}</p>{detail}</>}
       {pictures && <Pictures items={pictures} />}
       {links && !named && <Links items={links} />}
     </div>

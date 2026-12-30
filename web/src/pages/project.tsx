@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react'
 import { LayersIcon, RefreshCwIcon, SettingsIcon, Undo2Icon, XIcon } from 'lucide-react'
-import { Chip, Nothing, Quiet, Row, Rows, Section, Setting, StateWord, Stepper } from '@/components/bits'
+import { Chip, Nothing, PageTabs, Quiet, Row, Rows, Section, Setting, StateWord, Stepper } from '@/components/bits'
 import { Confirm } from '@/components/confirm'
 import { Strip } from '@/components/design'
 import { FactoryEditor } from '@/components/factory-editor'
 import { JiraSection } from '@/components/jira'
 import { Markdown } from '@/components/markdown'
-import { Bar, Page } from '@/components/page'
+import { Page } from '@/components/page'
 import { ProjectArtifacts } from '@/components/project-artifacts'
 import { ProjectChat } from '@/components/project-chat'
 import { ContextFacts, ProjectOverview } from '@/components/project-overview'
@@ -23,31 +23,23 @@ import { go, payerOf, SIDES, useRead, useStore, type Context, type Project, type
 import { ago, plural, SPACE } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-/** The parts of a project, by their address. The menu on the left leads to them, and the Overview has a cog for the Settings. */
-const PARTS: Record<string, string> = { overview: 'Overview', chat: 'Chats', artifacts: 'Artifacts', context: 'Context', related: 'Related', factory: 'Settings' }
-const WIDTH: Record<string, string> = { overview: 'max-w-[1280px]', context: 'max-w-[760px]', factory: 'max-w-[860px]' }
+/** The parts of a project with a tab at the top, by their address. The chats are in the menu on the left, and the Settings are behind the cog. */
+const TABS = [{ id: 'overview', name: 'Overview' }, { id: 'artifacts', name: 'Artifacts' }, { id: 'context', name: 'Context' }, { id: 'related', name: 'Related' }]
+const WIDTH: Record<string, string> = { overview: 'max-w-[880px]', context: 'max-w-[760px]', factory: 'max-w-[860px]' }
 
 export default function ProjectPage({ id, tab = 'overview', part }: { id: string; tab?: string; /** What is open in the tab: in Chats, the chat. */ part?: string }) {
   const { state } = useStore()
   const project = state.projects.find((item) => item.id === id)
   if (!project) return <Page title="This project is gone" about="It was removed from Orkovo. Its folder is still on your computer."><div><Button asChild variant="outline"><a href="#/">Go to Home</a></Button></div></Page>
-  const at = Object.hasOwn(PARTS, tab) ? tab : 'overview'
-  // The top line says which part this is, and the name of the project leads back to its Overview.
-  const title = at === 'overview' ? project.name : PARTS[at]
-  const trail: [string, string][] = at === 'overview' ? [] : [[project.name, `/projects/${id}`]]
+  const at = tab === 'chat' || tab === 'factory' || TABS.some((item) => item.id === tab) ? tab : 'overview'
   const missing = project.missing && <Alert variant="destructive"><AlertTitle>The folder is not there any more</AlertTitle><AlertDescription>Orkovo looked in {project.path}. Put the folder back, or remove this project in <a href={`#/projects/${id}/factory`} className="underline underline-offset-4">its settings</a> and add it again from its new place.</AlertDescription></Alert>
   // A chat fills the window, with the box to write in at the bottom, so it does not scroll like a page.
-  if (at === 'chat') return (
-    <>
-      <Bar title={title} trail={trail} />
-      {missing && <div className="shrink-0 px-4 pb-3">{missing}</div>}
-      <ProjectChat project={project} part={part} />
-    </>
-  )
+  if (at === 'chat') return <ProjectChat project={project} part={part} notice={missing && <div className="shrink-0 px-4 py-3">{missing}</div>} />
   return (
     <Page
-      title={title} trail={trail} className={WIDTH[at]}
-      actions={at === 'overview' && <Button asChild variant="ghost" size="icon-sm" title="Project settings" className="rounded-[9px] text-muted-foreground"><a href={`#/projects/${id}/factory`}><SettingsIcon /><span className="sr-only">Settings of {project.name}</span></a></Button>}
+      title={project.name} className={WIDTH[at]}
+      badge={<PageTabs label="Parts of the project" value={at} tabs={TABS} onChange={(next) => go(`/projects/${id}${next === 'overview' ? '' : `/${next}`}`)} />}
+      actions={<Button asChild variant="ghost" size="icon-sm" title="Project settings" className="rounded-[9px] text-muted-foreground aria-[current=page]:bg-muted aria-[current=page]:text-foreground"><a href={`#/projects/${id}/factory`} aria-current={at === 'factory' ? 'page' : undefined}><SettingsIcon /><span className="sr-only">Settings of {project.name}</span></a></Button>}
     >
       {missing}
       {at === 'overview' && <ProjectOverview project={project} />}
@@ -80,7 +72,7 @@ function About({ project }: { project: Project }) {
         <ConfirmShare name={project.name} open={asking} onOpenChange={setAsking} back={select} onYes={() => save({ both: true })} />
       </Setting>
       {project.both && <SharedSettings project={project} />}
-      <Setting title="Tags" htmlFor="tag" about="To show only the projects that belong together.">
+      <Setting title="Tags" htmlFor="tag" about="Projects with the same tag become related by themselves. A standard can also be for one tag.">
         <span className="flex flex-wrap items-center justify-end gap-1.5">
           {project.tags.map((tag) => <Chip key={tag} className="h-7 pr-1 pl-2.5">{tag}<button type="button" aria-label={`Remove tag ${tag}`} className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => save({ tags: project.tags.filter((other) => other !== tag) })}><XIcon className="size-3" /></button></Chip>)}
           <form onSubmit={async (event) => { event.preventDefault(); const form = event.currentTarget; const tag = String(new FormData(form).get('tag')).trim(); if (tag && (await save({ tags: [...project.tags, tag] }))) form.reset() }}>

@@ -2,7 +2,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ListChecksIcon, SquareIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import { AiSelect, AiTile } from '@/components/ai'
+import { AiSelect } from '@/components/ai'
 import { LineRow, Quiet, Word } from '@/components/bits'
 import { ChatSide } from '@/components/chat-side'
 import { changesOf, Diff } from '@/components/code'
@@ -15,7 +15,6 @@ import { Button } from '@/components/ui/button'
 import { useViewer } from '@/components/viewer'
 import { aiFor, go, keepSame, request, useStore, withSteps, type Chat, type ChatItem, type ChatPicture, type ChatState, type OpenChat, type Provider, type Task } from '@/lib/api'
 import { aiName, clock, daysAgo, guessWork, isSnoozed, plural, questionsOf, SPACE, wordOf, type Tone } from '@/lib/format'
-import { cn } from '@/lib/utils'
 
 const STATE: Record<ChatState, [string, Tone]> = { ask: ['Needs your answer', 'amber'], work: ['Working', 'blue'], open: ['Nothing running', 'plain'], stop: ['Stopped', 'plain'], done: ['Finished', 'green'] }
 /** In a sentence. */
@@ -79,29 +78,26 @@ export function useChats(id: string, project = '') {
   return { chats: page?.project === project ? page.chats : undefined, chat: page?.id === id ? page.chat : undefined, again }
 }
 
-export function timeOf({ state, at }: Chat) {
+export function timeOf({ state, at }: Pick<Chat, 'state' | 'at'>) {
   const minutes = Math.floor((Date.now() - Date.parse(at)) / 60_000)
   if (state !== 'done') return minutes < 1 ? 'Now' : minutes < 60 ? `${minutes} min` : minutes < 24 * 60 ? `${Math.floor(minutes / 60)} h` : plural(Math.floor(minutes / 60 / 24), 'day')
   const days = daysAgo(at)
   return days < 2 ? clock(at) : new Date(at).toLocaleDateString('en-GB', days < 7 ? { weekday: 'short' } : { day: 'numeric', month: 'short' })
 }
 
-/** One chat in a list. `short` leaves out the project and the AI, for the list inside a project. */
-export function ChatRow({ chat, at = '/chats', short, current, todo }: { chat: Chat; /** The address the chats live under. */ at?: string; short?: boolean; /** The one that is open. */ current?: boolean; /** A TODO of it that the line speaks for. */ todo?: Task }) {
+/** One chat in a list. */
+export function ChatRow({ chat, todo }: { chat: Chat; /** A TODO of it that the line speaks for. */ todo?: Task }) {
   const word = todo && wordOf(todo)
   const todos = useStore().state.tasks.filter((task) => task.chat === chat.id && task.status !== 'dismissed')
   const done = todos.filter((task) => task.status === 'done').length
-  // As on the row of a task: in a narrow list the rest goes on a second line, so that the title keeps its room.
-  const two = short && todos.length > 0
   return (
-    <LineRow className={cn(two && 'flex-col items-stretch justify-center gap-0 py-1', current && 'bg-muted hover:bg-muted')}>
-      <a href={`#${at}/${chat.id}`} title={chat.title} aria-current={current ? 'page' : undefined} className={cn('min-w-0 truncate font-medium outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-3 focus-visible:after:ring-ring/50', short && !two && 'mr-auto')}>{chat.title}</a>
-      {!short && <span className="mr-auto min-w-24 shrink-0 truncate text-[13px] text-muted-foreground">{chat.project}{chat.provider && `, ${aiName(chat.provider)}`}</span>}
+    <LineRow>
+      <a href={`#/chats/${chat.id}`} title={chat.title} className='min-w-0 truncate font-medium outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-3 focus-visible:after:ring-ring/50'>{chat.title}</a>
+      <span className="mr-auto min-w-24 shrink-0 truncate text-[13px] text-muted-foreground">{chat.project}{chat.provider && `, ${aiName(chat.provider)}`}</span>
       <span className="flex shrink-0 items-center gap-3">
         {/* A folder on both sides: whose plan it last worked with. */}
         {chat.side && !chat.foreign && <span className="shrink-0 text-xs text-muted-foreground"><span className="sr-only">Plan: </span>{SPACE[chat.side].name}</span>}
-        {/* The open chat shows its box. */}
-        {!current && <Unsent id={chat.id} />}
+        <Unsent id={chat.id} />
         {todos.length > 0 && (
           <span className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums" title={`${done} of ${todos.length} TODOs done`}>
             <ListChecksIcon aria-hidden className="size-3.5" />
@@ -124,25 +120,25 @@ export function ChatStart({ draft, project, at, left }: { draft: string; project
   const name = aiName(provider)
   const who = <AiSelect quiet label="Who you chat with" accounts={full && aiFor(state, full)} value={provider} onChange={setProvider} />
   return (
-    <>
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-        <h2 className="text-2xl font-semibold tracking-tight">What should {name} do?</h2>
-        <p className="max-w-[46ch] text-sm text-muted-foreground">It already knows the project’s context, standards and design system. Ask for work, and it plans it and splits it into tasks.</p>
+    // In the middle of the window. In one that is too low for it, it scrolls.
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div className="my-auto pb-20">
+        <h2 className="mb-3 px-6 text-center text-[22px] leading-snug font-semibold tracking-tight">What should {name} do?</h2>
+        <Foot>
+          <MessageBox
+            id={draft} label={`Message ${name}`} placeholder="Ask anything, or say what to make" project={project}
+            left={left}
+            modes={{ normal: who, factory: who }}
+            onSend={(message) => begin(message, { project: project.id, provider, send, at })}
+          />
+        </Foot>
       </div>
-      <Foot>
-        <MessageBox
-          id={draft} label={`Message ${name}`} placeholder="Ask anything, or say what to make" project={project}
-          left={left}
-          modes={{ normal: who, factory: who }}
-          onSend={(message) => begin(message, { project: project.id, provider, send, at })}
-        />
-      </Foot>
-    </>
+    </div>
   )
 }
 
 /** The open chat: what was said, and the box to answer in. */
-export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { chat: OpenChat; again: () => Promise<void>; /** The address the chats live under. */ at?: string; /** Draws the top line. */ top?: typeof Bar }) {
+export function Conversation({ chat, again, at = '/chats', notice }: { chat: OpenChat; again: () => Promise<void>; /** The address the chats live under. */ at?: string; /** Shown under the top line. */ notice?: ReactNode }) {
   const { state, send } = useStore()
   const [older, setOlder] = useState<{ from: number; items: ChatItem[] }>()
   const [busy, setBusy] = useState(false)
@@ -217,20 +213,26 @@ export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { c
     ...waiting.map(({ task, run }) => taskQuestion(withSteps(state, task), run, `From the TODO “${task.title}”`)),
   ]
 
-  return (
+  const top = (
     <>
-      <Top
+      <Bar
         title={chat.title} trail={[[chat.project, `/projects/${chat.projectId}`]]}
-        badge={<><Word tone={tone} live={chat.state === 'work'}>{status}</Word>{away && <span className="text-xs text-muted-foreground">{chat.state === 'done' || chat.state === 'stop' ? 'Was' : live ? 'Also' : ''} {live || chat.state === 'done' || chat.state === 'stop' ? 'open' : 'Open'} in {where}</span>}{chat.provider && <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><AiTile provider={chat.provider} />{name}</span>}{chat.side && !chat.foreign && <span className="text-xs text-muted-foreground">{SPACE[chat.side].name} plan</span>}</>}
+        badge={<><Word tone={tone} live={chat.state === 'work'}>{status}</Word>{away && <span className="text-xs text-muted-foreground">{chat.state === 'done' || chat.state === 'stop' ? 'Was' : live ? 'Also' : ''} {live || chat.state === 'done' || chat.state === 'stop' ? 'open' : 'Open'} in {where}</span>}{chat.side && !chat.foreign && <span className="text-xs text-muted-foreground">{SPACE[chat.side].name} plan</span>}</>}
         actions={(
           <>
             {chat.task && <Quiet asChild><a href={`#/tasks/${chat.task.id}`}>Open task</a></Quiet>}
             {live && !away && <Quiet disabled={busy} onClick={() => press(() => post('stop'))}><SquareIcon />{chat.task ? 'Stop task' : 'Stop'}</Quiet>}
-            <SideButton side={side} />
+            {!side.open && <SideButton side={side} />}
           </>
         )}
       />
-      <Split side={side} label="Chat" panels={[
+      {notice}
+    </>
+  )
+
+  return (
+    <>
+      <Split side={side} label="Chat" top={top} panels={[
         { id: 'overview', name: 'Overview', slim: true, view: <ChatSide at={`/chats/${chat.id}/side`} stamp={chat.version} changes={`/chats/${chat.id}/changes`} /> },
         ...(changes.length ? [{ id: 'changes', name: 'Changes', roomy: true, view: <Diff files={changes} /> }] : []),
       ]}>
@@ -245,7 +247,7 @@ export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { c
             const end = items.findIndex((other, at) => at > index && !isTodo(other))
             const made = items.slice(index, end < 0 ? undefined : end)
             const waits = made.every((one) => one.kind === 'factory' && one.starts)
-            return <Button key={key} variant="ghost" size="sm" className="h-auto min-h-8 self-center py-1 whitespace-normal text-muted-foreground" onClick={() => side.show('overview')}>{plural(made.length, 'TODO')} added{waits && `. Nothing is done until you start ${made.length === 1 ? 'it' : 'them'}.`}</Button>
+            return <Button key={key} variant="link" size="sm" className="h-auto self-start p-0 text-left text-[13px] font-normal whitespace-normal text-muted-foreground underline hover:text-foreground" onClick={() => side.show('overview')}>{plural(made.length, 'TODO')} added{waits && `. Nothing is done until you start ${made.length === 1 ? 'it' : 'them'}.`}</Button>
           })}
           {chat.text && <>{mine && <Who provider={chat.provider} />}<Said writing item={{ kind: 'claude', at: '', text: chat.text }} name={name} /></>}
           {chat.waiting.map((message, index) => <Mine key={index} {...message} under={message.lost || !chat.items.length ? '' : chat.state === 'open' ? 'On its way' : `${name} reads this ${nextRead}`} />)}
@@ -266,6 +268,7 @@ export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { c
       <MessageBox
         id={chat.id} label={`Message ${name}`} project={chat.projectId ? { id: chat.projectId, name: chat.project } : undefined}
         placeholder={chat.question ? `Type your own answer, or tell ${name} something else` : `Message ${name}`} modes={modes} start="normal"
+        right={chat.provider && <span className="px-1 text-[13px] text-muted-foreground">{name}</span>}
         hint={chat.state === 'open' && chat.foreign ? `Open in ${where} with an account that this project does not use, so sending from here carries on in a copy.`
             : (live || chat.state === 'open') && away && !chat.synced && !state.joinChats
           ? <>{live ? `Claude is working in ${where}. When it is done, you can carry on here in a copy.` : `Open in ${where}, so sending from here carries on in a copy.`} <a href="#/settings/computer" className="underline underline-offset-4 hover:text-foreground">Keep one chat instead</a></>

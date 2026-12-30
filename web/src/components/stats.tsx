@@ -1,8 +1,6 @@
-// The numbers on the Dashboard and on the Overview of a project: how they are read, the tiles of figures and the charts.
+// The numbers on the Dashboard and on the Overview of a project: how they are read, the figures and the charts.
 import type { ReactNode } from 'react'
-import type { LucideIcon } from 'lucide-react'
 import { useClock } from '@/components/bits'
-import { Skeleton } from '@/components/ui/skeleton'
 import { useRead, useStore, type Stats } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
@@ -18,33 +16,29 @@ export function useStats() {
 }
 
 const TONES = { amber: 'text-tone-amber-fg', green: 'text-tone-green-fg', red: 'text-tone-red-fg' }
-const TINTS = { amber: 'border-tone-amber-line bg-tone-amber-bg', green: 'border-tone-green-line bg-tone-green-bg', red: 'border-tone-red-line bg-tone-red-bg' }
 type Colour = keyof typeof TONES
-type Figure = { label: string; value?: ReactNode; tone?: Colour; icon: LucideIcon; href?: string; /** A small line under the number. */ note?: ReactNode }
+type Figure = { label: string; value?: ReactNode; tone?: Colour; href?: string; /** A small line under the number. */ note?: ReactNode }
 
 /**
- * Big numbers, each with what it counts, as tiles. A missing one shows a dash. A colour and a tinted tile are only for one
- * that is not zero, and the icon and the name say what it is without them.
+ * Big numbers, each with what it counts, side by side between two lines. A missing one shows a dash. A colour is only for
+ * one that is not zero, and the name says what it is without it.
  */
 export function Figures({ items }: { items: Figure[] }) {
   return (
     <div className="@container shrink-0">
-      <dl className="grid grid-cols-2 gap-3 @2xl:grid-cols-4">
-        {items.map(({ label, value, tone, icon: Icon, href, note }) => {
-          const lit = tone && value ? tone : undefined
-          return (
-            <div key={label} className={cn('relative flex min-w-0 flex-col gap-1.5 rounded-2xl border bg-card p-4 shadow-xs', lit && TINTS[lit], href && 'transition-[border-color,box-shadow] hover:border-ring hover:shadow-md')}>
-              <dt className="flex items-center gap-2 text-[13px] text-muted-foreground">
-                <Icon aria-hidden className={cn('size-4 shrink-0', lit && TONES[lit])} />
-                {/* The link covers the whole tile. */}
-                {href ? <a href={href} className="outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-3 focus-visible:after:ring-ring/50">{label}</a> : label}
-              </dt>
-              <dd className={cn('text-3xl font-semibold tracking-tight whitespace-nowrap', lit && TONES[lit])}>{value ?? '–'}</dd>
-              {/* Room for two lines where four narrow tiles stand side by side, so nothing moves when the number comes. */}
-              {note && <dd className="text-xs text-muted-foreground @2xl:min-h-8 @4xl:min-h-4">{note}</dd>}
-            </div>
-          )
-        })}
+      {/* The gap lets the colour of the lines through, so there is a line between all parts, in two columns and in four. */}
+      <dl className="grid grid-cols-2 gap-px border-y bg-border @2xl:grid-cols-4">
+        {items.map(({ label, value, tone, href, note }) => (
+          <div key={label} className={cn('relative flex min-w-0 flex-col gap-0.5 bg-background px-4 py-3', href && 'hover:bg-muted')}>
+            <dt className="text-xs text-muted-foreground">
+              {/* The link covers the whole part. */}
+              {href ? <a href={href} className="outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset">{label}</a> : label}
+            </dt>
+            <dd className={cn('text-[26px] leading-tight font-semibold tracking-tight whitespace-nowrap', tone && value ? TONES[tone] : undefined)}>{value ?? '–'}</dd>
+            {/* Room for two lines where four narrow parts stand side by side, so nothing moves when the number comes. */}
+            {note && <dd className="text-xs text-muted-foreground @2xl:min-h-8 @4xl:min-h-4">{note}</dd>}
+          </div>
+        ))}
       </dl>
     </div>
   )
@@ -104,18 +98,6 @@ export function Spark({ values, label }: { values?: number[]; label: string }) {
       <span className="sr-only">{label}</span>
       {/* A day with nothing keeps a short grey mark, so the two weeks can still be told apart. */}
       {values?.map((value, at) => <span key={at} aria-hidden className={cn('max-w-6 min-w-0 flex-1 origin-bottom rounded-t-[2px] motion-safe:animate-grow', value ? shade(at, values.length) : 'bg-track')} style={{ height: value ? height(value, most) : 2 }} />)}
-    </div>
-  )
-}
-
-/** Finished tasks for each of the last 14 days, for the panel at the top, or why there is no chart. */
-export function FinishedDays({ days, perDay, error }: { days?: string[]; perDay?: number[]; error: string }) {
-  if (days && perDay?.some(Boolean)) return <DayBars className="p-0" title="Tasks finished in the last 14 days" days={days} values={perDay} label="Finished tasks on each day" />
-  return (
-    // As high as the chart, so the page does not jump.
-    <div className="relative grid min-h-46.5 place-items-center text-center text-sm text-muted-foreground">
-      {!perDay && !error && <Skeleton className="absolute inset-0 rounded-xl" />}
-      <p className="relative">{perDay ? 'No task was finished in the last 14 days.' : error ? 'These numbers could not be read.' : 'Reading the numbers'}</p>
     </div>
   )
 }

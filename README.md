@@ -39,7 +39,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/overview-dark.webp">
-    <img src=".github/readme/overview-light.webp" alt="The home page of Orkovo: a box to say what you want, a question to answer, tasks that are ready to check, and your projects with the step each task is in" width="100%">
+    <img src=".github/readme/overview-light.webp" alt="The home page of Orkovo: a box to say what you want, a question to answer, a task to carry on with and tasks that are ready to check, with the chats of one project in the menu" width="100%">
   </picture>
 </p>
 
@@ -161,7 +161,7 @@ runs. Ask for something to be made or changed and the factory starts. With
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/factory-dark.webp">
-    <img src=".github/readme/factory-light.webp" alt="The factory: Claude plans and builds, OpenAI reviews, Google tests, and Claude ships, with arrows from Review and Test back to Build" width="100%">
+    <img src=".github/readme/factory-light.webp" alt="The factory: Claude plans and builds, OpenAI reviews, Google tests, and Claude ships, with arrows from the review, security and test steps back to Build" width="100%">
   </picture>
 </p>
 
@@ -233,7 +233,7 @@ side by side. You choose how many, from 1 to 20. The closest number counts:
 | Where you set it | What it limits |
 | --- | --- |
 | **The task**: when you write it, or under **Details** in its menu, also while it works | That task alone |
-| **The plan**: beside the plan, under **Plans** on the Overview of a project | All tasks of that [plan](#plans) together |
+| **The plan**: beside the plan, on the Overview of a project | All tasks of that [plan](#plans) together |
 | **The project**: in its settings | Everything that works in that project |
 | **The side**: in **Settings**, **Factory** | Every project of Work or Personal that has no number of its own |
 
@@ -351,26 +351,34 @@ It also shows your code and your AI use, for all projects and for each one:
 The cost is an estimate, not a bill: a Claude plan does not report credits.
 Tokens and cost count Claude only, not OpenAI or Google.
 
-Press a project in the menu on the left to open its **Overview**. It opens the
-same way, with what matters most there, the start of what the project says it is,
-a chart, and a button for a new chat. Below are the same four
-numbers, its [plans](#plans), the tasks that are going on with how far each one
-is, and its code and AI use. On the side are what the project is, such as its
-branch and last commit, a few more numbers and its three newest chats. In a
-narrow window the side comes below.
+### A project in the menu
 
+Press a project in the menu on the left, and its chats open below it: the ones
+that need you or are being worked on first, then the newest. Tasks that no chat
+made have a line too. Each line says **Answer**, **Working** or since when. The
+menu shows six, and **Show all** shows the rest. What is up next or no longer
+needed is on the list of all chats. The arrow beside a project opens and closes
+its chats.
 
-Under the project in the menu are **Chats**, **Artifacts**, **Context** and
-**Related**. The cog at the top right of the Overview opens the project's
-settings. The arrow beside a project opens and closes that list. **Chats** holds
-only the chats and tasks of this project, and shows beside its name how many tasks
-are open, or how many need you.
+From another project or page, pressing a name brings you back to the chat or
+task you left there. In the project already, or with nothing left there, it opens
+the **Overview**.
+
+The Overview says what matters most there and the start of what the project says
+it is, with a button for a new chat. Below are the same four numbers, the tasks
+that are going on with how far each one is, its [plans](#plans), what was
+finished on each of the last 7 days and what the folder is, such as its branch
+and last commit. **All tasks** lists every chat and task of this project. Its
+code and AI use are on the **Dashboard**.
+
+At the top of the page are **Overview**, **Artifacts**, **Context** and
+**Related**, and the cog opens the project's settings.
 
 ## Tasks
 
-Tasks are in the same lists as your chats: **Chats** in the menu, and **Chats**
-under each project. A task has one line there, with how it is doing and how many
-of its sub-tasks are done, such as 2/5.
+Tasks are in the same lists as your chats: **Chats** in the menu, the list of
+one project, and under an open project in the menu. On the lists, a task has one
+line with how it is doing and how many of its sub-tasks are done, such as 2/5.
 
 A task that was made from a chat is different: it is a TODO in that chat, in
 [the sidebar](#the-sidebar), and has no line of its own. The chat's line says how
@@ -421,8 +429,8 @@ A line along the bottom of the message box says how the task is doing, such as
 The AI is asked to tell you when it does not agree, and why, and to ask you first
 if what you want could break something.
 
-You can drag the edge of the menu, the drawer, the sidebar and the chat list to
-make them narrower or wider. Press an edge twice to put it back.
+You can drag the edge of the menu, the drawer and the sidebar to make them
+narrower or wider. Press an edge twice to put it back.
 
 A plan that waits for your OK can also be the end of it. Press **Stop here, keep
 the plan**, and nothing is built.
@@ -464,8 +472,8 @@ window it starts closed.
 | Part | What you see |
 | --- | --- |
 | **TODOs** | The tasks of this chat, each with how many of its sub-tasks are done |
-| **Context** | The lines added and removed, the cost, the tokens read and written, how many tokens the chat holds now, how much of your plan is used for 5 hours, this week and today, and how much of each was this chat |
-| **MCP** | The MCP servers that the chat used, and those you set up yourself, each with whether it is connected |
+| **Context** | The lines added and removed, the cost, how many tokens the chat holds now and how much of each limit of your plan is used. Point at a line for more: the tokens read and written, how much was this chat, and today's use |
+| **MCP in use** | Only when there are some: the MCP servers that the chat used, and those you set up yourself, each with whether it is connected |
 
 - **The cost is an estimate**, not a bill: what the same tokens would cost at
   Anthropic's API prices.
@@ -475,9 +483,9 @@ window it starts closed.
   Claude on another computer or on claude.ai.
 - **When a limit starts again** is in the main menu, when you press the plan line
   there.
-- **There is no limit for a day.** **Today** says how much of this week's limit
-  was used since midnight, also as an estimate. It shows for Claude only, like
-  the part of this chat.
+- **There is no limit for a day.** The weekly line also says how much of this
+  week's limit was used since midnight, also as an estimate. It shows for Claude
+  only, like the part of this chat.
 - **What is not known says so.** OpenAI and Google do not keep tokens or a cost,
   and Google keeps no changes either.
 - **A Normal chat** of Claude starts without MCP servers.
@@ -505,9 +513,10 @@ If that plan runs by itself, they start when their turn comes.
 
 ### Sub-tasks and TODO files
 
-When the plan splits a task into pieces, the task shows them as a **checklist**,
-with the agent for each one, also before it starts. Its line in the lists counts
-the ones that are done. Press a sub-task to read what was said about it, and to
+When the plan splits a task into pieces, the step line at the top of the task
+counts the ones that are done, such as **3 of 5**, and so does its line in the
+lists. Press the count to see them as a **checklist**, with the agent for each
+one, also before it starts. It opens by itself when one needs you or failed. Press a sub-task to read what was said about it, and to
 write about it. What you write goes to the AI that does that piece. If it has not
 started yet, it reads it when it does.
 
@@ -525,9 +534,9 @@ does not see them.
 ### Plans
 
 A plan is a group of tasks that belong together. A task says which plan it is
-part of in its **Details**, behind the three dots. Under **Plans** on the Overview
-of a project, you look at one plan at a time: how many of its tasks are done, and
-each of them. Switch on **Run this plan by itself**, and the next task starts when
+part of in its **Details**, behind the three dots. On the Overview of a project,
+you look at one plan at a time: how many of its tasks are done, and each of them
+under **Tasks of this plan**. Switch on **Run this plan by itself**, and the next task starts when
 one is done. You still get the questions.
 
 ### Jira
@@ -780,10 +789,11 @@ instead. **New chat** starts one. Ask for work, and it plans it and
 tell Claude something while it works, or carry on with an old one. Chats with
 OpenAI and Google that you start in Orkovo are in the same list.
 
-Each project also has its own **Chats**, with only the chats and tasks of that
-project. There you can talk to each project on its own.
+Each project also has its own chats, under its name in the menu, and **All
+tasks** on its Overview lists them all. There you can talk to each project on its
+own.
 
-A project opens its Chats where you left it. What you typed and did not send is
+A project opens where you left it. What you typed and did not send is
 still there, also after you close Orkovo. Attached files stay until you close it.
 The line of a chat, or **New chat**, says **Draft** when something there was not
 sent.

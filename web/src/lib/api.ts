@@ -304,24 +304,22 @@ export const accountOf = (state: State, space: SpaceId) => state.spaces[space].a
 type Store = {
   state: State; view: View; setView: (view: View) => void
   /** The side whose settings a page shows. In Combined it is that of the folder that is open, or else of the first one. */ space: SpaceId
-  /** Shows only the projects with this tag, or empty. */ tag: string; setTag: (tag: string) => void; refresh: () => Promise<void>
+  refresh: () => Promise<void>
   /** The Chats page says which project its open chat is in. */ setChatProject: (id: string) => void
 }
 export const StoreContext = createContext<Store | null>(null)
 
 export function useStore() {
   const store = useContext(StoreContext)!
-  const { state, view, space, tag, refresh } = store
-  const here = state.projects.filter((project) => viewsOf(project).includes(view))
-  const projects = tag ? here.filter((project) => project.tags.includes(tag)) : here
+  const { state, view, space, refresh } = store
+  const projects = state.projects.filter((project) => viewsOf(project).includes(view))
   const ids = new Set(projects.map((project) => project.id))
   const ours = <T extends { space: SpaceId }>(list: T[]) => list.filter((item) => item.space === space)
   return {
     ...store,
-    /** Every project of this view, whatever the tag. */
-    here,
+    /** Every project of this view. */
     projects,
-    tags: [...new Set(here.flatMap((project) => project.tags))].sort((a, b) => a.localeCompare(b)),
+    tags: [...new Set(projects.flatMap((project) => project.tags))].sort((a, b) => a.localeCompare(b)),
     /** Of the side in `space`. */
     standards: ours(state.standards),
     designs: ours(state.designs),

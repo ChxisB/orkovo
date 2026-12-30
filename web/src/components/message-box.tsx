@@ -21,7 +21,7 @@ const attached = new Map<string, File[]>()
 /** Whether the box with this id holds words or files that were not sent. */
 export const holds = (id: string) => Boolean(drafts.get(id) || attached.get(id)?.length)
 /** Says so, on what leads to the box. */
-export const Unsent = ({ id }: { id: string }) => holds(id) && <span className="text-xs font-normal text-muted-foreground">Draft</span>
+export const Unsent = ({ id, className }: { id: string; className?: string }) => holds(id) && <span className={cn('text-xs font-normal text-muted-foreground', className)}>Draft</span>
 /** Normal answers straight away and changes nothing. The Factory plans, asks, builds and checks. Test tries the app and changes nothing. */
 export type Mode = 'normal' | 'factory' | 'test'
 /** `auto` says that the wording picked the Factory, and `stay` that the person picked Normal by hand. */
@@ -134,7 +134,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
   }
   return (
     <form onSubmit={send}>
-      <div className="rounded-2xl border border-control bg-card shadow-xs focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+      <div className="rounded-[14px] border border-control bg-card shadow-xs focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
         {files.length > 0 && (
           <ul aria-label="To send" className="flex flex-wrap gap-2.5 px-3.5 pt-3.5">
             {files.map((file, at) => (
@@ -183,7 +183,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
               <Button type="button" variant="ghost" size="icon-sm" aria-label="Speak your message" title="Speak your message. Your computer turns it into text, and may send the sound to the company that makes it to do that." className="rounded-[9px] text-muted-foreground" onClick={() => { before.current = text.trimEnd(); voice.start() }}><MicIcon /></Button>
             )}
             {modes && (
-              <Button type="button" variant="ghost" size="sm" title="Switch between Normal, Factory and Test (Tab)" onClick={swap} className={cn('rounded-[9px] px-2 text-[13px] font-semibold', mode === 'factory' && 'text-tone-blue-fg hover:text-tone-blue-fg', mode === 'test' && 'text-tone-green-fg hover:text-tone-green-fg')}>
+              <Button type="button" variant="ghost" size="sm" title={`${MODES[mode][1]} Tab switches between Normal, Factory and Test.`} onClick={swap} className={cn('rounded-[9px] px-2 text-[13px] font-semibold', mode === 'factory' && 'text-tone-blue-fg hover:text-tone-blue-fg', mode === 'test' && 'text-tone-green-fg hover:text-tone-green-fg')}>
                 <span className="sr-only">Mode: </span>{MODES[mode][0]}
                 <kbd aria-hidden className="rounded border px-1 font-mono text-[11px] font-normal text-muted-foreground">Tab</kbd>
               </Button>
@@ -198,7 +198,8 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
         </div>
         {foot}
       </div>
-      {(hint || modes) && <p role={modes && 'status'} className="mt-2 text-center text-xs text-muted-foreground">{(modes && moved) || (hint ?? MODES[mode][1])}</p>}
+      {/* What the mode does is read out when it changes, and is in the title of its button. */}
+      {(hint || modes) && <p role={modes && 'status'} className={hint || (modes && moved) ? 'mt-2 text-center text-xs text-muted-foreground' : 'sr-only'}>{(modes && moved) || (hint ?? MODES[mode][1])}</p>}
       <Viewer shown={shown} onChange={setShown} />
       {project && <NameFile project={project} open={naming} onClose={() => setNaming(false)} onName={(name) => { setNaming(false); type(`${[text.trimEnd(), name].filter(Boolean).join(' ')} `) }} />}
     </form>

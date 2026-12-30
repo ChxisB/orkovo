@@ -20,44 +20,51 @@ const leftOpen = () => (localStorage.getItem(openKey()) ?? (narrow() ? 'closed' 
 
 /** Which part of the panel on the right is open. With `asked`, the address names it, so it is open in any case. */
 export function useSide(start: string, asked = false) {
-  const [side, setSide] = useState(() => ({ tab: start, open: asked || leftOpen(), big: false }))
+  const [side, setSide] = useState(() => ({ tab: start, open: asked || leftOpen(), big: false, flipped: false }))
   return {
     ...side,
-    show: (tab: string) => setSide((now) => ({ ...now, tab, open: true })),
+    show: (tab: string) => setSide((now) => ({ ...now, tab, open: true, flipped: false })),
     flip: () => {
       localStorage.setItem(openKey(), side.open ? 'closed' : 'open')
-      setSide((now) => ({ ...now, open: !side.open, big: false }))
+      setSide((now) => ({ ...now, open: !side.open, big: false, flipped: true }))
     },
     grow: () => setSide((now) => ({ ...now, big: !now.big })),
   }
 }
 export type Side = ReturnType<typeof useSide>
 
+/** In the top line while the panel is closed, and in the panel while it is open. The focus goes along. */
 export const SideButton = ({ side }: { side: Side }) => (
-  <Button variant="ghost" size="icon-sm" aria-pressed={side.open} aria-label={side.open ? 'Close the side panel' : 'Open the side panel'} title={side.open ? 'Close the side panel' : 'Open the side panel'} onClick={side.flip} className="rounded-[9px] text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"><PanelRightIcon /></Button>
+  <Button autoFocus={side.flipped} variant="ghost" size="icon-sm" aria-pressed={side.open} aria-label={side.open ? 'Close the side panel' : 'Open the side panel'} title={side.open ? 'Close the side panel' : 'Open the side panel'} onClick={side.flip} className="rounded-[9px] text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"><PanelRightIcon /></Button>
 )
 
-/** What was said and done on the left, and the thing itself on the right. */
-export function Split({ side, panels, label, children }: { side: Side; panels: Panel[]; label: string; children: ReactNode }) {
+/** What was said and done on the left, and the thing itself on the right, up to the top of the window. */
+export function Split({ side, panels, label, top, children }: { side: Side; panels: Panel[]; label: string; /** The top line, over the left part only. */ top: ReactNode; children: ReactNode }) {
   const panel = panels.find(({ id }) => id === side.tab) ?? panels[0]
   const open = side.open && panel
   // The slim panel has a width of its own, so one that was dragged wide for code does not widen it.
   const wide = useWidth('panel'), thin = useWidth('overview')
   const [width, setWidth] = panel?.slim ? thin : wide
   return (
-    // Where there is no room for both, the open panel takes it all.
+    // Where there is no room for both, the open panel takes all under the top line.
     <div className="@container/split flex min-h-0 flex-1">
-      <section aria-label={label} className={cn('flex min-w-0 flex-1 flex-col', open && (side.big ? 'hidden' : '@max-[40rem]/split:hidden'))}>{children}</section>
-      {open && (
-        <aside aria-label="Result" style={!side.big && width ? { width: `min(${width}px, calc(100% - 360px))` } : undefined} className={cn('relative flex min-w-0 flex-col border-l', side.big ? 'flex-1 border-l-0' : ['@max-[40rem]/split:w-full! @max-[40rem]/split:border-l-0', !width && (panel.slim ? 'w-[300px]' : panel.roomy ? 'w-[min(640px,56%)]' : 'w-[min(520px,50%)]')])}>
-          {!side.big && <Edge side="left" label="Width of the side panel" min={panel.slim ? 260 : 320} max={(part) => part.parentElement!.clientWidth - 360} width={width} onWidth={setWidth} className="@max-[40rem]/split:hidden" />}
-          <div className="flex shrink-0 items-start gap-0.5 px-3 pt-1 pb-2">
-            <div className="flex min-w-0 flex-1 flex-wrap gap-0.5">{panels.map(({ id, name }) => <Tab key={id} on={id === panel.id} onClick={() => side.show(id)}>{name}</Tab>)}</div>
-            {(side.big || !panel.slim) && <Button variant="ghost" size="icon-sm" aria-label={side.big ? 'Make smaller' : 'Enlarge'} title={side.big ? 'Make smaller' : 'Enlarge'} onClick={side.grow} className={cn('shrink-0 rounded-[9px] text-muted-foreground', !side.big && '@max-[40rem]/split:hidden')}>{side.big ? <Minimize2Icon /> : <Maximize2Icon />}</Button>}
-          </div>
-          <div key={panel.id} tabIndex={0} role="region" aria-label={panel.name} className={cn('min-h-0 flex-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset', !panel.whole && 'overflow-y-auto [scrollbar-width:thin]')}>{panel.view}</div>
-        </aside>
-      )}
+      <div className={cn('flex min-h-0 min-w-0 flex-1', open && (side.big ? 'flex-col' : '@max-[40rem]/split:flex-col'))}>
+        <div className={cn('flex min-w-0 flex-col', !open ? 'min-h-0 flex-1' : side.big ? 'shrink-0' : 'min-h-0 flex-1 @max-[40rem]/split:flex-none')}>
+          {top}
+          <section aria-label={label} className={cn('flex min-h-0 flex-1 flex-col', open && (side.big ? 'hidden' : '@max-[40rem]/split:hidden'))}>{children}</section>
+        </div>
+        {open && (
+          <aside aria-label="Result" style={!side.big && width ? { width: `min(${width}px, calc(100% - 360px))` } : undefined} className={cn('relative flex min-h-0 min-w-0 flex-col', side.big ? 'flex-1' : ['border-l @max-[40rem]/split:w-full! @max-[40rem]/split:flex-1 @max-[40rem]/split:border-l-0', !width && (panel.slim ? 'w-[300px]' : panel.roomy ? 'w-[min(640px,56%)]' : 'w-[min(520px,50%)]')])}>
+            {!side.big && <Edge side="left" label="Width of the side panel" min={panel.slim ? 260 : 320} max={(part) => part.parentElement!.clientWidth - 360} width={width} onWidth={setWidth} className="@max-[40rem]/split:hidden" />}
+            <div className="flex min-h-12 shrink-0 items-center gap-0.5 border-b px-2.5 py-1">
+              <div className="flex min-w-0 flex-1 flex-wrap gap-0.5">{panels.map(({ id, name }) => <Tab key={id} on={id === panel.id} onClick={() => side.show(id)}>{name}</Tab>)}</div>
+              {(side.big || !panel.slim) && <Button variant="ghost" size="icon-sm" aria-label={side.big ? 'Make smaller' : 'Enlarge'} title={side.big ? 'Make smaller' : 'Enlarge'} onClick={side.grow} className={cn('shrink-0 rounded-[9px] text-muted-foreground', !side.big && '@max-[40rem]/split:hidden')}>{side.big ? <Minimize2Icon /> : <Maximize2Icon />}</Button>}
+              <SideButton side={side} />
+            </div>
+            <div key={panel.id} tabIndex={0} role="region" aria-label={panel.name} className={cn('min-h-0 flex-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset', !panel.whole && 'overflow-y-auto [scrollbar-width:thin]')}>{panel.view}</div>
+          </aside>
+        )}
+      </div>
     </div>
   )
 }
@@ -101,32 +108,33 @@ export function Log({ end, gap = 'gap-3.5 pt-3 pb-6', onClick, children }: { end
       onClickCapture={() => { end.atEnd.current = false; setTimeout(end.measure, 100) }}
       onClick={onClick}
       // `relative` keeps the words for screen readers inside, so that they never push the whole page up.
-      className={cn(EDGES, 'relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset')}
+      className={cn(EDGES, 'relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset')}
     >
-      <div ref={end.inner as RefObject<HTMLDivElement>} className={cn(COLUMN, 'flex flex-col', gap)}>{children}</div>
+      {/* A short story sits at the bottom, by the box. A long one scrolls as before. */}
+      <div ref={end.inner as RefObject<HTMLDivElement>} className={cn(COLUMN, 'mt-auto flex shrink-0 flex-col', gap)}>{children}</div>
     </div>
   )
 }
 /** Above the story: what stays in view. */
-export const Top = ({ children }: { children: ReactNode }) => <div className={cn(EDGES, 'shrink-0 overflow-hidden pt-1 pb-2')}><div className={cn(COLUMN, 'flex flex-col gap-2')}>{children}</div></div>
+export const Top = ({ children }: { children: ReactNode }) => <div className={cn(EDGES, 'shrink-0 overflow-hidden border-b py-2.5')}><div className={cn(COLUMN, '@container flex flex-col gap-2')}>{children}</div></div>
 /** Under the story, where the person writes. */
 export const Foot = ({ children }: { children: ReactNode }) => <div className={cn(EDGES, 'shrink-0 overflow-hidden pt-1 pb-4')}><div className={COLUMN}>{children}</div></div>
 
 /** The name above what an AI says, where it starts to speak. */
-export const Who = ({ provider }: { provider?: Provider }) => <p data-who className="mt-1 flex items-center gap-2 text-[13px] leading-5 font-semibold"><AiTile provider={provider} />{aiName(provider)}</p>
+export const Who = ({ provider, shown }: { provider?: Provider; /** More than one AI speaks here. */ shown?: boolean }) => <p data-who className={shown ? 'mt-1 flex items-center gap-2 text-[13px] leading-5 font-semibold' : 'sr-only'}>{shown && <AiTile provider={provider} />}{aiName(provider)}</p>
 
 const LONG = 1500
-/** What the person said: on the right, with their own colour, and named. */
+/** What the person said: on the right, on grey. */
 export function Mine({ text, files, pictures, documents, under, children }: { text: string; files?: string[]; pictures?: ChatPicture[]; documents?: ChatFile[]; under?: ReactNode; /** Above the words. */ children?: ReactNode }) {
   const [all, setAll] = useState(text.length <= LONG)
   return (
     // The pictures and links from here to the next one of these belong together.
     <div data-mine className="mt-1 flex flex-col items-end gap-1">
-      <p className="text-[13px] leading-5 font-semibold text-tone-blue-fg">You</p>
+      <p className="sr-only">You</p>
       {children}
-      {pictures && <Pictures large items={pictures} className={pictures.length > 1 ? 'max-w-[min(82%,400px)]' : 'max-w-[82%] justify-end'} />}
+      {pictures && <Pictures large items={pictures} className={pictures.length > 1 ? 'max-w-[min(80%,400px)]' : 'max-w-[80%] justify-end'} />}
       {documents && <Documents items={documents} className={documents.length > 1 ? 'max-w-[min(82%,400px)]' : 'max-w-[min(82%,240px)]'} />}
-      <div hidden={!text && !files} className="max-w-[82%] rounded-2xl rounded-br-[5px] border border-tone-blue-line bg-tone-blue-bg px-[15px] py-2.5 text-sm leading-6">
+      <div hidden={!text && !files} className="max-w-[80%] rounded-[14px] bg-muted px-3.5 py-[9px] text-sm leading-[1.65]">
         <p className="wrap-anywhere whitespace-pre-wrap"><WithLinks text={all ? text : `${text.slice(0, LONG).trimEnd()}…`} /></p>
         {!all && <button type="button" className="mt-1 text-[13px] font-medium underline underline-offset-4" onClick={() => setAll(true)}>Show all of it</button>}
         {files?.map((name, at) => <p key={at} className="mt-1 flex items-center gap-1.5 text-[13px]"><FileIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" /><span className="wrap-anywhere">{name}</span></p>)}

@@ -13,7 +13,7 @@ type Props = {
 /** The one line at the top of every page: where you are, how it is doing, and what you can do. */
 export function Bar({ title, trail = [], badge, actions }: Pick<Props, 'title' | 'trail' | 'badge' | 'actions'>) {
   return (
-    <header className="flex min-h-13 shrink-0 items-center gap-2.5 py-2 pr-3 pl-3.5">
+    <header className="flex min-h-12 shrink-0 items-center gap-2 border-b px-2.5 py-1">
       <SidebarTrigger className="text-muted-foreground" />
       {/* Beside tabs the title keeps its width, and they go on a second line. A very long title still leaves them room. */}
       <div className="mr-auto flex min-w-0 items-center gap-2 text-sm has-[[role=group]]:[&>h1]:max-w-[max(10rem,calc(100%-15rem))] has-[[role=group]]:[&>h1]:shrink-0">
@@ -24,7 +24,7 @@ export function Bar({ title, trail = [], badge, actions }: Pick<Props, 'title' |
           </Fragment>
         ))}
         <h1 title={title} className="truncate font-medium">{title}</h1>
-        {badge && <span className="ml-1 flex shrink-0 items-center gap-2 has-[>[role=group]]:min-w-0 has-[>[role=group]]:shrink">{badge}</span>}
+        {badge && <span className="ml-1 flex shrink-0 items-center gap-2 has-[>[role=group]]:ml-3 has-[>[role=group]]:min-w-0 has-[>[role=group]]:shrink">{badge}</span>}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
     </header>
@@ -41,7 +41,7 @@ export function Page({ title, about, trail, icon, badge, actions, className, chi
   return (
     <>
       <Bar title={title} trail={trail} badge={badge} actions={actions} />
-      <Scroll className={cn('max-w-[1120px] gap-5 pt-2 pb-8', className)}>
+      <Scroll className={cn('max-w-[1120px] gap-5 pt-6 pb-8', className)}>
         {(about || icon) && <div className="flex items-center gap-3 px-1 text-sm text-muted-foreground">{icon}<div className="min-w-0 flex-1">{about}</div></div>}
         {children}
       </Scroll>

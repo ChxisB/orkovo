@@ -3,6 +3,7 @@ import { ChevronRightIcon, MinusIcon, PlusIcon, Undo2Icon, type LucideIcon } fro
 import { Button } from '@/components/ui/button'
 import type { Task } from '@/lib/api'
 import { duration, statusNow, waitedMs, workedMs, type Tone } from '@/lib/format'
+import { peek } from '@/lib/peek'
 import { cn } from '@/lib/utils'
 
 const TONES: Record<Tone, string> = {
@@ -83,6 +84,18 @@ export function Section({ title, about, action, foot, className, children, ...pr
 /** The rows of a card, with a line above each. */
 export const Rows = ({ className, ...props }: ComponentProps<'div'>) => <div className={cn('lined border-t', className)} {...props} />
 export const Row = ({ className, ...props }: ComponentProps<'div'>) => <div className={cn('flex items-center gap-3 px-5 py-3.5', className)} {...props} />
+/** One line of a flat list, with a line above it. */
+export const Ruled = ({ children }: { children: ReactNode }) => <div className="relative flex min-h-10 items-center gap-3 border-t text-sm hover:bg-muted/60">{children}</div>
+
+/** A task on such a line. The name opens it, wherever you click in the row. */
+export function TaskLine({ task, about, children }: { task: Task; about: string; children: ReactNode }) {
+  return (
+    <Ruled>
+      <a href={`#/tasks/${task.id}`} onClick={peek(task.id)} title={task.title} className="min-w-0 truncate outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50">{task.title}</a>
+      <span className="shrink-0 text-[13px] text-muted-foreground">{about}</span><span className="ml-auto flex shrink-0">{children}</span>
+    </Ruled>
+  )
+}
 export const Nothing = ({ children }: { children: ReactNode }) => <p className="border-t px-5 py-6 text-sm text-muted-foreground">{children}</p>
 
 /** One line of text in which `words like this` are code. */
