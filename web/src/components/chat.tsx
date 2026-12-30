@@ -106,17 +106,18 @@ export function ChatStart({ draft, project, at, left }: { draft: string; project
   const [picked, setProvider] = useState<Provider>()
   const provider = picked ?? state.spaces[full?.space ?? space].provider
   const name = aiName(provider)
+  const who = <AiSelect quiet label="Who you chat with" accounts={full && aiFor(state, full)} value={provider} onChange={setProvider} />
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
         <h2 className="text-2xl font-semibold tracking-tight">What should {name} do?</h2>
-        <p className="max-w-[46ch] text-sm text-muted-foreground">It already knows the project’s context, standards and design system.</p>
+        <p className="max-w-[46ch] text-sm text-muted-foreground">It already knows the project’s context, standards and design system. Ask for work, and it plans it and splits it into tasks.</p>
       </div>
       <Foot>
         <MessageBox
           id={draft} label={`Message ${name}`} placeholder="Ask anything, or say what to make" project={project}
           left={left}
-          modes={{ normal: <AiSelect quiet label="Who you chat with" accounts={full && aiFor(state, full)} value={provider} onChange={setProvider} /> }}
+          modes={{ normal: who, factory: who }}
           onSend={(message) => begin(message, { project: project.id, provider, send, at })}
         />
       </Foot>
@@ -169,7 +170,7 @@ export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { c
     return first
   })
   // From a Normal chat to the Factory: what Claude said is work, or what was typed here in Factory mode.
-  const toFactory = (body: { text?: string; title?: string; later?: boolean }) => request<{ id: string }>('POST', `/chats/${chat.id}/factory`, { ...body, work: guessWork(body.text ?? body.title ?? '') ?? 'code' })
+  const toFactory = (body: { text?: string; title?: string; later?: boolean }) => request<{ id: string }>('POST', `/chats/${chat.id}/factory`, { ...body, work: guessWork(body.text ?? body.title ?? '') })
   const doIt = (title: string, later?: boolean) => press(async () => {
     await toFactory({ title, later })
     await again()
@@ -246,7 +247,7 @@ export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { c
           : live ? `${away ? `Open in ${where}. ` : ''}${name} reads your message ${nextRead}.` : chat.state === 'open' ? (chat.synced ? `Open in ${where}. Your message goes into the same chat.` : `Open in ${where} since before you let Orkovo write there, so sending from here carries on in a copy. Reopen it there to keep one chat.`) : chat.state === 'stop' ? 'Stopped. Send a message to carry on.' : modes ? undefined : 'Send a message to carry on with this chat.'}
         onSend={async (message) => {
           if (message.mode === 'test') return begin(message, { project: chat.projectId, send })
-          if (message.mode !== 'factory') return post('send', { ...message, work: guessWork(message.text) ?? 'code', question: chat.question?.id })
+          if (message.mode !== 'factory') return post('send', { ...message, work: guessWork(message.text), question: chat.question?.id })
           await toFactory(message)
           await again()
           // The chat stays, and the new TODO shows beside it. A closed panel would hide that it was made.

@@ -50,7 +50,7 @@ export default function DashboardPage() {
           {total && <>In the last 7 days, {plural(total.week, 'task was', 'tasks were')} done and the AI worked <span className="whitespace-nowrap">{duration(total.worked)}</span>.</>}
           {reading && <Skeleton className="inline-block h-3.5 w-64 max-w-full align-middle" />}
         </>}
-        actions={<Button asChild size="lg"><a href="#/">{waits ? <>Go to them<ArrowRightIcon data-icon="inline-end" /></> : <><PlusIcon data-icon="inline-start" />New task</>}</a></Button>}
+        actions={<Button asChild size="lg"><a href={waits ? '#/' : '#/chats/new'}>{waits ? <>Go to them<ArrowRightIcon data-icon="inline-end" /></> : <><PlusIcon data-icon="inline-start" />New chat</>}</a></Button>}
       >
         {total && total.perDay.some(Boolean) ? <DayBars className="p-0" title="Tasks finished in the last 14 days" days={data!.days} values={total.perDay} label="Finished tasks on each day" />
           // As high as the chart, so the page does not jump.

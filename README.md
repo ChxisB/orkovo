@@ -194,8 +194,9 @@ These are the steps for code you start with:
 
 ### Kinds of work
 
-When you write a new task, Orkovo picks the kind of work from your words. You can
-choose another one. Each kind has its own steps, and you can change those too.
+Orkovo picks the kind of work from your words. On Home, in
+[Factory](#normal-factory-and-test) mode, you can choose another one. Each kind has
+its own steps, and you can change those too.
 
 | Kind | Good for | Steps |
 | --- | --- | --- |
@@ -352,7 +353,7 @@ Tokens and cost count Claude only, not OpenAI or Google.
 
 Press a project in the menu on the left to open its **Overview**. It opens the
 same way, with what matters most there, the start of what the project says it is,
-a chart, and buttons for a new task and a new chat. Below are the same four
+a chart, and a button for a new chat. Below are the same four
 numbers, its [plans](#plans), the tasks that are going on with how far each one
 is, and its code and AI use. On the side are what the project is, such as its
 branch and last commit, a few more numbers and its three newest chats. In a
@@ -379,9 +380,10 @@ of its sub-tasks are done, such as 2/5.
 | **Today** to **Older** | What is finished, by day |
 | **No longer needed** | Tasks you put aside. It stays closed, and **Bring back** gets one again |
 
-**New task** above the list opens the full form. The search on **Chats** finds
-tasks by their name, project, plan or Jira key. To find any task, chat or project
-from anywhere, press ⌘K on a Mac, or Ctrl K.
+**New chat** above the list starts a chat, which splits the work you ask for into
+tasks. The search on **Chats** finds tasks by their name, project, plan or Jira
+key. To find any task, chat or project from anywhere, press ⌘K on a Mac, or
+Ctrl K.
 
 Small faces on the line of a task show who is on it: the [agents](#agents) working
 on it now, or else the ones that did. Where there is no agent, it is the letter of
@@ -553,12 +555,19 @@ The message box on Home, in Chats and in a chat is on **Normal**, **Factory** or
 - **It switches by itself.** Write “Can we plan a sign-up page?” or “Fix the
   total” on Normal and the box goes to Factory. A task started that way waits for
   your OK before anything is built. Press Tab to change it. This reads English only.
-- **Normal hands work over.** When you ask it to make or change something, it
-  gives that to the factory, as one task or several. The chat stays open, and
-  each task is a TODO in its sidebar. If you chose Normal with Tab, it offers
-  **Do it in Factory** instead. Asking it to
+- **A chat splits the work.** On Home or in a new chat, Normal and Factory both
+  open a chat. Ask it to make or change something, and it plans the split, says
+  how it split it, and starts one task for each piece that can be built and
+  checked by itself. Each task is a TODO in its sidebar. In a chat that is
+  already open, a message sent on Factory makes one task.
+- **When a task waits for your OK.** A task that the chat starts by itself waits
+  for your OK before anything is built. If you picked Factory yourself, the tasks
+  from your first message follow the project’s setting for that OK.
+- **You can stay in Normal.** If you chose Normal with Tab, the chat offers
+  **Do it in Factory** and starts nothing. Asking it to
   [add tasks](#add-tasks-by-asking) only adds them.
-- **Normal is made to be quick.** Claude answers with Sonnet at low effort, and
+- **Normal is made to be quick.** A new chat on Factory is this quick chat too.
+  Claude answers with Sonnet at low effort, and
   leaves out your Claude Code hooks and connected services. Commands you denied
   stay denied. After an answer it waits 5 minutes for your next message.
 - **Test shows what it found.** Say what to try, such as “sign up and book a
@@ -759,8 +768,8 @@ press a box to see its code. The task has it on its **Flow map** tab, and in
 
 Every Claude Code chat in your projects is in one list, together with your
 [tasks](#tasks), and what needs you is on top. A task has one line there, not one
-for each of its steps. **New chat** starts one in
-[Normal, Factory or Test](#normal-factory-and-test). Open a chat to read along,
+for each of its steps. **New chat** starts one. Ask for work, and it plans it and
+[splits it into tasks](#normal-factory-and-test). Open a chat to read along,
 tell Claude something while it works, or carry on with an old one. Chats with
 OpenAI and Google that you start in Orkovo are in the same list.
 

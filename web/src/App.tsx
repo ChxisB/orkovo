@@ -14,7 +14,6 @@ import ChatsPage from '@/pages/chats'
 import CleanUpPage from '@/pages/clean-up'
 import DashboardPage from '@/pages/dashboard'
 import { DesignPage, DesignsPage, ImportDesignPage } from '@/pages/designs'
-import NewTaskPage from '@/pages/new-task'
 import HomePage from '@/pages/home'
 import ProjectPage from '@/pages/project'
 import SchedulesPage from '@/pages/schedules'
@@ -29,8 +28,8 @@ declare const __VERSION__: string
 /** A server from before the first steps does not know who is ready. */
 const canSetUp = (state: State) => state.version === __VERSION__
 
-/** The board, list and flow of tasks are gone, so an old link to them leads to the chats. */
-const newAddress = (path: string) => path.replace(/^\/tasks\/?$/, '/chats').replace(/^\/projects\/([^/]+)\/tasks\/?$/, '/projects/$1/chat')
+/** The board, list and flow of tasks and the form for a new one are gone, so an old link to them leads to the chats. */
+const newAddress = (path: string) => path.replace(/^\/tasks\/?$/, '/chats').replace(/^\/projects\/([^/]+)\/tasks\/?$/, '/projects/$1/chat').replace(/^\/tasks\/new(\/[^/]+)?.*$/, '/chats/new$1')
 
 function readPath() {
   const path = location.hash.slice(1) || '/'
@@ -60,8 +59,6 @@ function Page({ path, view, space }: { path: string; view: View; space: SpaceId 
   const [, name, id, tab, artifact] = path.split('/')
   if (name === 'settings' && id === 'standards') return tab === 'import' ? <ImportStandardsPage /> : <StandardsPage />
   if (name === 'settings' && id === 'design') return tab === 'import' ? <ImportDesignPage /> : tab ? <DesignPage key={tab} id={tab} part={artifact} /> : <DesignsPage />
-  // It starts again in another view, so words typed for one side are never added to the other.
-  if (name === 'tasks' && id === 'new') return <NewTaskPage key={`${view} ${path}`} projectId={tab} artifact={artifact} />
   if (name === 'tasks' && id) return <TaskPage key={id} id={id} tab={tab} />
   if (name === 'dashboard') return <DashboardPage />
   if (name === 'chats') return <ChatsPage id={id} projectId={tab} />

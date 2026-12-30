@@ -493,7 +493,7 @@ const routes = {
       for (const project of config.projects) if (project.design === id) project.design = ''
     }),
 
-  // With `auto`, the wording picked the Factory and not the person, so the plan waits for their OK.
+  // With `auto`, nobody chose the Factory in so many words, so the plan waits for their OK.
   'POST /api/tasks': ({ body }) => factory.add({ ...body, details: chats.keep({ text: body.details, files: body.files }) }, { approve: body.auto === true }),
   'GET /api/tasks/:id': ({ id }) => {
     const { base, ...task } = getTask(id) ?? {}

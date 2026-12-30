@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { accountOf, artifactsOf, go, payerOf, sidesOf, useStore, type Artifact, type Project } from '@/lib/api'
 import { ago, plural, SPACE } from '@/lib/format'
+import { drafts } from '@/lib/kept'
 
 // One found in the Claude history of this computer, which claude.ai's list doesn't have, counts as yours.
 const OWNERS = [
@@ -85,7 +86,7 @@ function PillRow({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Everything on claude.ai. Pressing one links it to the project, or takes it out again. */
-export function LinkArtifacts({ project, onClose, onLink }: { project: Project; onClose: () => void; onLink?: (slug: string, on: boolean) => void }) {
+function LinkArtifacts({ project, onClose }: { project: Project; onClose: () => void }) {
   const { state, send } = useStore()
   const [owner, setOwner] = useState('all')
   const [filter, setFilter] = useState('')
@@ -103,10 +104,7 @@ export function LinkArtifacts({ project, onClose, onLink }: { project: Project; 
   ]
   const chosen = filters.find(({ name }) => name === filter) ?? filters[0]
   const shown = listed.filter(chosen.has)
-  const toggle = async (item: Artifact) => {
-    const on = !project.artifacts.includes(item.url)
-    if (await send('POST', `/projects/${project.id}/artifacts`, { slug: item.slug, on })) onLink?.(item.slug, on)
-  }
+  const toggle = (item: Artifact) => send('POST', `/projects/${project.id}/artifacts`, { slug: item.slug, on: !project.artifacts.includes(item.url) })
 
   return (
     <Dialog open onOpenChange={onClose}>
@@ -142,6 +140,12 @@ function Details({ item, project, onClose }: { item: Artifact; project: Project;
   const has = (task: (typeof tasks)[number]) => task.artifacts.some(({ url }) => url === item.url)
   const used = state.tasks.filter((task) => task.projectId === project.id && has(task))
   const open = tasks.filter((task) => task.projectId === project.id && task.status !== 'done' && !has(task))
+  // Added under what was typed for this project's new chat and not sent. The chat gives each task it makes the artifacts that are linked there.
+  const chat = () => {
+    const key = `new chat ${project.id}`
+    drafts.set(key, [drafts.get(key), `${item.title}: ${item.url}`].filter(Boolean).join('\n'))
+    go(`/projects/${project.id}/chat/new`)
+  }
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-5 overflow-y-auto p-6 sm:max-w-3xl">
@@ -155,7 +159,7 @@ function Details({ item, project, onClose }: { item: Artifact; project: Project;
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button><PlusIcon />Use in a task</Button></DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="max-w-80">
-              <DropdownMenuItem onSelect={() => go(`/tasks/new/${project.id}/${item.slug}`)}><PlusIcon />A new task</DropdownMenuItem>
+              <DropdownMenuItem onSelect={chat}><PlusIcon />A new chat</DropdownMenuItem>
               {open.length > 0 && <><DropdownMenuSeparator /><DropdownMenuLabel>Which task?</DropdownMenuLabel>{open.map((task) => <DropdownMenuItem key={task.id} onSelect={() => send('POST', `/tasks/${task.id}/artifacts`, { slug: item.slug })}>{task.title}</DropdownMenuItem>)}</>}
             </DropdownMenuContent>
           </DropdownMenu>

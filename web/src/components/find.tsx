@@ -16,7 +16,7 @@ const PLACES: [string, string, string][] = [
   ['This computer', 'settings vs code start login storage', '/settings/computer'], ['Schedules', 'reminder repeat', '/schedules'], ['Add a project', 'folder', '/add'], ['Clean up storage', 'disk space', '/clean-up'],
 ]
 
-/** Finds a task, chat, project or page of this side, and starts a new task from the same words. */
+/** Finds a task, chat, project or page of this side, and starts a new chat from the same words. */
 export function Find() {
   const [open, setOpen] = useState(false)
   useEffect(() => {
@@ -35,7 +35,7 @@ export function Find() {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent showCloseButton={false} className="top-[14vh] w-[620px] max-w-[calc(100%-2rem)] translate-y-0 gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-[620px]">
         <DialogTitle className="sr-only">Search</DialogTitle>
-        <DialogDescription className="sr-only">Type to find something, or to describe a new task. The arrow keys and Enter choose.</DialogDescription>
+        <DialogDescription className="sr-only">Type to find something, or to start a chat. The arrow keys and Enter choose.</DialogDescription>
         <Finder close={() => setOpen(false)} />
       </DialogContent>
     </Dialog>
@@ -59,7 +59,7 @@ function Finder({ close }: { close: () => void }) {
     ...pick(chats.filter((chat) => ids.has(chat.projectId) && !chat.task).map((chat) => ({ group: 'Chats', name: chat.title, also: chat.project, word: ago(chat.at), to: `/chats/${chat.id}` }))),
     ...pick(projects.map((project) => ({ group: 'Projects', name: project.name, also: project.tags.join(' '), word: '', to: `/projects/${project.id}` }))),
     ...(words.length ? pick(PLACES.filter(([, , to]) => to !== '/clean-up' || state.trashName).map(([name, also, to]) => ({ group: 'Go to', name, also, word: '', to }))) : []),
-    ...(words.length && projects.length ? [{ group: 'New', name: `Start a task: “${text.trim()}”`, word: '', to: '/', act: () => drafts.set(`home ${view}`, text.trim()) }] : []),
+    ...(words.length && projects.length ? [{ group: 'New', name: `Start a chat: “${text.trim()}”`, word: '', to: '/', act: () => drafts.set(`home ${view}`, text.trim()) }] : []),
   ]
   const now = Math.min(at, found.length - 1)
   const choose = (item?: Found) => {
@@ -76,7 +76,7 @@ function Finder({ close }: { close: () => void }) {
       <div className="flex items-center gap-3 border-b px-4.5">
         <SearchIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         <input
-          autoFocus role="combobox" aria-expanded aria-controls="found" aria-activedescendant={found.length ? `found-${now}` : undefined} aria-label="Search, or describe a new task" placeholder="Search, or describe a new task" value={text}
+          autoFocus role="combobox" aria-expanded aria-controls="found" aria-activedescendant={found.length ? `found-${now}` : undefined} aria-label="Search, or start a chat" placeholder="Search, or start a chat" value={text}
           onChange={(event) => { setText(event.target.value); setAt(0) }}
           onKeyDown={(event) => {
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); move(event.key === 'ArrowDown' ? 1 : -1) }

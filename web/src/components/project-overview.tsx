@@ -1,6 +1,6 @@
 // The Overview tab of a project: what needs you, its plans, what goes on, its code and AI use, and on the side what it is, more numbers and its newest chats.
 import { useState } from 'react'
-import { CircleCheckIcon, FlagIcon, HandIcon, LoaderIcon, MessageSquareIcon, PlusIcon } from 'lucide-react'
+import { CircleCheckIcon, FlagIcon, HandIcon, LoaderIcon, MessageSquareIcon } from 'lucide-react'
 import { ActivityNumbers, useActivity } from '@/components/activity'
 import { Nothing, Row, Rows, StateWord } from '@/components/bits'
 import { ChatRow, useChats } from '@/components/chat'
@@ -40,10 +40,7 @@ export function ProjectOverview({ project }: { project: Project }) {
       <Hero
         headline={headlineOf(now)}
         text={!gone && (about ? <p title={about} className="line-clamp-3 wrap-anywhere">{about}</p> : !context.error && <Skeleton className="h-3.5 w-72 max-w-full" />)}
-        actions={<>
-          <Button asChild size="lg"><a href={`#/tasks/new/${project.id}`}><PlusIcon data-icon="inline-start" />New task</a></Button>
-          <Button asChild size="lg" variant="outline"><a href={`#/projects/${project.id}/chat/new`}><MessageSquareIcon data-icon="inline-start" />New chat</a></Button>
-        </>}
+        actions={<Button asChild size="lg"><a href={`#/projects/${project.id}/chat/new`}><MessageSquareIcon data-icon="inline-start" />New chat</a></Button>}
       >
         <FinishedDays days={data?.days} perDay={total?.perDay} error={error} />
       </Hero>

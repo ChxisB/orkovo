@@ -31,14 +31,14 @@ const MODES = {
 const ORDER = Object.keys(MODES) as Mode[]
 const lastMode = () => ORDER.find((mode) => mode === localStorage.getItem('orkovo-mode')) ?? 'normal'
 
-/** The first message of something new: a chat that answers at once, a task for the Factory, or a test. `at` is the address the new chat opens under. */
+/** The first message of something new: a chat, which splits the work into tasks, or a test. `at` is the address the new chat opens under. */
 export async function begin({ mode, auto, stay, ...message }: Message, { project, provider, work, send, at = '/chats' }: { project: string; provider?: Provider; work?: Work; send: <T>(method: string, path: string, body: object) => Promise<T | undefined>; at?: string }) {
-  const kind = work ?? guessWork(message.text) ?? 'code'
-  if (mode === 'normal') {
-    const { id } = await request<{ id: string }>('POST', '/chats', { ...message, project, provider, mode, stay, work: kind })
+  if (mode !== 'test') {
+    // Always a Normal chat, as any other mode may change files. `stay` is only set where Normal was picked, so never in the Factory.
+    const { id } = await request<{ id: string }>('POST', '/chats', { ...message, project, provider, mode: 'normal', stay, auto, byHand: mode === 'factory' && !auto, work: work ?? guessWork(message.text) })
     return go(`${at}/${id}`)
   }
-  const task = await send<Task>('POST', '/tasks', { projectId: project, ...titleOf(message.text || message.files[0].name), files: message.files, work: kind, auto, tryOut: mode === 'test', start: true })
+  const task = await send<Task>('POST', '/tasks', { projectId: project, ...titleOf(message.text || message.files[0].name), files: message.files, tryOut: true, start: true })
   if (!task) return false
   go(`/tasks/${task.id}`)
 }

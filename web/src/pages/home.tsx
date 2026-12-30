@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CheckIcon, PlusIcon, SlidersHorizontalIcon } from 'lucide-react'
+import { CheckIcon, PlusIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { LineRow, Quiet, SmallHead, StateWord, useClock } from '@/components/bits'
 import { begin, MessageBox, QuietTrigger } from '@/components/message-box'
@@ -61,7 +61,7 @@ export default function HomePage() {
       )}
 
       <p className="mt-auto text-center text-[13px] text-muted-foreground">
-        {low ? <span className="text-tone-amber-fg">This computer is low on storage.</span> : room ? 'This computer has enough memory and storage.' : <span className="text-tone-amber-fg">This computer is low on memory, so new tasks may be slow.</span>}
+        {low ? <span className="text-tone-amber-fg">This computer is low on storage.</span> : room ? 'This computer has enough memory and storage.' : <span className="text-tone-amber-fg">This computer is low on memory, so tasks may be slow.</span>}
         {low && state.trashName && <> <a href="#/clean-up" className="text-foreground underline underline-offset-4">Clean up</a></>}
         <span className="sr-only"> {Math.round(memory.free / 1e9)} GB of memory and {Math.round(disk.free / 1e9)} GB of storage are free.</span>
       </p>
@@ -79,7 +79,7 @@ function TaskRow({ task, about, children }: { task: Task; about: string; childre
   )
 }
 
-/** Type it, press Enter, and it starts. The full form is one click away. */
+/** Type it and press Enter: a chat opens, and it splits the work into tasks. */
 function NewTask() {
   const { projects, send, view } = useStore()
   const [chosen, setChosen] = useState(() => localStorage.getItem('orkovo-project') ?? '')
@@ -102,13 +102,10 @@ function NewTask() {
         </Select>
       }
       modes={{ factory: (
-        <>
-          <Select value={work} onValueChange={(next) => setWork(next as Work)}>
-            <QuietTrigger aria-label="Kind of work"><SelectValue /></QuietTrigger>
-            <SelectContent align="end"><SelectItem value="auto">Any kind of work</SelectItem>{WORKS.map((id) => <SelectItem key={id} value={id}>{WORK[id].name}</SelectItem>)}</SelectContent>
-          </Select>
-          <Button asChild variant="ghost" size="icon-sm" title="More choices" className="rounded-[9px] text-muted-foreground"><a href={`#/tasks/new/${project.id}`}><SlidersHorizontalIcon /><span className="sr-only">More choices for this task</span></a></Button>
-        </>
+        <Select value={work} onValueChange={(next) => setWork(next as Work)}>
+          <QuietTrigger aria-label="Kind of work"><SelectValue /></QuietTrigger>
+          <SelectContent align="end"><SelectItem value="auto">Any kind of work</SelectItem>{WORKS.map((id) => <SelectItem key={id} value={id}>{WORK[id].name}</SelectItem>)}</SelectContent>
+        </Select>
       ) }}
       onSend={async (message) => {
         const sent = await begin(message, { project: project.id, work: message.mode === 'factory' && work !== 'auto' ? work : undefined, send })
