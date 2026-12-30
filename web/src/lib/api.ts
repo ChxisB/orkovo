@@ -74,6 +74,7 @@ export type Task = {
   heldBy: string; worktree?: { root: string; path: string; branch: string } | null; branch: string; note?: string
   createdAt: string; updatedAt: string; startedAt: string | null; doneAt: string | null; hasMap: boolean; hasPlan: boolean; runs: Run[]
   /** The plan this task is a part of, or empty. */ group: string
+  /** The chat it was made from. */ chat?: string
   /** How many agents may work on it at once, when the task has a number of its own. */ maxAgents?: number
   jira?: { id: string; key: string; url: string; status: string }; /** Why it was dismissed without the person. */ gone?: string
   /** How many there are. */ comments: number

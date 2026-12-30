@@ -13,8 +13,8 @@ import { Questions, useTaskQuestion, useTomorrow, type Asked } from '@/component
 import { Foot, keepPlace, Log, Mine, NowLine, SideButton, Split, useEnd, useSide, Who } from '@/components/story'
 import { Button } from '@/components/ui/button'
 import { useViewer } from '@/components/viewer'
-import { aiFor, go, keepSame, request, useStore, withSteps, type Chat, type ChatItem, type ChatPicture, type ChatState, type OpenChat, type Provider } from '@/lib/api'
-import { aiName, clock, daysAgo, guessWork, isSnoozed, plural, questionsOf, SPACE, type Tone } from '@/lib/format'
+import { aiFor, go, keepSame, request, useStore, withSteps, type Chat, type ChatItem, type ChatPicture, type ChatState, type OpenChat, type Provider, type Task } from '@/lib/api'
+import { aiName, clock, daysAgo, guessWork, isSnoozed, plural, questionsOf, SPACE, wordOf, type Tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const STATE: Record<ChatState, [string, Tone]> = { ask: ['Needs your answer', 'amber'], work: ['Working', 'blue'], open: ['Nothing running', 'plain'], stop: ['Stopped', 'plain'], done: ['Finished', 'green'] }
@@ -26,7 +26,7 @@ type Answer = { chats: Chat[]; chat: (Omit<OpenChat, 'items'> & { items?: ChatIt
 
 /** Reads the list and the open chat when there is news of them, and now and then to be sure. With a `project`, the list is of that one only. */
 export function useChats(id: string, project = '') {
-  const [page, setPage] = useState<{ id: string; chats: Chat[]; chat: OpenChat | null }>()
+  const [page, setPage] = useState<{ id: string; project: string; chats: Chat[]; chat: OpenChat | null }>()
   const again = useRef(async () => {})
   useEffect(() => {
     let on = true, timer = 0, turn = 0, last = '', readAt = 0, reading = false, heard = false
@@ -53,7 +53,7 @@ export function useChats(id: string, project = '') {
         const before: ChatItem[] = chat?.items ?? []
         const items = next.chat?.items ? keepSame(before, next.chat.items) : before
         chat = next.chat && { ...next.chat, items }
-        setPage({ id, chats: next.chats, chat })
+        setPage({ id, project, chats: next.chats, chat })
         last = text
       }
       if (document.hidden) return
@@ -75,7 +75,8 @@ export function useChats(id: string, project = '') {
     document.addEventListener('visibilitychange', seen)
     return () => ((on = false), clearTimeout(timer), removeEventListener('orkovo-chats', news), document.removeEventListener('visibilitychange', seen))
   }, [id, project])
-  return { chats: page?.chats, chat: page?.id === id ? page.chat : undefined, again }
+  // Just after a switch, what was read last is still of the project before.
+  return { chats: page?.project === project ? page.chats : undefined, chat: page?.id === id ? page.chat : undefined, again }
 }
 
 export function timeOf({ state, at }: Chat) {
@@ -86,14 +87,15 @@ export function timeOf({ state, at }: Chat) {
 }
 
 /** One chat in a list. `short` leaves out the project and the AI, for the list inside a project. */
-export function ChatRow({ chat, at = '/chats', short, current }: { chat: Chat; /** The address the chats live under. */ at?: string; short?: boolean; /** The one that is open. */ current?: boolean }) {
+export function ChatRow({ chat, at = '/chats', short, current, todo }: { chat: Chat; /** The address the chats live under. */ at?: string; short?: boolean; /** The one that is open. */ current?: boolean; /** A TODO of it that the line speaks for. */ todo?: Task }) {
+  const word = todo && wordOf(todo)
   return (
     <LineRow className={cn(current && 'bg-muted hover:bg-muted')}>
       <a href={`#${at}/${chat.id}`} title={chat.title} aria-current={current ? 'page' : undefined} className={cn('min-w-0 truncate font-medium outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-3 focus-visible:after:ring-ring/50', short && 'mr-auto')}>{chat.title}</a>
       {!short && <span className="mr-auto min-w-24 shrink-0 truncate text-[13px] text-muted-foreground">{chat.project}{chat.provider && `, ${aiName(chat.provider)}`}</span>}
       {/* A folder on both sides: whose plan it last worked with. */}
       {chat.side && !chat.foreign && <span className="shrink-0 text-xs text-muted-foreground"><span className="sr-only">Plan: </span>{SPACE[chat.side].name}</span>}
-      {chat.state === 'ask' ? <Word tone="amber">Answer</Word> : chat.state === 'work' ? <Word tone="blue" live>Working</Word> : <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{timeOf(chat)}</span>}
+      {chat.state === 'ask' ? <Word tone="amber">Answer</Word> : word ? <Word tone={word.tone} live={word.live}>{word.label}</Word> : chat.state === 'work' ? <Word tone="blue" live>Working</Word> : <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{timeOf(chat)}</span>}
     </LineRow>
   )
 }
@@ -221,7 +223,16 @@ export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { c
         <Log end={end} onClick={onClick}>
           {from > 0 && <Button variant="ghost" size="sm" disabled={busy} className="self-center text-muted-foreground" onClick={() => press(showEarlier)}>Show earlier messages</Button>}
           {/* A step has its own key, so what was opened in it stays open when lines are added. */}
-          {items.map((item, index) => <Item key={item.kind === 'step' ? item.id : index - (older?.items.length ?? 0)} item={item} provider={chat.provider} first={opens[index]} onFactory={doIt} />)}
+          {items.map((item, index) => {
+            const key = item.kind === 'step' ? item.id : index - (older?.items.length ?? 0)
+            if (!isTodo(item)) return <Item key={key} item={item} provider={chat.provider} first={opens[index]} onFactory={doIt} />
+            // Those that were made one after the other are one line, drawn where the first is.
+            if (index && isTodo(items[index - 1])) return null
+            const end = items.findIndex((other, at) => at > index && !isTodo(other))
+            const made = items.slice(index, end < 0 ? undefined : end)
+            const waits = made.every((one) => one.kind === 'factory' && one.starts)
+            return <Button key={key} variant="ghost" size="sm" className="h-auto min-h-8 self-center py-1 whitespace-normal text-muted-foreground" onClick={() => side.show('overview')}>{plural(made.length, 'TODO')} added{waits && `. Nothing is done until you start ${made.length === 1 ? 'it' : 'them'}.`}</Button>
+          })}
           {chat.text && <>{mine && <Who provider={chat.provider} />}<Said writing item={{ kind: 'claude', at: '', text: chat.text }} name={name} /></>}
           {chat.waiting.map((message, index) => <Mine key={index} {...message} under={message.lost || !chat.items.length ? '' : chat.state === 'open' ? 'On its way' : `${name} reads this ${nextRead}`} />)}
           {chat.waiting.some((message) => message.lost) && (
@@ -261,14 +272,17 @@ export function Conversation({ chat, again, at = '/chats', top: Top = Bar }: { c
   )
 }
 
+/** A line that a task was made of. It is a TODO beside the chat, so the chat only says that it was added. */
+const isTodo = (item: ChatItem) => item.kind === 'factory' && Boolean(item.taskId)
+
 const Item = memo(function Item({ item, provider, first, onFactory }: { item: ChatItem; provider?: Provider; /** The AI starts to speak here. */ first: boolean; onFactory: (title: string, later?: boolean) => void }) {
   const name = aiName(provider)
   if (item.kind === 'me') return <Mine {...item} under={item.read ? `Read by ${name}` : ''} />
+  // One that has a task is not drawn here, so this is an offer.
   if (item.kind === 'factory') return (
     <div className="flex flex-col items-center gap-2 text-center text-[13px] text-muted-foreground">
-      {item.taskId && <p className="font-medium text-foreground wrap-anywhere">{item.text}</p>}
-      <p className="wrap-anywhere">{!item.taskId ? (item.later ? `A task to add: “${item.text}”.` : `This is work for the Factory: “${item.text}”. Normal changes nothing.`) : item.starts ? 'Added to Factory. Nothing is done until you start it.' : item.plans ? 'Started in Factory. Nothing is built until you say OK to the plan.' : 'Started in Factory.'}</p>
-      {item.taskId ? <Button asChild variant="outline" size="sm"><a href={`#/tasks/${item.taskId}`}>Open the task</a></Button> : <Button variant="outline" size="sm" onClick={() => onFactory(item.text, item.later)}>{item.later ? 'Add the task' : 'Do it in Factory'}</Button>}
+      <p className="wrap-anywhere">{item.later ? `A task to add: “${item.text}”.` : `This is work for the Factory: “${item.text}”. Normal changes nothing.`}</p>
+      <Button variant="outline" size="sm" onClick={() => onFactory(item.text, item.later)}>{item.later ? 'Add the task' : 'Do it in Factory'}</Button>
     </div>
   )
   return <>{first && <Who provider={provider} />}<Said item={item} name={name} /></>

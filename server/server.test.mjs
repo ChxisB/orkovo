@@ -5477,6 +5477,34 @@ test('what was typed and not sent is kept, and the Chats of a project lead back 
   assert.doesNotThrow(() => { drafts.set('one', 'more'); keepOpen('p', { task: 't' }) })
 })
 
+test('a task made from a chat is a TODO of it: the line of the chat speaks for it, and it is still found', async () => {
+  const { inGroups } = await import('../web/src/lib/format.ts')
+  const at = new Date(Date.now() - 10 * 864e5).toISOString()
+  const task = (id, status, chat, more) => ({ id, status, chat, runs: [], steps: [], step: '', updatedAt: at, doneAt: null, ...more })
+  const asks = (snooze) => ({ runs: [{ status: 'waiting', question: { kind: 'claude' }, snooze }] })
+  const busy = { runs: [{ status: 'running' }] }
+  // Each chat is finished and old, so only its TODOs can move it up.
+  const chats = ['asks', 'checks', 'works', 'waits', 'quiet'].map((id) => ({ id, state: 'done', at }))
+  const tasks = [
+    task('w1', 'active', 'asks', busy), task('c1', 'done', 'asks', { ready: true, doneAt: at }), task('a1', 'active', 'asks', asks()),
+    task('w2', 'active', 'checks', busy), task('c2', 'done', 'checks', { ready: true, doneAt: at }),
+    task('w3', 'active', 'works', busy),
+    task('held', 'active', 'waits', { heldBy: 'w3' }), task('tomorrow', 'active', 'waits', asks(new Date(Date.now() + 864e5).toISOString())),
+    task('lost', 'failed', 'removed chat'), task('own', 'failed'),
+  ]
+  const lines = (groups) => Object.fromEntries(groups.map(([name, items]) => [name, items.map((item) => item.chat?.id ?? item.task.id).sort()]))
+  const groups = inGroups(chats, tasks)
+  assert.deepEqual(lines(groups), { 'Needs you': ['asks', 'checks', 'lost', 'own'], 'Going on': ['works'], Older: ['quiet', 'waits'] })
+  const spoken = Object.fromEntries(groups.flatMap(([, items]) => items.filter((item) => item.chat).map((item) => [item.chat.id, item.todo?.id])))
+  assert.deepEqual(spoken, { asks: 'a1', checks: 'c2', works: 'w3', waits: undefined, quiet: undefined }, 'the most urgent TODO speaks')
+
+  const found = inGroups(chats, tasks, true).flatMap(([, items]) => items.flatMap((item) => item.task?.id ?? []))
+  assert.deepEqual(found.sort(), tasks.map(({ id }) => id).sort(), 'a search looks through every task')
+  // While the chats are read, a task made from one waits, so that it does not show and then go.
+  assert.deepEqual(lines(inGroups(undefined, tasks)), { 'Needs you': ['own'] })
+  assert.deepEqual(lines(inGroups([], [task('lost', 'failed', 'removed chat')])), { 'Needs you': ['lost'] }, 'no work is lost with its chat')
+})
+
 test('the menu has a line for each signed-in AI that tells its usage, with the limit it is closest to', async () => {
   const { planLines } = await import('../web/src/lib/format.ts')
   const limit = (name, used) => ({ name, used, resets: null })
@@ -6132,6 +6160,7 @@ test('the sidebar counts the work of the tasks too, with their lines from Git an
   const handed = [id, id, 'gone'].map((task) => ({ title: 'Search', task, at: Date.now() })) // named twice, and one that was removed
   store.save('chats', { ...store.load('chats', {}), [IDS[2]]: { handed } })
   const chats = createChats({ factory: engine, notify() {}, runAI() {} })
+  assert.equal(chats.madeIn().get(id), IDS[2], 'so the list shows it as a TODO of that chat')
   const side = await chats.side(IDS[2])
   assert.deepEqual([side.added, side.removed, side.read, side.written, side.context, side.todos], [2, 1, 1010, 101, 11, [id]])
   assert.deepEqual(side.servers, [{ name: 'jira', status: 'connected' }, { name: 'docs', status: 'used' }], 'the live view is Orkovo’s own')

@@ -808,6 +808,8 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       for (const { projectId, at } of all().values()) if (at > (last[projectId] ?? '')) last[projectId] = at
       return last
     },
+    // Which chat made each task, as a task does not know it.
+    madeIn: () => new Map(Object.entries(load('chats', {})).flatMap(([id, { handed = [] }]) => handed.map(({ task }) => [task, id]))),
     // The part of a chat before the one that is on the page.
     earlier(id, before) {
       const chat = must(id)
