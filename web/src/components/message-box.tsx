@@ -6,12 +6,12 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
-import { SelectTrigger } from '@/components/ui/select'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Sort, Viewer, type Shown } from '@/components/viewer'
-import { go, request, useRead, type Provider, type Task, type Work } from '@/lib/api'
+import { go, request, useRead, type Permissions, type Provider, type Task, type Work } from '@/lib/api'
 import { useDictation } from '@/lib/dictation'
-import { asksForTasks, asksForWork, guessWork, titleOf } from '@/lib/format'
+import { asksForTasks, asksForWork, guessWork, PERMISSIONS, titleOf } from '@/lib/format'
 import { drafts } from '@/lib/kept'
 import { cn } from '@/lib/utils'
 
@@ -36,10 +36,10 @@ const ORDER = Object.keys(MODES) as Mode[]
 const lastMode = () => ORDER.find((mode) => mode === localStorage.getItem('orkovo-mode')) ?? 'normal'
 
 /** The first message of something new: a chat, which splits the work into tasks, or a test. `at` is the address the new chat opens under. */
-export async function begin({ mode, auto, stay, ...message }: Message, { project, provider, work, send, at = '/chats' }: { project: string; provider?: Provider; work?: Work; send: <T>(method: string, path: string, body: object) => Promise<T | undefined>; at?: string }) {
+export async function begin({ mode, auto, stay, ...message }: Message, { project, provider, work, permissions, send, at = '/chats' }: { project: string; provider?: Provider; work?: Work; /** Only when the person picked it. */ permissions?: Permissions; send: <T>(method: string, path: string, body: object) => Promise<T | undefined>; at?: string }) {
   if (mode !== 'test') {
     // Always a Normal chat, as any other mode may change files. `stay` is only set where Normal was picked, so never in the Factory.
-    const { id } = await request<{ id: string }>('POST', '/chats', { ...message, project, provider, mode: 'normal', stay, auto, byHand: mode === 'factory' && !auto, work: work ?? guessWork(message.text) })
+    const { id } = await request<{ id: string }>('POST', '/chats', { ...message, project, provider, permissions, mode: 'normal', stay, auto, byHand: mode === 'factory' && !auto, work: work ?? guessWork(message.text) })
     return go(`${at}/${id}`)
   }
   const task = await send<Task>('POST', '/tasks', { projectId: project, ...titleOf(message.text || message.files[0].name), files: message.files, tryOut: true, start: true })
@@ -226,3 +226,16 @@ function NameFile({ project, open, onClose, onName }: { project: { id: string; n
 
 /** The button of a choice inside the box: only words, no frame. */
 export const QuietTrigger = ({ className, ...props }: ComponentProps<typeof SelectTrigger>) => <SelectTrigger size="sm" className={cn('max-w-56 border-0 bg-transparent px-2 text-[13px] text-muted-foreground shadow-none hover:bg-muted hover:text-foreground dark:bg-transparent dark:hover:bg-muted', className)} {...props} />
+
+/** Auto or Manual, for one chat or task. `value` is its own choice, and `follows` the setting of its project, which counts without one. */
+export function PermissionSelect({ value, follows, onChange }: { value?: Permissions; follows: Permissions; onChange: (value: Permissions) => void }) {
+  const shown = value ?? follows
+  // Accept edits is only offered where it counts already.
+  const offered = (Object.keys(PERMISSIONS) as Permissions[]).filter((id) => id !== 'acceptEdits' || value === id || follows === id)
+  return (
+    <Select value={shown} onValueChange={(next) => onChange(next as Permissions)}>
+      <QuietTrigger aria-label="Permissions" title={`${PERMISSIONS[shown].about}. A change counts from the next time the AI starts.`}><SelectValue>{PERMISSIONS[shown].name}</SelectValue></QuietTrigger>
+      <SelectContent align="end">{offered.map((id) => <SelectItem key={id} value={id}>{PERMISSIONS[id].name}<span className="text-muted-foreground">{PERMISSIONS[id].about}</span></SelectItem>)}</SelectContent>
+    </Select>
+  )
+}

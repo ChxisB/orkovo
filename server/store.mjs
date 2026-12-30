@@ -323,6 +323,8 @@ const oneOf = (value, allowed, label) => {
 const within = (value, low, high) => Math.min(high, Math.max(low, Math.round(Number(value)) || low))
 /** How many agents a task or a plan asks for, from 1 to 20. Undefined when it asks for no number. */
 export const agentCount = (value) => (value === null || value === undefined || value === '' ? undefined : within(value, 1, 20))
+/** The choice of Auto or Manual that a chat or a task made for itself. Undefined when it follows the setting. */
+export const permissionsOf = (value) => (value === null || value === undefined || value === '' ? undefined : oneOf(value, PERMISSIONS, 'Permissions'))
 /** The number that a plan of this project asks for. The person types its name, so only what was saved under it counts. */
 export const planAgents = (project, group) => (group && Object.hasOwn(project.planAgents ?? {}, group) ? project.planAgents[group] : undefined)
 export const line = (value, length) => String(value ?? '').trim().slice(0, length)

@@ -661,6 +661,82 @@ test('a related project is changed only by a task of its own, after a yes', asyn
   assert.equal(task('Both').status, 'done')
 })
 
+test('a task goes by its own choice of Auto or Manual, and without one by the setting', async () => {
+  const { engine, calls, task } = setup({ steps: [step('build')], permissions: 'auto' })
+  const set = (permissions) => {
+    const config = store.getConfig()
+    config.projects[0].overrides.permissions = permissions
+    store.saveConfig(config)
+  }
+  const add = (title, permissions, start = true) => engine.add({ projectId: 'p', title, permissions, start })
+  // How the newest run was started, and then it is over.
+  const ran = async () => {
+    await settled()
+    const call = calls.at(-1)
+    await call.reply({ status: 'done' })
+    return [call.permissionMode, typeof call.onAsk]
+  }
+  add('Careful', 'manual')
+  assert.deepEqual(await ran(), ['manual', 'function'])
+  const later = add('Later', undefined, false)
+  set('manual')
+  engine.start(later.id)
+  assert.deepEqual(await ran(), ['manual', 'function'], 'the setting of now counts')
+  assert.equal(task('Later').permissions, undefined)
+  add('Free', 'auto')
+  assert.deepEqual(await ran(), ['auto', 'undefined'])
+})
+
+test('a choice of Auto or Manual counts from the next run, and a wrong one is refused', async () => {
+  const { engine, calls, task } = setup({ steps: [step('build')], permissions: 'auto' })
+  assert.throws(() => engine.add({ projectId: 'p', title: 'No', permissions: 'yolo' }), /Permissions/)
+  assert.equal(task(), undefined)
+  const { id } = engine.add({ projectId: 'p', title: 'Careful', permissions: 'manual', start: true })
+  await settled()
+  const before = task()
+  assert.throws(() => engine.setPlan(id, 'Launch', 2, 'dontAsk'), /Permissions/)
+  assert.deepEqual(task(), before)
+  engine.setPlan(id, 'Launch')
+  engine.setPlan(id, undefined, 2)
+  assert.equal(task().permissions, 'manual')
+  engine.setPlan(id, undefined, undefined, 'auto')
+  assert.deepEqual([calls.length, calls[0].stopped, calls[0].permissionMode], [1, false, 'manual'], 'the run at work goes on as it started')
+  const again = async () => {
+    engine.stop(id)
+    await settled()
+    engine.start(id)
+    await settled()
+    return calls.at(-1).permissionMode
+  }
+  assert.equal(await again(), 'auto')
+  engine.setPlan(id, undefined, undefined, null)
+  assert.ok(!('permissions' in task()))
+  const config = store.getConfig()
+  config.projects[0].overrides.permissions = 'acceptEdits'
+  store.saveConfig(config)
+  assert.equal(await again(), 'acceptEdits')
+  engine.stop(id)
+})
+
+test('a part in a related project gets Manual, and never Auto', async () => {
+  for (const [chosen, there] of [['manual', 'manual'], ['auto', 'acceptEdits']]) {
+    const other = { id: 'q', name: 'Shop API', path: folder(true), tags: [], links: {}, overrides: {} }
+    const { engine, calls, task, waiting } = setup({ approvePlan: false, steps: [step('plan'), step('build')] }, { more: [other] })
+    const config = store.getConfig()
+    config.projects[0].links = { q: { level: 'change', ask: true, hand: true, tags: [] } }
+    config.projects[1].overrides = store.overrideFactory(config.spaces.work.factory, {}, { steps: [step('plan'), step('build')], permissions: 'acceptEdits' })
+    store.saveConfig(config)
+    engine.add({ projectId: 'p', title: 'Both', permissions: chosen, start: true })
+    await until(() => calls.length === 1)
+    await calls[0].reply({ status: 'done', subtasks: [{ title: 'Add the call', details: '', project: 'shop api' }] })
+    await until(() => waiting('Both'))
+    engine.answer(task('Both').id, waiting('Both').id, CHOICE.yes)
+    await until(() => calls.length === 2)
+    assert.equal(calls[1].permissionMode, there)
+    engine.stop(task('Both').id)
+  }
+})
+
 test('stopping ends Claude, and carrying on resumes it', async () => {
   const { engine, calls, task } = setup()
   engine.add({ projectId: 'p', title: 'Stop me', start: true })
@@ -2420,7 +2496,7 @@ test('each question pops up once, and names the task, its project and step', asy
 
 test('a comment that asks for tasks while a step runs adds them to the plan, and the answer says which', async () => {
   const { engine, calls, task } = setup({ steps: [step('build'), step('review', { back: 'build', max: 3 })] })
-  engine.add({ projectId: 'p', title: 'Talk', details: 'Show every line of a chat', group: 'Chats', start: true })
+  engine.add({ projectId: 'p', title: 'Talk', details: 'Show every line of a chat', group: 'Chats', permissions: 'manual', start: true })
   await settled()
   const added = () => store.listTasks().filter((item) => item.title !== 'Talk').map((item) => [item.title, item.status, item.group]).sort()
   // Lines that name tasks without a word from the person add nothing.
@@ -2436,6 +2512,7 @@ test('a comment that asks for tasks while a step runs adds them to the plan, and
   const answer = task('Talk').comments.at(-1)
   assert.deepEqual([answer.from, answer.text, answer.tasks.map((item) => item.title)], ['claude', 'I added both.', ['An Assets page', 'Chats make tasks']])
   assert.match(task('An Assets page').details, /Added from the task “Talk”[^]*Show every line of a chat[^]*The person: Add these two as tasks/)
+  assert.equal(task('An Assets page').permissions, 'manual', 'a task added from a comment keeps the choice')
   // The step goes on, and names them again. No task is made twice, and the lines are not part of what the step found.
   assert.deepEqual([calls.length, calls[2].resume], [3, 's'])
   assert.match(calls[2].prompt, /^That was your answer to the person\./)
@@ -3419,6 +3496,69 @@ test('a finished chat goes on, and one that is open somewhere else goes on in a 
   assert.deepEqual([look(id).problem, look(id).state], ['Your plan has no messages left.', 'stop'])
   fs.appendFileSync(target, JSON.stringify({ cwd: dir, ...me('More, in a terminal'), timestamp: new Date(Date.now() + 1000).toISOString() }) + '\n')
   assert.deepEqual([look(id).problem, look(id).state], ['', 'done'], 'and that is over once the chat goes on elsewhere')
+})
+
+test('a chat that may change files goes by its own choice of Auto or Manual, and so does a copy of it', async () => {
+  const { chats, calls, dir, look } = setupChats()
+  assert.throws(() => chats.start({ project: 'p', text: 'Hi', permissions: 'yolo' }), /Permissions/)
+  assert.equal(calls.length, 0)
+  chats.start({ project: 'p', text: 'Hi', permissions: 'manual' })
+  assert.equal(calls[0].permissionMode, 'manual')
+  await calls[0].end()
+
+  saveChat(dir, IDS[0], [me('Hello')])
+  assert.throws(() => chats.setPermissions(IDS[0], 'yolo'), /Permissions/)
+  assert.equal(look(IDS[0]).permissions, undefined)
+  chats.setPermissions(IDS[0], 'manual')
+  assert.equal(look(IDS[0]).permissions, 'manual')
+  chats.send(IDS[0], { text: 'Go on' })
+  assert.equal(calls[1].permissionMode, 'manual')
+  await calls[1].end()
+  openChat(IDS[0], 'idle')
+  const { id } = chats.send(IDS[0], { text: 'Try red' })
+  assert.notEqual(id, IDS[0])
+  assert.equal(calls[2].permissionMode, 'manual')
+  await calls[2].end()
+  chats.setPermissions(id, null)
+  chats.send(id, { text: 'And blue' })
+  assert.equal(calls[3].permissionMode, 'auto', 'the setting of the project again')
+  await calls[3].end()
+})
+
+test('the chat of a step goes by the choice of its task, and so do a copy of it and the tasks it adds', async () => {
+  const { chats, calls, dir } = setupChats()
+  const task = { id: 'careful', projectId: 'p', kind: 'task', title: 'Careful', status: 'done', permissions: 'manual', createdAt: minute(0), updatedAt: minute(0), steps: [], runs: [{ id: 'r1', step: 'build', title: 'Build', status: 'done', sessionId: IDS[0] }] }
+  store.saveTask(task)
+  saveChat(dir, IDS[0], [me('Hello')])
+  chats.send(IDS[0], { text: 'Go on' })
+  assert.deepEqual([calls[0].permissionMode, typeof calls[0].onAsk], ['manual', 'function'])
+  calls[0].says('TASK: Write the docs')
+  assert.equal(store.listTasks().find((item) => item.title === 'Write the docs').permissions, 'manual')
+  await calls[0].end()
+
+  openChat(IDS[0], 'idle')
+  const { id } = chats.send(IDS[0], { text: 'Try red' })
+  assert.notEqual(id, IDS[0])
+  assert.equal(calls[1].permissionMode, 'manual')
+  await calls[1].end()
+
+  openChat()
+  store.saveTask({ ...task, permissions: undefined })
+  chats.setPermissions(IDS[0], 'manual')
+  chats.send(IDS[0], { text: 'And blue' })
+  assert.equal(calls[2].permissionMode, 'auto', 'the task has no choice, so the setting of the project counts')
+  await calls[2].end()
+})
+
+test('a Normal chat changes nothing whatever was chosen, and its choice goes to the tasks it makes', async () => {
+  const { chats, calls, dir } = setupChats()
+  const { id } = chats.start({ project: 'p', text: 'fix the total', mode: 'normal', byHand: true, permissions: 'manual' })
+  assert.deepEqual([calls[0].permissionMode, calls[0].onAsk], ['dontAsk', undefined])
+  saveChat(dir, id, [me('fix the total'), claude('FACTORY: fix the total', 1)])
+  calls[0].onTurn('FACTORY: fix the total')
+  chats.toFactory(id, { text: 'Add a sign-up page' })
+  assert.deepEqual(store.listTasks().map((task) => task.permissions), ['manual', 'manual'])
+  await calls[0].end()
 })
 
 test('added files with the same name are all kept', () => {

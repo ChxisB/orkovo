@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react'
 import { CheckIcon, PlusIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Quiet, Ruled, SmallHead, StateWord, TaskLine, useClock } from '@/components/bits'
-import { begin, MessageBox, QuietTrigger } from '@/components/message-box'
+import { begin, MessageBox, PermissionSelect, QuietTrigger } from '@/components/message-box'
 import { NeedsYou } from '@/components/needs-you'
 import { Bar, Page, Scroll } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/select'
+import { usePermissionPick } from '@/hooks/use-permission-pick'
 import { go, useStore, type Task, type Work } from '@/lib/api'
 import { goingOf, nearlyFull, SPACE, statusOf, when, WORK, WORKS } from '@/lib/format'
 import { drafts } from '@/lib/kept'
@@ -87,6 +88,8 @@ function NewTask() {
     return () => removeEventListener('orkovo-draft', fill)
   }, [])
   const project = projects.find(({ id }) => id === chosen) ?? projects[0]
+  const [permissions, setPermissions] = usePermissionPick(project.id)
+  const permission = <PermissionSelect value={permissions} follows={project.factory.permissions} onChange={setPermissions} />
   return (
     <MessageBox
       key={round} id={`home ${view}`} label="What should we work on?" placeholder="Ask anything, or say what to make" project={project}
@@ -96,14 +99,17 @@ function NewTask() {
           <SelectContent>{projects.map(({ id, name }) => <SelectItem key={id} value={id}>{name}</SelectItem>)}</SelectContent>
         </Select>
       }
-      modes={{ factory: (
-        <Select value={work} onValueChange={(next) => setWork(next as Work)}>
-          <QuietTrigger aria-label="Kind of work"><SelectValue /></QuietTrigger>
-          <SelectContent align="end"><SelectItem value="auto">Any kind of work</SelectItem>{WORKS.map((id) => <SelectItem key={id} value={id}>{WORK[id].name}</SelectItem>)}</SelectContent>
-        </Select>
+      modes={{ normal: permission, factory: (
+        <>
+          {permission}
+          <Select value={work} onValueChange={(next) => setWork(next as Work)}>
+            <QuietTrigger aria-label="Kind of work"><SelectValue /></QuietTrigger>
+            <SelectContent align="end"><SelectItem value="auto">Any kind of work</SelectItem>{WORKS.map((id) => <SelectItem key={id} value={id}>{WORK[id].name}</SelectItem>)}</SelectContent>
+          </Select>
+        </>
       ) }}
       onSend={async (message) => {
-        const sent = await begin(message, { project: project.id, work: message.mode === 'factory' && work !== 'auto' ? work : undefined, send })
+        const sent = await begin(message, { project: project.id, work: message.mode === 'factory' && work !== 'auto' ? work : undefined, permissions, send })
         if (sent !== false) drafts.delete(`home ${view}`)
         return sent
       }}

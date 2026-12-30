@@ -12,7 +12,7 @@ import { Files, Sources } from '@/components/document'
 import { FlowMap } from '@/components/flow-map'
 import { LiveView } from '@/components/live-view'
 import { Markdown } from '@/components/markdown'
-import { MessageBox, QuietTrigger } from '@/components/message-box'
+import { MessageBox, PermissionSelect, QuietTrigger } from '@/components/message-box'
 import { Bar, Page } from '@/components/page'
 import { Questions, useTaskQuestion } from '@/components/question'
 import { LEVEL } from '@/components/related'
@@ -118,6 +118,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   ] as (Panel | false)[]).filter((panel): panel is Panel => Boolean(panel))
 
   const talks = task.kind === 'task' && task.status !== 'dismissed'
+  const project = state.projects.find((item) => item.id === task.projectId)
   // How the task is doing, and what can be done now, sit inside the message box, so nothing lies over the messages. They go
   // to the top line when that box is not on screen: there is none, or an enlarged side panel covers it.
   const atTop = !talks || (!drawer && side.open && side.big)
@@ -158,6 +159,8 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
           {talks && <div ref={foot}>
             <MessageBox
               key={box} id={boxId} project={{ id: task.projectId, name: projectName(task.projectId) }} focus={box > 0} label={ask} placeholder={ask}
+              // A test changes nothing, so there is nothing to choose.
+              left={!task.tryOut && project && <PermissionSelect value={task.permissions} follows={project.factory.permissions} onChange={(permissions) => send('PATCH', `/tasks/${id}`, { permissions })} />}
               hint={part ? whenRead(task, part) : target === NOW ? tested ? `${aiOf(task, task.step)} tries it again. It changes no code.` : whenRead(task) : `${aiOf(task, target)} reads it when the task gets to ${stepName(task, target)}.`}
               right={part ? (
                 <button type="button" title={part} aria-label={`Do not write about the sub-task ${part}`} onClick={() => setPicked('')} className="flex max-w-52 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"><span className="truncate">On: {part}</span><XIcon aria-hidden className="size-3 shrink-0" /></button>

@@ -1,6 +1,6 @@
 import { BookOpenIcon, BriefcaseIcon, CircleQuestionMarkIcon, CodeXmlIcon, FileTextIcon, FlagIcon, FlaskConicalIcon, HammerIcon, HouseIcon, LayersIcon, ListIcon, NotebookPenIcon, PenLineIcon, RocketIcon, ScanEyeIcon, SearchIcon, ShieldCheckIcon, SparklesIcon, WandSparklesIcon, type LucideIcon } from 'lucide-react'
 import type { Doer } from '@/components/agent-face'
-import type { Activity, AiAccount, Chat, Limit, Part, Project, Provider, Run, SpaceId, Stats, Step, Task, View, Work } from './api'
+import type { Activity, AiAccount, Chat, Limit, Part, Permissions, Project, Provider, Run, SpaceId, Stats, Step, Task, View, Work } from './api'
 
 export const SPACE: Record<SpaceId, { name: string; icon: LucideIcon; settings: string }> = {
   work: { name: 'Work', icon: BriefcaseIcon, settings: '#/settings/work' },
@@ -44,6 +44,12 @@ export const WORK: Record<Work, { name: string; about: string; icon: LucideIcon 
   other: { name: 'Something else', about: 'Any other job', icon: WandSparklesIcon },
 }
 export const WORKS = Object.keys(WORK) as Work[]
+/** What happens without asking you, in Settings and for one chat or task. */
+export const PERMISSIONS: Record<Permissions, { name: string; about: string }> = {
+  auto: { name: 'Auto', about: 'Goes ahead without asking' },
+  acceptEdits: { name: 'Accept edits', about: 'Asks before risky commands' },
+  manual: { name: 'Manual', about: 'Asks before it changes a file or runs a command' },
+}
 const CODE = /\b(app|website|web ?page|screen|button|api|endpoint|bugs?|crash\w*|errors?|tests?|code|coding|database|login|component|refactor|deploy|server|function|class|css|html|warn me|dark mode)\b/i
 const PAPER = /\b(letters?|polic(y|ies)|documents?|docs?|reports?|proposals?|slides?|slide ?deck|presentations?|contracts?|e-?mails?|newsletters?|handbook|guides?|articles?|blog ?posts?|press release|speech|agenda|minutes|leaflet|brochure|job ad|statement|essay|manual)\b/i
 const WRITING = /\b(write|draft|rewrite|proofread|summari[sz]e|word|shorten)\b/i

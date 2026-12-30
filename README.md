@@ -218,7 +218,7 @@ came from. In research, every source is opened again to see if it really says so
 | Agents at once | 1 | The most that may work on one task together, from 1 to 20. With more, work is done sooner and your plan is used up faster. A [plan or a task](#how-many-work-at-once) can have its own number |
 | Worktrees | Off | Gives every task its own copy of the code. When off, a task [only gets one](#how-many-work-at-once) if another task is working in the folder |
 | Wait for my OK after the plan | On | Nothing is built until you agree with the plan |
-| Permissions | Only ask at Ship | Or ask before risky commands, or before every change |
+| Permissions | Auto | Goes ahead without asking. Or **Accept edits**, which asks before risky commands, or **Manual**, which asks before it changes a file or runs a command. A chat or a task can have [its own choice](#auto-and-manual) |
 
 Whatever you already allow in your own Claude settings stays allowed. If you
 allow every command there, Orkovo will not ask about commands either.
@@ -606,6 +606,33 @@ The message box on Home, in Chats and in a chat is on **Normal**, **Factory** or
   Google are asked not to.
 - **On the keyboard**, press Escape and then Tab, or Shift and Tab, to leave the
   box.
+
+### Auto and Manual
+
+The message box also has a choice for how much happens without asking you, for
+one chat or one task.
+
+| | What it does |
+| --- | --- |
+| **Auto** | Goes ahead without asking |
+| **Manual** | Asks before it changes a file or runs a command |
+
+Without a choice, the **Permissions** setting of [the factory](#the-factory)
+counts. **Accept edits** is only listed where that setting, or the chat or task,
+has it already.
+
+- **The choice stays** with the chat or task, and the tasks that it makes get it
+  too.
+- **The Factory still asks.** It waits for your OK after the plan, when that is
+  switched on, and asks at Ship.
+- **Normal changes nothing**, so there the choice is for the tasks the chat makes.
+- **A change counts from the next step**, not for the one at work. In a chat, it
+  counts from the next time the AI starts.
+- **Auto does not go along to a related project.** The setting over
+  there counts. Manual does go along.
+- **OpenAI and Google** differ. In Auto, OpenAI can still ask when it has to go
+  outside the folder. Google cannot ask while it works, so on Manual it skips
+  what needs a yes.
 
 ### Add things to a message
 

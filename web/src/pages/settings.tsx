@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { otherSide, request, SIDES, useStore, type SpaceId } from '@/lib/api'
-import { AI, folderName, gigabytes, plural, SPACE } from '@/lib/format'
+import { AI, folderName, gigabytes, PERMISSIONS, plural, SPACE } from '@/lib/format'
 
 /** In Combined: the folders on both sides, and the way to the settings of each side. */
 export function CombinedPage() {
@@ -111,10 +111,10 @@ export function FactoryPage({ space }: { space: SpaceId }) {
           <Setting title="Worktrees" htmlFor="worktrees" about="Every task gets its own copy of the code. When this is off, a task only gets one if another task is working in the folder."><Switch id="worktrees" checked={factory.worktrees} onCheckedChange={(worktrees) => save({ worktrees })} /></Setting>
           <Setting title="Wait for my OK after the plan" htmlFor="approve" about="Nothing is built until you agree with the plan."><Switch id="approve" checked={factory.approvePlan} onCheckedChange={(approvePlan) => save({ approvePlan })} /></Setting>
           <Setting title="Ask me to start waiting tasks" htmlFor="ask-to-start" about="When a project has nothing to do, Orkovo asks if it can start the next task. Without your yes it only goes on with plans that you let run by themselves."><Switch id="ask-to-start" checked={askToStart} onCheckedChange={(next) => send('PATCH', `/spaces/${space}`, { askToStart: next })} /></Setting>
-          <Setting title="Permissions" about="What may happen without asking you. What you already allow in your own Claude settings stays allowed for Claude.">
+          <Setting title="Permissions" about="What may happen without asking you, where a chat or a task has no choice of its own. What you already allow in your own Claude settings stays allowed for Claude.">
             <Select value={factory.permissions} onValueChange={(permissions) => save({ permissions })}>
-              <SelectTrigger aria-label="Permissions" className="w-[230px]"><SelectValue /></SelectTrigger>
-              <SelectContent><SelectItem value="manual">Ask before every change</SelectItem><SelectItem value="acceptEdits">Ask before risky commands</SelectItem><SelectItem value="auto">Only ask at Ship</SelectItem></SelectContent>
+              <SelectTrigger aria-label="Permissions" className="w-[230px]"><SelectValue>{PERMISSIONS[factory.permissions].name}</SelectValue></SelectTrigger>
+              <SelectContent align="end">{Object.entries(PERMISSIONS).map(([id, { name, about }]) => <SelectItem key={id} value={id}>{name}<span className="text-muted-foreground">{about}</span></SelectItem>)}</SelectContent>
             </Select>
           </Setting>
           <Setting title="New related projects" about="What a task may do in them at first. You can allow more per project. Between Work and Personal it always starts with no access.">
