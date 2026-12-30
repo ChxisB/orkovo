@@ -372,6 +372,11 @@ Tasks are in the same lists as your chats: **Chats** in the menu, and **Chats**
 under each project. A task has one line there, with how it is doing and how many
 of its sub-tasks are done, such as 2/5.
 
+A task that was made from a chat is different: it is a TODO in that chat, in
+[the sidebar](#the-sidebar), and has no line of its own. The chat's line says when
+a TODO needs you or is being worked on, and moves to that group. A search on
+**Chats** still finds the task. If the chat is gone, the task gets its own line.
+
 | Group | What is in it |
 | --- | --- |
 | **Needs you** | A question, a problem, or work that is ready to check |
@@ -457,9 +462,9 @@ window it starts closed.
 
 | Part | What you see |
 | --- | --- |
+| **TODOs** | The tasks of this chat, each with how many of its sub-tasks are done |
 | **Context** | The lines added and removed, the cost, the tokens read and written, how many tokens the chat holds now, how much of your plan is used for 5 hours, this week and today, and how much of each was this chat |
 | **MCP** | The MCP servers that the chat used, and those you set up yourself, each with whether it is connected |
-| **TODOs** | The tasks of this chat, each with how many of its sub-tasks are done |
 
 - **The cost is an estimate**, not a bill: what the same tokens would cost at
   Anthropic's API prices.
@@ -768,7 +773,8 @@ press a box to see its code. The task has it on its **Flow map** tab, and in
 
 Every Claude Code chat in your projects is in one list, together with your
 [tasks](#tasks), and what needs you is on top. A task has one line there, not one
-for each of its steps. **New chat** starts one. Ask for work, and it plans it and
+for each of its steps, and a task made from a chat is a TODO in that chat
+instead. **New chat** starts one. Ask for work, and it plans it and
 [splits it into tasks](#normal-factory-and-test). Open a chat to read along,
 tell Claude something while it works, or carry on with an old one. Chats with
 OpenAI and Google that you start in Orkovo are in the same list.

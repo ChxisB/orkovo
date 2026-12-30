@@ -1,4 +1,5 @@
-// The list of the Chats page and of a project: the chats, and one line for each task. It is where work is found.
+// The list of the Chats page and of a project: the chats, and one line for each task that is not a TODO of one of them.
+// It is where work is found.
 import { ListChecksIcon } from 'lucide-react'
 import { Faces } from '@/components/agent-face'
 import { Fold, LineRow, Quiet, SmallHead, useClock, Word } from '@/components/bits'
@@ -11,7 +12,7 @@ import { cn } from '@/lib/utils'
 const FOLDED = ['Up next', 'No longer needed']
 
 type Props = {
-  /** Undefined while they are read. The tasks show already. */ chats?: Chat[]; tasks: Task[]; search?: string
+  /** Undefined while they are read. The tasks that no chat made show already. */ chats?: Chat[]; tasks: Task[]; search?: string
   /** The address the chats live under. */ at?: string; /** Leaves out the project, for the list inside a project. */ short?: boolean; /** The chat that is open. */ current?: string
   /** What to say with nothing to list. */ none: string
 }
@@ -20,14 +21,15 @@ export function WorkList({ chats, tasks, search = '', at, short, current, none }
   useClock()
   const words = search.trim().toLowerCase()
   const has = ({ chat, task }: Listed) => (chat ? `${chat.title} ${chat.project}` : `${task.title} ${projectName(task.projectId)} ${task.group} ${task.jira?.key ?? ''}`).toLowerCase().includes(words)
-  const groups = inGroups(chats ?? [], tasks).flatMap(([name, all]) => {
+  // A search looks through every task, so that each can be found.
+  const groups = inGroups(chats, tasks, Boolean(words)).flatMap(([name, all]) => {
     const items = all.filter(has)
     return items.length ? [{ name, items }] : []
   })
   const rows = (items: Listed[]) => (
     <ul>
       {items.map((item) => (item.chat
-        ? <li key={item.chat.id}><ChatRow chat={item.chat} at={at} short={short} current={item.chat.id === current} /></li>
+        ? <li key={item.chat.id}><ChatRow chat={item.chat} todo={item.todo} at={at} short={short} current={item.chat.id === current} /></li>
         : <li key={item.task.id}><TaskRow task={item.task} short={short} /></li>))}
     </ul>
   )

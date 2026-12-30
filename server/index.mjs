@@ -214,16 +214,19 @@ const routes = {
   'GET /api/state': async () => {
     const config = getConfig()
     const whoCan = agentsFor(config)
+    const spaces = { work: await spaceOf(config, 'work'), personal: await spaceOf(config, 'personal') }
+    // Read with the tasks, with no wait between, so that a task made just now is not without its chat.
+    const madeIn = chats.madeIn()
     return {
       version, home: HOME, startAtLogin: startsAtLogin(), joinChats: joinsChats(), options: { steps: MORE_STEPS, works: WORK_STEPS, models: MODELS, efforts: EFFORTS, faces: FACES },
       agents: getAgents(),
-      spaces: { work: await spaceOf(config, 'work'), personal: await spaceOf(config, 'personal') },
+      spaces,
       vaults: obsidianVaults(),
       projects: config.projects.map((project) => ({ artifacts: [], ...project, jiraSync: jiraSync(project.id), factory: factoryFor(config, project), busy: factory.busyIn(project.id), filesAt: filesAt.get(project.path) ?? 0, missing: !fs.existsSync(project.path) })),
       // The plan, the flow and the full instructions are only sent with the task itself. Of the sub-tasks, only the list.
       // MCP servers are for the sidebar, which asks for them itself.
       tasks: listTasks().filter((task) => config.projects.some((project) => project.id === task.projectId)).map(({ map, plan, subtasks, base, details, found, tries = [], comments = [], ...task }) => ({
-        ...task, live: factory.views.state(task.id), trying: tries.some((item) => !item.endedAt), comments: comments.length, hasMap: Boolean(map), hasPlan: Boolean(plan), kept: planKept(task), checklist: checklistOf({ ...task, subtasks, comments }, ...(subtasks?.length ? whoCan(task.projectId) : [])),
+        ...task, chat: madeIn.get(task.id), live: factory.views.state(task.id), trying: tries.some((item) => !item.endedAt), comments: comments.length, hasMap: Boolean(map), hasPlan: Boolean(plan), kept: planKept(task), checklist: checklistOf({ ...task, subtasks, comments }, ...(subtasks?.length ? whoCan(task.projectId) : [])),
         runs: task.runs.map(({ details, next, asks, musts, popped, servers, ...run }) => ({ ...run, activity: factory.activity(run.id), ...(asks && { asks: asks.map(({ answer, ...ask }) => ({ ...ask, activity: factory.asking(ask.id) })) }) })),
       })),
       schedules: getSchedules(), cloud: getCloud(), artifacts: { ...listArtifacts(), syncing: syncProgress() }, machine: await machine(), storage: storage(), trashName: trashName(),

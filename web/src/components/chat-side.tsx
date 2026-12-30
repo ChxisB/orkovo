@@ -40,6 +40,27 @@ export function ChatSide({ at, stamp, changes }: { at: string; stamp: string; ch
 
   return (
     <div className="flex flex-col gap-4 px-4 pb-6 text-[13px]">
+      <section aria-label="TODOs">
+        <SmallHead className="text-foreground">TODOs</SmallHead>
+        {!todos.length ? <p className="text-muted-foreground">Ask for work in the chat to get a TODO.</p> : (
+          <ul className="-mx-2 flex flex-col gap-1">
+            {todos.map((task) => {
+              // What is worked on, or waits for the person, stands out.
+              const tone = task.status === 'active' ? statusNow(task).tone : 'plain'
+              return (
+                <li key={task.id}>
+                  <button type="button" aria-haspopup="dialog" onClick={() => setTodo({ id: task.id, open: true })} className={cn('flex w-full flex-col gap-1 rounded-[10px] border border-transparent px-2 py-1.5 text-left outline-none hover:border-border focus-visible:ring-3 focus-visible:ring-ring/50', tone === 'blue' && 'border-tone-blue-line bg-tone-blue-bg hover:border-tone-blue', tone === 'amber' && 'border-tone-amber-line bg-tone-amber-bg hover:border-tone-amber')}>
+                    <span className="line-clamp-2 font-medium wrap-anywhere">{task.title}</span>
+                    <StateWord task={task} />
+                    <Count task={task} />
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </section>
+
       <section aria-label="Context">
         <SmallHead className="text-foreground" action={<Button variant="outline" size="sm" aria-haspopup="dialog" onClick={() => setFlow(true)}><WorkflowIcon />Flow</Button>}>Context</SmallHead>
         <dl className="flex flex-col gap-1">
@@ -66,27 +87,6 @@ export function ChatSide({ at, stamp, changes }: { at: string; stamp: string; ch
             {data.servers.map(({ name, status }) => {
               const [word, tone] = SERVER[status] ?? [status, 'plain']
               return <li key={name} className="flex items-center gap-2"><span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', DOT[tone])} /><span className="min-w-0 flex-1 truncate" title={name}>{name}</span><Word tone={tone}>{word}</Word></li>
-            })}
-          </ul>
-        )}
-      </section>
-
-      <section aria-label="TODOs">
-        <SmallHead className="text-foreground">TODOs</SmallHead>
-        {!todos.length ? <p className="text-muted-foreground">Ask for work in the chat to get a TODO.</p> : (
-          <ul className="-mx-2 flex flex-col gap-1">
-            {todos.map((task) => {
-              // What is worked on, or waits for the person, stands out.
-              const tone = task.status === 'active' ? statusNow(task).tone : 'plain'
-              return (
-                <li key={task.id}>
-                  <button type="button" aria-haspopup="dialog" onClick={() => setTodo({ id: task.id, open: true })} className={cn('flex w-full flex-col gap-1 rounded-[10px] border border-transparent px-2 py-1.5 text-left outline-none hover:border-border focus-visible:ring-3 focus-visible:ring-ring/50', tone === 'blue' && 'border-tone-blue-line bg-tone-blue-bg hover:border-tone-blue', tone === 'amber' && 'border-tone-amber-line bg-tone-amber-bg hover:border-tone-amber')}>
-                    <span className="line-clamp-2 font-medium wrap-anywhere">{task.title}</span>
-                    <StateWord task={task} />
-                    <Count task={task} />
-                  </button>
-                </li>
-              )
             })}
           </ul>
         )}

@@ -272,7 +272,12 @@ const dayOf = (iso: string) => {
   const days = daysAgo(iso)
   return days < 1 ? 'Today' : days < 2 ? 'Yesterday' : days < 7 ? 'Last 7 days' : 'Older'
 }
-const chatGroup = ({ state, at }: Chat) => (state === 'ask' ? 'Needs you' : state !== 'done' ? 'Going on' : dayOf(at))
+/** `todo` is the TODO of the chat that has the most to say. */
+function chatGroup({ state, at }: Chat, todo?: Task) {
+  const going = todo && goingOf(todo)
+  if (state === 'ask' || going === 'you' || going === 'check') return 'Needs you'
+  return state !== 'done' || going === 'working' ? 'Going on' : dayOf(at)
+}
 function taskGroup(task: Task) {
   if (task.status === 'dismissed') return 'No longer needed'
   if (task.status === 'upcoming') return 'Up next'
@@ -280,20 +285,33 @@ function taskGroup(task: Task) {
   if (going === 'you' || going === 'check') return 'Needs you'
   return task.status === 'done' ? dayOf(task.doneAt ?? task.updatedAt) : 'Going on'
 }
-export type Listed = { group: string; at: string } & ({ chat: Chat; task?: undefined } | { task: Task; chat?: undefined })
+export type Listed = { group: string; at: string } & ({ chat: Chat; todo?: Task; task?: undefined } | { task: Task; chat?: undefined })
+/** What a TODO can say on the line of its chat, the most urgent first. */
+const URGENT = ['you', 'check', 'working']
 /**
- * One line for each task, in place of the chats of its steps, among the other chats. A chat of a task that is carried on
- * by itself, while the task is not being worked on, keeps a line of its own too. The newest come first in each group.
+ * One line for each task, in place of the chats of its steps, among the other chats. A task made from a chat that is in
+ * the list has no line of its own, unless the person is `searching`: it is a TODO of that chat. A chat of a task that is
+ * carried on by itself, while the task is not being worked on, keeps a line of its own too. The newest come first in each
+ * group. `chats` is undefined while they are read.
  */
-export function inGroups(chats: Chat[], tasks: Task[]): [string, Listed[]][] {
+export function inGroups(chats: Chat[] | undefined, tasks: Task[], searching = false): [string, Listed[]][] {
   const listed = new Map(tasks.map((task) => [task.id, task]))
   const alone = (chat: Chat) => {
     const task = chat.task && listed.get(chat.task.id)
     return !task || (task.status !== 'active' && (chat.state === 'ask' || chat.state === 'work'))
   }
+  const shown = (chats ?? []).filter(alone)
+  const ids = new Set(shown.map((chat) => chat.id))
+  // Until the chats are read, a task made from one waits, so that it does not show and then go.
+  const inChat = ({ chat }: Task) => chat && (!chats || ids.has(chat))
+  const urgency = (task: Task) => URGENT.indexOf(goingOf(task) ?? '')
+  const urgent = tasks.filter((task) => urgency(task) >= 0).sort((a, b) => urgency(a) - urgency(b))
   const all: Listed[] = [
-    ...chats.filter(alone).map((chat) => ({ group: chatGroup(chat), at: chat.at, chat })),
-    ...tasks.map((task) => ({ group: taskGroup(task), at: (task.status === 'done' && task.doneAt) || task.updatedAt, task })),
+    ...shown.map((chat) => {
+      const todo = urgent.find((task) => task.chat === chat.id)
+      return { group: chatGroup(chat, todo), at: chat.at, chat, todo }
+    }),
+    ...tasks.filter((task) => searching || !inChat(task)).map((task) => ({ group: taskGroup(task), at: (task.status === 'done' && task.doneAt) || task.updatedAt, task })),
   ].sort((a, b) => b.at.localeCompare(a.at))
   return GROUPS.flatMap((name) => {
     const items = all.filter((item) => item.group === name)
