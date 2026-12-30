@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react'
 import { CheckIcon, PlusIcon, SlidersHorizontalIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { LineRow, Quiet, SmallHead, StateWord, useClock } from '@/components/bits'
-import { begin, drafts, MessageBox, QuietTrigger } from '@/components/message-box'
+import { begin, MessageBox, QuietTrigger } from '@/components/message-box'
 import { NeedsYou } from '@/components/needs-you'
 import { Page, Scroll } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/select'
 import { go, useStore, type Task, type Work } from '@/lib/api'
 import { goingOf, nearlyFull, SPACE, statusOf, when, WORK, WORKS } from '@/lib/format'
+import { drafts } from '@/lib/kept'
 import { peek } from '@/lib/peek'
 
 export default function HomePage() {
@@ -80,7 +81,7 @@ function TaskRow({ task, about, children }: { task: Task; about: string; childre
 
 /** Type it, press Enter, and it starts. The full form is one click away. */
 function NewTask() {
-  const { projects, send } = useStore()
+  const { projects, send, view } = useStore()
   const [chosen, setChosen] = useState(() => localStorage.getItem('orkovo-project') ?? '')
   const [work, setWork] = useState<Work | 'auto'>('auto')
   const [round, setRound] = useState(0)
@@ -93,7 +94,7 @@ function NewTask() {
   const project = projects.find(({ id }) => id === chosen) ?? projects[0]
   return (
     <MessageBox
-      key={round} id="home" label="What should we work on?" placeholder="Ask anything, or say what to make" project={project}
+      key={round} id={`home ${view}`} label="What should we work on?" placeholder="Ask anything, or say what to make" project={project}
       left={
         <Select value={project.id} onValueChange={(id) => { setChosen(id); localStorage.setItem('orkovo-project', id) }}>
           <QuietTrigger aria-label="Project"><SelectValue /></QuietTrigger>
@@ -111,7 +112,7 @@ function NewTask() {
       ) }}
       onSend={async (message) => {
         const sent = await begin(message, { project: project.id, work: message.mode === 'factory' && work !== 'auto' ? work : undefined, send })
-        if (sent !== false) drafts.delete('home')
+        if (sent !== false) drafts.delete(`home ${view}`)
         return sent
       }}
     />

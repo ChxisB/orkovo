@@ -5363,6 +5363,39 @@ test('the chat lists have one line for each task, in place of the chats of its s
   assert.deepEqual(inGroups([], []), [])
 })
 
+test('what was typed and not sent is kept, and the Chats of a project lead back to the task or chat that was open', async (t) => {
+  const { chatsOf, drafts, keepOpen, openIn } = await import('../web/src/lib/kept.ts')
+  const kept = new Map()
+  let full = false
+  const fake = {
+    getItem: (key) => kept.get(key) ?? null,
+    setItem: (key, value) => { if (full) throw new Error('full'); kept.set(key, value) },
+    removeItem: (key) => void kept.delete(key),
+  }
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: fake })
+  t.after(() => (before ? Object.defineProperty(globalThis, 'localStorage', before) : delete globalThis.localStorage))
+
+  drafts.set('one', 'half typed')
+  drafts.set('two', 'other')
+  assert.deepEqual([drafts.get('one'), drafts.get('two'), drafts.get('three')], ['half typed', 'other', ''])
+  drafts.set('one', '')
+  assert.deepEqual([drafts.get('one'), drafts.get('two'), kept.size], ['', 'other', 1], 'an empty text is not kept')
+
+  const tasks = [{ id: 't' }]
+  assert.deepEqual([openIn('p'), chatsOf('p', tasks)], [{}, '/projects/p/chat'])
+  keepOpen('p', { chat: 'c' })
+  keepOpen('p', { task: 't' })
+  assert.equal(chatsOf('p', tasks), '/tasks/t')
+  assert.equal(openIn('p').chat, 'c', 'the chat is still known')
+  assert.equal(chatsOf('p', []), '/projects/p/chat', 'the task was removed')
+  keepOpen('p', { chat: 'd' })
+  assert.deepEqual([openIn('p'), chatsOf('p', tasks)], [{ chat: 'd' }, '/projects/p/chat'])
+
+  full = true
+  assert.doesNotThrow(() => { drafts.set('one', 'more'); keepOpen('p', { task: 't' }) })
+})
+
 test('the menu has a line for each signed-in AI that tells its usage, with the limit it is closest to', async () => {
   const { planLines } = await import('../web/src/lib/format.ts')
   const limit = (name, used) => ({ name, used, resets: null })
