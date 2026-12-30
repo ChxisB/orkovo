@@ -372,3 +372,5 @@ export function repeats(days: number[]) {
 export const gigabytes = (bytes: number) => Math.round(bytes / 1e9)
 export const size = (bytes: number) => (bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0)} GB`)
 export const nearlyFull = ({ free, total }: { free: number; total: number }) => free < total * 0.05
+/** Whether a story goes on following its end. What grows late, like a picture, also leaves the end behind, so only a move up is the person's. `top` is where it was before. */
+export const followsEnd = (follows: boolean, top: number, box: { scrollTop: number; scrollHeight: number; clientHeight: number }) => box.scrollHeight - box.scrollTop - box.clientHeight < 60 || (follows && box.scrollTop >= top)

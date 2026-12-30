@@ -8,7 +8,7 @@ import { Edge, useWidth } from '@/components/resize'
 import { Button } from '@/components/ui/button'
 import { Documents, Pictures, WithLinks } from '@/components/viewer'
 import type { ChatFile, ChatPicture, Provider } from '@/lib/api'
-import { aiName, plural } from '@/lib/format'
+import { aiName, followsEnd, plural } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 export type Panel = { id: string; name: string; /** Needs more room, like code next to code. */ roomy?: boolean; /** A narrow one, for a few facts. */ slim?: boolean; /** Does its own scrolling. */ whole?: boolean; view: ReactNode }
@@ -73,15 +73,22 @@ export function useEnd(on = true) {
   const box = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
   const atEnd = useRef(on)
+  const top = useRef(0)
   const measure = () => {
     const { current } = box
-    if (on && current) atEnd.current = current.scrollHeight - current.scrollTop - current.clientHeight < 60
+    if (!on || !current) return
+    atEnd.current = followsEnd(atEnd.current, top.current, current)
+    top.current = current.scrollTop
   }
   useEffect(() => {
     if (!on || !box.current || !inner.current) return
     const { current } = box
     atEnd.current = true
-    const follow = new ResizeObserver(() => atEnd.current && (current.scrollTop = current.scrollHeight))
+    const follow = new ResizeObserver(() => {
+      if (!atEnd.current) return
+      current.scrollTop = current.scrollHeight
+      top.current = current.scrollTop
+    })
     follow.observe(current)
     follow.observe(inner.current)
     return () => follow.disconnect()
