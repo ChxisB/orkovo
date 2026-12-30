@@ -2408,24 +2408,71 @@ test('started by the app, it starts at login from the first time on, until the p
   }))
 
 test('on Windows, Claude and the folders it must stay out of are found in the way Windows writes them', () =>
-  awayFromHome((home) => {
+  awayFromHome(async (home) => {
+    const { findProgram } = await import('./run.mjs')
     assert.equal(rulePath('C:\\Users\\ana\\my (old) app', true), '/c/Users/ana/my \\(old\\) app')
     assert.equal(rulePath('/Users/ana/app', false), '/Users/ana/app')
 
-    const real = process.env.PATH
+    const real = ['PATH', 'APPDATA', 'LOCALAPPDATA', 'ProgramFiles'].map((name) => [name, process.env[name]])
     try {
-      process.env.PATH = [path.join(home, 'other'), path.join(home, 'npm')].join(path.delimiter)
-      assert.equal(findClaude(true), 'claude')
-      const make = (...parts) => (fs.mkdirSync(path.join(home, ...parts, '..'), { recursive: true }), fs.writeFileSync(path.join(home, ...parts), ''), path.join(home, ...parts))
-      const npm = make('npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe')
-      assert.equal(findClaude(true), npm)
-      assert.equal(findClaude(true) === findClaude(false), false)
-      const own = make('.local/bin/claude.exe')
-      assert.equal(findClaude(true), own)
+      process.env.PATH = [path.join(home, 'Microsoft/WindowsApps'), path.join(home, 'other'), `"${path.join(home, 'quoted')}"`].join(path.delimiter)
+      process.env.APPDATA = path.join(home, 'Roaming')
+      process.env.LOCALAPPDATA = path.join(home, 'Local')
+      process.env.ProgramFiles = path.join(home, 'Programs')
+      const make = (file, text = '') => (fs.mkdirSync(path.join(home, file, '..'), { recursive: true }), fs.writeFileSync(path.join(home, file), text), path.join(home, file))
+      make('Microsoft/WindowsApps/claude.exe')
+      make('other/claude.cmd')
+      // A folder of that name can't be read on any system, as a locked file can't on Windows.
+      fs.mkdirSync(path.join(home, 'quoted/claude.cmd'), { recursive: true })
+      const none = findClaude(true)
+      assert.ok(path.isAbsolute(none) && !fs.existsSync(none), 'none of these can be used, and Windows gets no bare name to look up by itself')
+      // Only Claude has something else in WindowsApps. A folder in PATH can be written in quotes.
+      for (const [name, file] of [['codex', 'Microsoft/WindowsApps/codex.exe'], ['agy', 'quoted/agy.exe']]) {
+        const made = make(file)
+        assert.equal(findProgram(name, true), made)
+      }
+      for (const [file, text] of [
+        ['Roaming/npm/claude.cmd', '"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*'],
+        ['Programs/WinGet/Links/claude.exe'],
+        ['Local/Microsoft/WinGet/Links/claude.exe'],
+        ['Local/Microsoft/WinGet/Packages/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe'],
+        ['.local/bin/claude.exe'],
+      ]) {
+        const made = make(file, text)
+        assert.equal(findClaude(true), made)
+      }
+      assert.notEqual(findClaude(false), findClaude(true))
     } finally {
-      process.env.PATH = real
+      for (const [name, value] of real) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
     }
   }))
+
+test('Claude is looked for at every check, and one that cannot start is not installed', async () => {
+  const { claudeAccount, signIn, usage } = await import('./claude.mjs')
+  const real = process.env.ORKOVO_CLAUDE
+  const broken = path.join(folder(), 'claude.exe')
+  fs.writeFileSync(broken, 'not a program', { mode: 0o755 })
+  try {
+    for (const [at, installed] of [[path.join(folder(), 'nothing'), false], [broken, false], [real, true]]) {
+      // Linux hands a file it can't start to its shell, so only the other two systems can tell.
+      if (at === broken && process.platform === 'linux') continue
+      process.env.ORKOVO_CLAUDE = at
+      assert.equal((await claudeAccount('work', true)).installed, installed, at)
+    }
+    // Using it fails as with a missing one, and not at once, so a chat never stays "working".
+    if (process.platform !== 'linux') {
+      process.env.ORKOVO_CLAUDE = broken
+      await assert.rejects(runClaude({ cwd: folder(), prompt: 'hi', permissionMode: 'dontAsk' }).done, /could not be found/)
+      // An account of no side, so no folder is left that other tests would see.
+      assert.deepEqual([await usage('nobody'), await signIn('nobody')], [[], false])
+    }
+  } finally {
+    process.env.ORKOVO_CLAUDE = real
+  }
+})
 
 test('on Linux only the folders that matter are watched', async () => {
   const dir = fs.mkdtempSync(path.join(process.env.ORKOVO_HOME, 'watch-'))

@@ -7,7 +7,8 @@ import { promisify } from 'node:util'
 
 export const WINDOWS = process.platform === 'win32'
 const start = promisify(execFile)
-export const run = (program, args, options) => start(program, args, { windowsHide: true, ...options })
+// `async`, because Node throws at once for some programs that can't start, such as a broken .exe on Windows.
+export const run = async (program, args, options) => start(program, args, { windowsHide: true, ...options })
 
 // Windows PowerShell is part of Windows. Texts go in `env`, so they can't be run as script.
 export const powershell = (script, { args = [], env, ...options } = {}) =>
@@ -16,17 +17,32 @@ export const powershell = (script, { args = [], env, ...options } = {}) =>
 /** Where a program is. A program that was installed after Orkovo started may not be on its PATH yet, so the usual places count too. */
 export function findProgram(name, windows = WINDOWS) {
   const home = os.homedir()
-  const places = [...(process.env.PATH ?? '').split(path.delimiter), path.dirname(process.execPath), path.join(home, '.local/bin'), path.join(home, '.npm-global/bin'), '/opt/homebrew/bin', '/usr/local/bin']
-  // With npm on Windows a program is a .cmd file.
-  for (const file of windows ? [`${name}.exe`, `${name}.cmd`] : [name])
-    for (const place of places) if (place && fs.existsSync(path.join(place, file))) return path.join(place, file)
-  return name
+  const { PATH = '', APPDATA = path.join(home, 'AppData/Roaming'), LOCALAPPDATA = path.join(home, 'AppData/Local'), ProgramFiles = 'C:/Program Files' } = process.env
+  const usual = windows
+    ? [path.join(APPDATA, 'npm'), path.join(LOCALAPPDATA, 'Microsoft/WinGet/Links'), path.join(ProgramFiles, 'WinGet/Links')]
+    : [path.join(home, '.npm-global/bin'), '/opt/homebrew/bin', '/usr/local/bin']
+  // Windows allows quotes around a folder in PATH.
+  const listed = PATH.split(path.delimiter).map((place) => (windows ? place.replaceAll('"', '') : place))
+  const places = [...listed, path.dirname(process.execPath), path.join(home, '.local/bin'), ...usual]
+    // An older Claude Desktop puts a Claude.exe in WindowsApps, which opens that app.
+    .filter((place) => path.isAbsolute(place) && !(windows && name === 'claude' && /[\\/]WindowsApps[\\/]?$/i.test(place)))
+  // With npm on Windows a program is a .cmd file. One that does not show what is behind it can't be started.
+  for (const end of windows ? ['.exe', '.cmd'] : [''])
+    for (const file of places.map((place) => path.join(place, name + end))) if (fs.existsSync(file) && (end !== '.cmd' || behind(file)[0] !== file)) return file
+  // Windows would look a bare name up by itself, also in WindowsApps. A full path with nothing there counts as not found.
+  return windows ? path.join(home, '.local/bin', `${name}.exe`) : name
 }
 
 /** npm on Windows makes a .cmd file of a program, which only runs in a shell. This gives what is behind it, so nothing has to go through one. */
 export function behind(file) {
   if (!/\.cmd$/i.test(file)) return [file]
-  const [, target] = /"%dp0%\\([^"]+\.(?:[cm]?js|exe))"\s+%\*/i.exec(fs.readFileSync(file, 'utf8')) ?? []
+  let text
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch {
+    return [file] // Windows may not let Orkovo open it, so it counts as one that can't be understood
+  }
+  const [, target] = /"%dp0%\\([^"]+\.(?:[cm]?js|exe))"\s+%\*/i.exec(text) ?? []
   if (!target) return [file]
   const real = path.join(path.dirname(file), ...target.split('\\'))
   return /\.exe$/i.test(real) ? [real] : [process.execPath, real]
