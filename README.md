@@ -373,8 +373,9 @@ under each project. A task has one line there, with how it is doing and how many
 of its sub-tasks are done, such as 2/5.
 
 A task that was made from a chat is different: it is a TODO in that chat, in
-[the sidebar](#the-sidebar), and has no line of its own. The chat's line says when
-a TODO needs you or is being worked on, and moves to that group. A search on
+[the sidebar](#the-sidebar), and has no line of its own. The chat's line says how
+many of its TODOs are done, such as 2/5, and when one needs you or is being worked
+on, and moves to that group. A search on
 **Chats** still finds the task. If the chat is gone, the task gets its own line.
 
 | Group | What is in it |
@@ -784,6 +785,8 @@ project. There you can talk to each project on its own.
 
 A project opens its Chats where you left it. What you typed and did not send is
 still there, also after you close Orkovo. Attached files stay until you close it.
+The line of a chat, or **New chat**, says **Draft** when something there was not
+sent.
 
 | Where the chat is | Read along | Send a message | Stop |
 | --- | --- | --- | --- |

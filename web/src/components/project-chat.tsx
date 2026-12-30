@@ -2,6 +2,7 @@
 import { useEffect, useMemo } from 'react'
 import { PlusIcon } from 'lucide-react'
 import { ChatStart, Conversation, useChats } from '@/components/chat'
+import { Unsent } from '@/components/message-box'
 import type { Bar } from '@/components/page'
 import { Edge, useWidth } from '@/components/resize'
 import { Button } from '@/components/ui/button'
@@ -50,7 +51,7 @@ function List({ project, chats, open, at }: { project: Project; chats?: Chat[]; 
     <nav aria-label={`Chats and tasks in ${project.name}`} style={width ? { width: `min(${width}px, 45%)` } : undefined} className="relative flex w-60 shrink-0 flex-col border-r max-xl:group-has-[aside]/chat:hidden">
       <Edge side="right" label="Width of the list of chats" min={180} max={(part) => part.parentElement!.clientWidth * 0.45} width={width} onWidth={setWidth} className="-right-1" />
       <div className="flex shrink-0 flex-wrap gap-2 px-3 py-2">
-        <Button asChild size="sm" variant="outline" className="flex-1"><a href={`#${at}/new`}><PlusIcon />New chat</a></Button>
+        <Button asChild size="sm" variant="outline" className="flex-1"><a href={`#${at}/new`}><PlusIcon />New chat{open !== 'new' && <Unsent id={`new chat ${project.id}`} />}</a></Button>
       </div>
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pb-3 [scrollbar-width:thin]">
         {!chats && <Spinner aria-label="Loading" className="mx-auto mt-4" />}

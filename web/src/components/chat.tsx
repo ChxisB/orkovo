@@ -1,13 +1,13 @@
 // A chat: reading it, one line about it in a list, the conversation, and how a new one starts. The Chats page and each project use these.
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { SquareIcon } from 'lucide-react'
+import { ListChecksIcon, SquareIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { AiSelect, AiTile } from '@/components/ai'
 import { LineRow, Quiet, Word } from '@/components/bits'
 import { ChatSide } from '@/components/chat-side'
 import { changesOf, Diff } from '@/components/code'
 import { Said } from '@/components/lines'
-import { begin, MessageBox } from '@/components/message-box'
+import { begin, MessageBox, Unsent } from '@/components/message-box'
 import { Bar } from '@/components/page'
 import { Questions, useTaskQuestion, useTomorrow, type Asked } from '@/components/question'
 import { Foot, keepPlace, Log, Mine, NowLine, SideButton, Split, useEnd, useSide, Who } from '@/components/story'
@@ -89,13 +89,27 @@ export function timeOf({ state, at }: Chat) {
 /** One chat in a list. `short` leaves out the project and the AI, for the list inside a project. */
 export function ChatRow({ chat, at = '/chats', short, current, todo }: { chat: Chat; /** The address the chats live under. */ at?: string; short?: boolean; /** The one that is open. */ current?: boolean; /** A TODO of it that the line speaks for. */ todo?: Task }) {
   const word = todo && wordOf(todo)
+  const todos = useStore().state.tasks.filter((task) => task.chat === chat.id && task.status !== 'dismissed')
+  const done = todos.filter((task) => task.status === 'done').length
+  // As on the row of a task: in a narrow list the rest goes on a second line, so that the title keeps its room.
+  const two = short && todos.length > 0
   return (
-    <LineRow className={cn(current && 'bg-muted hover:bg-muted')}>
-      <a href={`#${at}/${chat.id}`} title={chat.title} aria-current={current ? 'page' : undefined} className={cn('min-w-0 truncate font-medium outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-3 focus-visible:after:ring-ring/50', short && 'mr-auto')}>{chat.title}</a>
+    <LineRow className={cn(two && 'flex-col items-stretch justify-center gap-0 py-1', current && 'bg-muted hover:bg-muted')}>
+      <a href={`#${at}/${chat.id}`} title={chat.title} aria-current={current ? 'page' : undefined} className={cn('min-w-0 truncate font-medium outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-3 focus-visible:after:ring-ring/50', short && !two && 'mr-auto')}>{chat.title}</a>
       {!short && <span className="mr-auto min-w-24 shrink-0 truncate text-[13px] text-muted-foreground">{chat.project}{chat.provider && `, ${aiName(chat.provider)}`}</span>}
-      {/* A folder on both sides: whose plan it last worked with. */}
-      {chat.side && !chat.foreign && <span className="shrink-0 text-xs text-muted-foreground"><span className="sr-only">Plan: </span>{SPACE[chat.side].name}</span>}
-      {chat.state === 'ask' ? <Word tone="amber">Answer</Word> : word ? <Word tone={word.tone} live={word.live}>{word.label}</Word> : chat.state === 'work' ? <Word tone="blue" live>Working</Word> : <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{timeOf(chat)}</span>}
+      <span className="flex shrink-0 items-center gap-3">
+        {/* A folder on both sides: whose plan it last worked with. */}
+        {chat.side && !chat.foreign && <span className="shrink-0 text-xs text-muted-foreground"><span className="sr-only">Plan: </span>{SPACE[chat.side].name}</span>}
+        {/* The open chat shows its box. */}
+        {!current && <Unsent id={chat.id} />}
+        {todos.length > 0 && (
+          <span className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums" title={`${done} of ${todos.length} TODOs done`}>
+            <ListChecksIcon aria-hidden className="size-3.5" />
+            {done}/{todos.length}<span className="sr-only"> TODOs done</span>
+          </span>
+        )}
+        {chat.state === 'ask' ? <Word tone="amber">Answer</Word> : word ? <Word tone={word.tone} live={word.live}>{word.label}</Word> : chat.state === 'work' ? <Word tone="blue" live>Working</Word> : <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{timeOf(chat)}</span>}
+      </span>
     </LineRow>
   )
 }
