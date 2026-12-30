@@ -5,18 +5,27 @@ import path from 'node:path'
 import readline from 'node:readline'
 import { spawn } from 'node:child_process'
 import { HOME, accountEnv, claudeDir } from './home.mjs'
-import { WINDOWS, behind, endAll, remembered, run } from './run.mjs'
+import { WINDOWS, behind, endAll, findProgram, remembered, run } from './run.mjs'
 import { line, nearest } from './store.mjs'
 
 export function findClaude(windows = WINDOWS) {
-  const local = path.join(os.homedir(), '.local/bin', windows ? 'claude.exe' : 'claude')
-  if (fs.existsSync(local)) return local
-  // With npm on Windows, `claude` is a .cmd file, which Node does not start. The real program is next to it.
-  const npm = windows && (process.env.PATH ?? '').split(path.delimiter).filter(Boolean)
-    .map((dir) => path.join(dir, 'node_modules/@anthropic-ai/claude-code/bin/claude.exe')).find((file) => fs.existsSync(file))
-  return npm || 'claude'
+  const { LOCALAPPDATA = path.join(os.homedir(), 'AppData/Local') } = process.env
+  const own = [path.join(os.homedir(), '.local/bin', windows ? 'claude.exe' : 'claude')]
+  // Where WinGet puts it. Its link is only there when Windows allows one.
+  if (windows) own.push(path.join(LOCALAPPDATA, 'Microsoft/WinGet/Packages/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe'))
+  return own.find((file) => fs.existsSync(file)) ?? findProgram('claude', windows)
 }
-const [BIN, ...FIRST] = behind(process.env.ORKOVO_CLAUDE || findClaude())
+// Looked up each time, as it can be installed while Orkovo runs.
+const program = () => behind(process.env.ORKOVO_CLAUDE || findClaude())
+// Node throws at once for some programs that can't start, such as a broken claude.exe. Those then fail as a missing one does.
+function start(args, options) {
+  const [bin, ...first] = program()
+  try {
+    return spawn(bin, [...first, ...args], options)
+  } catch {
+    return spawn(`${bin}-cannot-start`, args, options) // nothing is there
+  }
+}
 
 // Claude must use the person's own plan. A key left in the environment would switch it to paid use without a word.
 function ownPlan() {
@@ -26,8 +35,10 @@ function ownPlan() {
 
 /** Whether Claude is installed and signed in, on which plan, and as whom. The email tells two accounts apart. It is never saved. */
 export const claudeAccount = remembered(async (account) => {
-  const { stdout, code } = await run(BIN, [...FIRST, 'auth', 'status'], { env: { ...ownPlan(), ...accountEnv(account) }, timeout: 15_000 }).catch((error) => error)
-  let value = { installed: code !== 'ENOENT', signedIn: false, plan: '', email: '' }
+  const [bin, ...first] = program()
+  const { stdout, code } = await run(bin, [...first, 'auth', 'status'], { env: { ...ownPlan(), ...accountEnv(account) }, timeout: 15_000 }).catch((error) => error)
+  // A number is the program's own exit code. A word, such as ENOENT or UNKNOWN, means it could not start.
+  let value = { installed: typeof code !== 'string', signedIn: false, plan: '', email: '' }
   try {
     const { loggedIn, authMethod, subscriptionType, email } = JSON.parse(stdout)
     value = { installed: true, signedIn: loggedIn === true, plan: authMethod === 'claude.ai' ? String(subscriptionType ?? '') : '', email: String(email ?? '') }
@@ -37,7 +48,7 @@ export const claudeAccount = remembered(async (account) => {
 
 /** How much of the plan is used, and when it starts again. Claude Code knows it by itself: no message is sent, so asking costs nothing. */
 export async function usage(account) {
-  const child = spawn(BIN, [...FIRST, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--tools', '', '--no-session-persistence', '--settings', '{"disableAllHooks":true}'],
+  const child = start(['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--tools', '', '--no-session-persistence', '--settings', '{"disableAllHooks":true}'],
     { cwd: HOME, env: { ...ownPlan(), ...accountEnv(account) }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
   const late = setTimeout(() => endAll(child), 20_000)
   child.stdin.on('error', () => {})
@@ -66,7 +77,7 @@ export const signingIn = (account) => signIns.has(account)
 export async function signIn(account) {
   if (signIns.has(account)) return false
   fs.mkdirSync(claudeDir(account), { recursive: true, mode: 0o700 })
-  const child = spawn(BIN, [...FIRST, 'auth', 'login', '--claudeai'], { env: { ...ownPlan(), ...accountEnv(account) }, stdio: 'ignore', detached: !WINDOWS, windowsHide: true })
+  const child = start(['auth', 'login', '--claudeai'], {env: { ...ownPlan(), ...accountEnv(account) }, stdio: 'ignore', detached: !WINDOWS, windowsHide: true })
   signIns.set(account, child)
   const late = setTimeout(() => endAll(child), 10 * 60_000)
   await new Promise((resolve) => child.on('error', resolve).on('close', resolve))
@@ -76,7 +87,8 @@ export async function signIn(account) {
 }
 export const stopSignIn = (account) => signIns.has(account) && endAll(signIns.get(account))
 export async function signOut(account) {
-  await run(BIN, [...FIRST, 'auth', 'logout'], { env: { ...ownPlan(), ...accountEnv(account) }, timeout: 15_000 })
+  const [bin, ...first] = program()
+  await run(bin, [...first, 'auth', 'logout'], { env: { ...ownPlan(), ...accountEnv(account) }, timeout: 15_000 })
   claudeAccount.forget(account)
 }
 
@@ -136,7 +148,7 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
   if (deny || quick) args.push('--settings', JSON.stringify({ ...(deny && { permissions: { deny } }), ...(quick && { disableAllHooks: true }) }))
   for (const dir of addDirs ?? []) args.push('--add-dir', dir)
 
-  const child = spawn(BIN, [...FIRST, ...args], {
+  const child = start(args, {
     cwd,
     // A person can take over for a while, and another AI takes minutes to answer. By itself Claude Code stops waiting after two.
     env: { ...ownPlan(), ...(service && { MCP_TOOL_TIMEOUT: '900000', CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: '900000', CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '900000' }), ...env },
