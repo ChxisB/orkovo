@@ -525,7 +525,7 @@ const routes = {
     // Otherwise the next sync would bring it back.
     if (jira) configChange(({ projects }) => projects.filter((project) => project.id === projectId).forEach((project) => (project.jiraRemoved = [...(project.jiraRemoved ?? []), jira.id].slice(-2000))))
   },
-  'PATCH /api/tasks/:id': ({ id, body }) => factory.setPlan(id, body.group, body.agents),
+  'PATCH /api/tasks/:id': ({ id, body }) => factory.setPlan(id, body.group, body.agents, body.permissions),
   'POST /api/tasks/:id/dismiss': ({ id }) => factory.dismiss(id),
   'POST /api/tasks/:id/restore': ({ id }) => factory.restore(id),
   'POST /api/tasks/:id/later': ({ id }) => factory.later(id),
@@ -554,6 +554,7 @@ const routes = {
   'GET /api/chats/:id/changes': ({ id }) => chats.changes(id),
   'GET /api/chats/:id/earlier': ({ id, query }) => chats.earlier(id, Number(query.get('before'))),
   'GET /api/chats/:id/pictures': ({ id }) => chats.pictures(id),
+  'PATCH /api/chats/:id': ({ id, body }) => chats.setPermissions(id, body.permissions),
   'POST /api/chats/:id/send': async ({ id, body }) => (await keepApart(), chats.send(id, body)),
   'POST /api/chats/:id/stop': ({ id }) => chats.stop(id),
   'POST /api/chats/:id/factory': async ({ id, body }) => (await keepApart(), chats.toFactory(id, body)),

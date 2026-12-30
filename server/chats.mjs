@@ -15,7 +15,7 @@ import { notesFolder } from './machine.mjs'
 import { bringChat, sessionsFolder } from './project.mjs'
 import { COMMENTS, TASK_STEP, askedTasks, chatNotes } from './prompts.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
-import { NAMES, PROVIDERS, accountFor, accountOf, factoryFor, getConfig, getTask, know, listTasks, load, newId, payerOf, readLog, savedChanges, sidesOf } from './store.mjs'
+import { NAMES, PROVIDERS, accountFor, accountOf, factoryFor, getConfig, getTask, know, listTasks, load, newId, payerOf, permissionsOf, readLog, savedChanges, sidesOf } from './store.mjs'
 import { FILES, STOPPED, aboutChat, addedFrom, addedPicture, addedPictures, allPictures, firstLine, firstWords, helperChanges, itemsOf, outputOf, pageRows, pageStart, pictureAt, readBytes, rowsSince } from './transcript.mjs'
 
 const TREES = path.join(HOME, 'worktrees')
@@ -230,12 +230,20 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
   const ours = new Set() // the process ids of the chats that run here
 
   // ---- which chats there are --------------------------------------------------
+  // The chats that are those of a step of a task, each with its task and run.
+  const stepChats = () => new Map(listTasks().flatMap((task) => task.runs.filter((run) => run.sessionId).map((run) => [run.chat ?? run.sessionId, { task, run }])))
+  // The choice of Auto or Manual that a chat goes by: that of its task when it is a step of one, else its own.
+  const choiceOf = (id) => {
+    const step = stepChats().get(id)
+    return step ? step.task.permissions : load('chats', {})[id]?.permissions
+  }
+
   function all() {
     const config = getConfig()
     const { projects } = config
     const open = openElsewhere(ours)
     const mine = load('chats', {})
-    const runs = new Map(listTasks().flatMap((task) => task.runs.filter((run) => run.sessionId).map((run) => [run.chat ?? run.sessionId, { task, run }])))
+    const runs = stepChats()
     const chats = new Map()
 
     const add = (id, project, cwd, account, target, stat, seen) => {
@@ -268,6 +276,7 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
         ...(provider !== 'claude' && { provider }),
         ...(task && { task: { id: task.id, title: task.title } }),
         ...(!task && mine[id]?.mode && { mode: mine[id].mode }),
+        ...(!task && mine[id]?.permissions && { permissions: mine[id].permissions }),
         // Only for this file, the page never gets it.
         inner: { provider, thread: mine[id]?.thread ?? run?.sessionId, target, size: stat?.size ?? 0, cwd, project, account, away, foreign, run: busy ? run : null, taskId: task?.id, brief: run?.title, copyOf: mine[id]?.copyOf, copiedAt: mine[id]?.at, mode: task ? undefined : mine[id]?.mode, handed: mine[id]?.handed },
       })
@@ -680,13 +689,14 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       })
     const details = [fresh > 1 && `This is one of ${fresh} tasks from a chat. Do only what the title of this task names.`, message?.text, said.length && `The chat this came from:\n\n${said.join('\n\n').slice(-40_000)}`].filter(Boolean).join('\n\n')
     const paths = [...new Set([...(load('chats', {})[id]?.paths ?? []), ...(message?.paths ?? [])])]
+    const permissions = choiceOf(id)
     // An artifact that the text links to goes along with each task.
     const artifacts = fresh ? listArtifacts().items.filter((item) => details.includes(item.url)).map(({ slug, title, url }) => ({ slug, title, url })) : []
     const made = []
     try {
       for (const { title, start } of wanted) {
         // One that was named before is not made again. It is noted once more, so this line of the chat shows it too.
-        if (!known.has(title)) known.set(title, factory.add({ projectId: project.id, title, work, details: withFiles(details, paths).whole, artifacts, start }, { approve }).id)
+        if (!known.has(title)) known.set(title, factory.add({ projectId: project.id, title, work, details: withFiles(details, paths).whole, artifacts, permissions, start }, { approve }).id)
         made.push({ title, task: known.get(title), at: Date.now() })
       }
     } finally {
@@ -745,7 +755,7 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       ...(claudes ? { resume, fork: Boolean(resume && resume !== id), session: resume === id ? undefined : id, notes: brief }
         // These give a chat a name of their own, so Orkovo keeps that with it.
         : { ...forOthers(config, project, related), account, resume: load('chats', {})[id]?.thread ?? thread, brief: fs.readFileSync(brief, 'utf8'), record: () => chatFile(project.id, id), onSession: (thread) => know(id, { thread }) }),
-      permissionMode: normal ? 'dontAsk' : factoryFor(config, project).permissions,
+      permissionMode: normal ? 'dontAsk' : choiceOf(id) ?? factoryFor(config, project).permissions,
       ...(normal && QUICK[provider]),
       ...(normal && claudes && {
         keep: STAYS,
@@ -884,11 +894,13 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     start(body) {
       const project = getConfig().projects.find((item) => item.id === body.project)
       if (!project) throw new Error('Choose a project first.')
+      const permissions = permissionsOf(body.permissions)
       const message = messageFrom(body)
       const id = randomUUID()
       const title = firstLine(message.text, 60)
       const provider = PROVIDERS.includes(body.provider) ? body.provider : getConfig().spaces[project.space].provider
       const mode = body.mode === 'normal' ? 'normal' : undefined
+      if (permissions) know(id, { permissions }) // before launch, which reads it
       launch(id, { provider, project, cwd: project.path, title, prompt: message.whole, mode, stay: body.stay === true, byHand: body.byHand === true, work: body.work })
       const asked = { work: body.work, byHand: body.byHand === true, stands: body.byHand === true || body.auto === true }
       know(id, { title, ...(provider !== 'claude' && { provider }), ...(mode && { mode, paths: message.paths, asked }) })
@@ -936,13 +948,23 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
         changed()
       } else {
         // Two programs in one chat would mix up its history. So a chat that is open somewhere else, without message.mjs, goes on in a copy.
-        if (away) next = randomUUID()
+        if (away) {
+          next = randomUUID()
+          know(next, { permissions: choiceOf(id) }) // the copy is of no task, so it keeps this as its own
+        }
         launch(next, { provider, thread, project, cwd, title: chat.title, prompt: message.whole, resume: id, mode, ...how })
         know(next, { title: chat.title, ...(mode && { mode, asked }), ...(away && { copyOf: away.where, at: Date.now() }) })
         remember(next, message)
       }
       if (body.lost) engine.forget(id)
       return { id: next }
+    },
+
+    /** Auto or Manual for this chat. null follows the setting of its project again. It counts from the next time the AI starts. */
+    setPermissions(id, value) {
+      must(id)
+      know(id, { permissions: permissionsOf(value) })
+      changed()
     },
 
     stop(id) {

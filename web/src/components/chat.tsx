@@ -7,12 +7,13 @@ import { LineRow, Quiet, Word } from '@/components/bits'
 import { ChatSide } from '@/components/chat-side'
 import { changesOf, Diff } from '@/components/code'
 import { Said } from '@/components/lines'
-import { begin, MessageBox, Unsent } from '@/components/message-box'
+import { begin, MessageBox, PermissionSelect, Unsent } from '@/components/message-box'
 import { Bar } from '@/components/page'
 import { Questions, useTaskQuestion, useTomorrow, type Asked } from '@/components/question'
 import { Foot, keepPlace, Log, Mine, NowLine, SideButton, Split, useEnd, useSide, Who } from '@/components/story'
 import { Button } from '@/components/ui/button'
 import { useViewer } from '@/components/viewer'
+import { usePermissionPick } from '@/hooks/use-permission-pick'
 import { aiFor, go, keepSame, request, useStore, withSteps, type Chat, type ChatItem, type ChatPicture, type ChatState, type OpenChat, type Provider, type Task } from '@/lib/api'
 import { aiName, clock, daysAgo, guessWork, isSnoozed, plural, questionsOf, SPACE, wordOf, type Tone } from '@/lib/format'
 
@@ -118,7 +119,13 @@ export function ChatStart({ draft, project, at, left }: { draft: string; project
   const [picked, setProvider] = useState<Provider>()
   const provider = picked ?? state.spaces[full?.space ?? space].provider
   const name = aiName(provider)
-  const who = <AiSelect quiet label="Who you chat with" accounts={full && aiFor(state, full)} value={provider} onChange={setProvider} />
+  const [permissions, setPermissions] = usePermissionPick(project.id)
+  const who = (
+    <>
+      {full && <PermissionSelect value={permissions} follows={full.factory.permissions} onChange={setPermissions} />}
+      <AiSelect quiet label="Who you chat with" accounts={full && aiFor(state, full)} value={provider} onChange={setProvider} />
+    </>
+  )
   return (
     // In the middle of the window. In one that is too low for it, it scrolls.
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -129,7 +136,7 @@ export function ChatStart({ draft, project, at, left }: { draft: string; project
             id={draft} label={`Message ${name}`} placeholder="Ask anything, or say what to make" project={project}
             left={left}
             modes={{ normal: who, factory: who }}
-            onSend={(message) => begin(message, { project: project.id, provider, send, at })}
+            onSend={(message) => begin(message, { project: project.id, provider, permissions, send, at })}
           />
         </Foot>
       </div>
@@ -187,8 +194,16 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
     await toFactory({ title, later })
     await again()
   })
-  // Elsewhere, the chat can do what that program lets it do, so there is no Normal to offer.
-  const modes = chat.mode && !away ? {} : undefined
+  // A chat of a task goes by the choice of the task. Elsewhere, the chat can do what that program lets it do.
+  const project = state.projects.find((item) => item.id === chat.projectId)
+  const permission = !away && !chat.task && project && (
+    <PermissionSelect value={chat.permissions} follows={project.factory.permissions} onChange={(permissions) => press(async () => {
+      await request('PATCH', `/chats/${chat.id}`, { permissions })
+      await again()
+    })} />
+  )
+  // Elsewhere there is no Normal to offer either.
+  const modes = chat.mode && !away ? { normal: permission, factory: permission } : undefined
 
   // What Claude asks here, then what the TODOs of this chat ask, the one that waits longest first.
   const taskQuestion = useTaskQuestion()
@@ -268,7 +283,7 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
       <MessageBox
         id={chat.id} label={`Message ${name}`} project={chat.projectId ? { id: chat.projectId, name: chat.project } : undefined}
         placeholder={chat.question ? `Type your own answer, or tell ${name} something else` : `Message ${name}`} modes={modes} start="normal"
-        right={chat.provider && <span className="px-1 text-[13px] text-muted-foreground">{name}</span>}
+        right={<>{!modes && permission}{chat.provider && <span className="px-1 text-[13px] text-muted-foreground">{name}</span>}</>}
         hint={chat.state === 'open' && chat.foreign ? `Open in ${where} with an account that this project does not use, so sending from here carries on in a copy.`
             : (live || chat.state === 'open') && away && !chat.synced && !state.joinChats
           ? <>{live ? `Claude is working in ${where}. When it is done, you can carry on here in a copy.` : `Open in ${where}, so sending from here carries on in a copy.`} <a href="#/settings/computer" className="underline underline-offset-4 hover:text-foreground">Keep one chat instead</a></>

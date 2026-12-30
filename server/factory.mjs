@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { HOME, accountEnv, claudeDir } from './home.mjs'
 import { chatFile } from './accounts.mjs'
 import { WINDOWS, endAll } from './run.mjs'
-import { NAMES, SIDES, accountFor, accountOf, activeTasks, addLog, agentCount, factoryFor, getConfig, WORKS, getTask, know, line, listTasks, load, newId, payerOf, planAgents, removeTask, save, saveChanges, saveTask, sidesOf, stepsFor } from './store.mjs'
+import { NAMES, SIDES, accountFor, accountOf, activeTasks, addLog, agentCount, factoryFor, getConfig, WORKS, getTask, know, line, listTasks, load, newId, payerOf, permissionsOf, planAgents, removeTask, save, saveChanges, saveTask, sidesOf, stepsFor } from './store.mjs'
 import { agentsIn, bringChat, bringMemory, git, hasChat, isRepo, passChat, repoRoot, sessionsFolder, skillsIn, userAgents } from './project.mjs'
 import { agentsOf } from './agents.mjs'
 import { changedFiles, snapshot } from './changes.mjs'
@@ -544,7 +544,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     const fresh = wanted.filter(({ title }) => !known.has(titleKey(title)) && known.add(titleKey(title)))
     if (!fresh.length) return
     const details = aboutAsked(task)
-    const made = fresh.map(({ title }) => ({ title, id: add({ projectId: task.projectId, title, work: task.work, group: task.group, details }, { approve: true }).id }))
+    const made = fresh.map(({ title }) => ({ title, id: add({ projectId: task.projectId, title, work: task.work, group: task.group, details, permissions: task.permissions }, { approve: true }).id }))
     const since = task.comments?.findLast((item) => !item.from)?.at ?? ''
     update(taskId, (item) => {
       const said = item.comments?.findLast((one) => one.from === from && one.at >= since)
@@ -913,7 +913,9 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   const child = (run) => getTask(run.childId)
   function beginThere(task, run) {
     begin(run)
-    run.childId = add({ projectId: run.projectId, title: run.title, details: `${run.details ?? ''}\n\nThis is part of a bigger task in another project: ${task.title}`, group: task.group }, { from: { taskId: task.id, runId: run.id } }).id
+    // Auto never loosens another project: only Manual goes along, and else the setting over there counts.
+    const permissions = task.permissions === 'manual' ? 'manual' : undefined
+    run.childId = add({ projectId: run.projectId, title: run.title, details: `${run.details ?? ''}\n\nThis is part of a bigger task in another project: ${task.title}`, group: task.group, permissions }, { from: { taskId: task.id, runId: run.id } }).id
   }
   // Looks at how the task over there is doing. Returns true if this run is finished.
   function lookThere(task, run) {
@@ -1158,6 +1160,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       let run = task.runs.find((item) => item.id === runId)
       const step = stepOf(task, run.step)
       const readOnly = READ_ONLY.includes(step.kind)
+      const permissions = task.permissions ?? factory.permissions
       const early = ['plan', 'map', 'try'].includes(step.kind) && task.base === undefined
       const cwd = early ? project.path : await folderFor(task, project, factory)
       if (['review', 'security'].includes(step.kind)) diff = await saveDiff(cwd, mustFind(taskId).base, runId)
@@ -1258,7 +1261,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         effort: step.effort,
         schema: schemaFor(step.kind, task.work, provider, sums(task, step), mayAnswer(task, step)),
         service,
-        permissionMode: readOnly ? 'dontAsk' : factory.permissions,
+        permissionMode: readOnly ? 'dontAsk' : permissions,
         ...(allow.length && { allow }),
         // Without its own subagents, one run is one subagent, and the limit on them is exact.
         deny: ['Agent', 'Task', 'Workflow', 'AskUserQuestion', ...(readOnly || step.kind === 'try' ? ['Edit', 'Write', 'NotebookEdit'] : []), ...fences(config, project, related)],
@@ -1291,7 +1294,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
           entry.made = true
         },
         // Codex keeps a fence around the folder in every mode, and asks before it goes over it, as it must for a commit.
-        ...(!readOnly && (factory.permissions !== 'auto' || !claudes) && { onAsk }),
+        ...(!readOnly && (permissions !== 'auto' || !claudes) && { onAsk }),
         ...(!claudes && { ...forOthers(config, project, related), account, record: () => chatFile(project.id, run.chat) }),
       })
       Object.assign(entry, { stop, say })
@@ -1447,13 +1450,14 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   // `from` is the task in another project that this one is a part of, `jira` the issue it was made from, and `scheduled`
   // says that nobody typed it just now. With `approve`, the person did not ask for the Factory in so many words, so nothing
   // is built before they say OK to the plan.
-  function add({ projectId, title, details, artifacts, related, kind, work, group, tryOut, agents, start: startNow }, { from, jira, scheduled, approve } = {}) {
+  function add({ projectId, title, details, artifacts, related, kind, work, group, tryOut, agents, permissions, start: startNow }, { from, jira, scheduled, approve } = {}) {
     if (!getConfig().projects.some((project) => project.id === projectId)) throw new Error('Choose a project first.')
     const name = String(title ?? '').trim().slice(0, 300)
     if (!name) throw new Error('Say what you want done.')
     const most = agentCount(agents)
+    const chosen = permissionsOf(permissions)
     const task = {
-      id: newId(), projectId, kind: kind === 'map' ? 'map' : 'task', work: kind !== 'map' && !tryOut && WORKS.includes(work) ? work : 'code', title: name, details: String(details ?? '').slice(0, 50_000), ...(most && { maxAgents: most }),
+      id: newId(), projectId, kind: kind === 'map' ? 'map' : 'task', work: kind !== 'map' && !tryOut && WORKS.includes(work) ? work : 'code', title: name, details: String(details ?? '').slice(0, 50_000), ...(most && { maxAgents: most }), ...(chosen && { permissions: chosen }),
       artifacts: (Array.isArray(artifacts) ? artifacts : []).slice(0, 20).map(({ slug, title: label, url }) => ({ slug: String(slug), title: String(label), url: String(url) })),
       ...(Array.isArray(related) && { related: related.map(String) }), ...(tryOut === true && { tryOut }), ...(from && { from }), ...(jira && { jira }), ...(scheduled && { scheduled }), ...(approve && { approve: true }), group: line(group, 80),
       status: 'upcoming', step: '', steps: [], round: 0, loops: {}, runs: [], createdAt: now(), updatedAt: now(),
@@ -1624,11 +1628,14 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     },
 
     // The plan a task belongs to, where tasks with the same name are one group, and how many agents may work on it at
-    // once. Each changes only when it is given. A number of null takes it away.
-    setPlan(taskId, group, agents) {
+    // once. Also its own choice of Auto or Manual. Each changes only when it is given. null takes a number or a choice away.
+    setPlan(taskId, group, agents, permissions) {
       mustFind(taskId)
+      const chosen = permissionsOf(permissions)
       update(taskId, (task) => {
         if (group !== undefined) task.group = line(group, 80)
+        if (chosen) task.permissions = chosen
+        else if (permissions !== undefined) delete task.permissions
         if (agents === undefined) return
         const most = agentCount(agents)
         if (most) task.maxAgents = most
