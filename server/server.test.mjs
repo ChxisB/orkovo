@@ -5671,6 +5671,15 @@ test('the menu keeps every project, leads back to the chat that was left and say
   assert.match(words(createElement(ProjectOverview, { project: state.projects[0] })), /New chat Draft/)
 })
 
+test('a chat stays at its end when something in it grows late, until the person scrolls up', async () => {
+  const { followsEnd } = await import('../web/src/lib/format.ts')
+  const box = (scrollTop, scrollHeight = 1000) => ({ scrollTop, scrollHeight, clientHeight: 400 })
+  assert.equal(followsEnd(true, 600, box(600, 1320)), true, 'a picture that loads late')
+  assert.equal(followsEnd(true, 600, box(480)), false, 'the person scrolls up')
+  assert.equal(followsEnd(false, 100, box(300)), false, 'part of the way down again')
+  assert.equal(followsEnd(false, 300, box(590)), true, 'back at the end')
+})
+
 test('the menu has a line for each signed-in AI that tells its usage, with the limit it is closest to', async () => {
   const { planLines } = await import('../web/src/lib/format.ts')
   const limit = (name, used) => ({ name, used, resets: null })
