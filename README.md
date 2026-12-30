@@ -727,6 +727,9 @@ OpenAI and Google that you start in Orkovo are in the same list.
 Each project also has its own **Chats**, with only the chats and tasks of that
 project. There you can talk to each project on its own.
 
+A project opens its Chats where you left it. What you typed and did not send is
+still there, also after you close Orkovo. Attached files stay until you close it.
+
 | Where the chat is | Read along | Send a message | Stop |
 | --- | --- | --- | --- |
 | Started in Orkovo | Yes | Yes. Claude and OpenAI read it while they work, Google when it is done | Yes |

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ListChecksIcon, PlusIcon, SearchIcon } from 'lucide-react'
 import { ChatStart, Conversation, useChats } from '@/components/chat'
-import { QuietTrigger } from '@/components/message-box'
+import { attached, QuietTrigger } from '@/components/message-box'
 import { Bar, Page } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -9,9 +9,10 @@ import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/
 import { Spinner } from '@/components/ui/spinner'
 import { WorkList } from '@/components/work-list'
 import { useStore, type Chat } from '@/lib/api'
+import { drafts, keepOpen, save } from '@/lib/kept'
 
 export default function ChatsPage({ id = '', projectId }: { id?: string; projectId?: string }) {
-  const { state, setSpace } = useStore()
+  const { state, space, setSpace } = useStore()
   const { chats, chat, again } = useChats(id === 'new' ? '' : id)
   // Opening a chat of the other side takes you there.
   const projectOf = id && chats?.find((item) => item.id === id)?.projectId
@@ -19,9 +20,13 @@ export default function ChatsPage({ id = '', projectId }: { id?: string; project
   useEffect(() => {
     if (side) setSpace(side)
   }, [id, side, setSpace])
+  // Its project opens with it too.
+  useEffect(() => {
+    if (chat?.projectId) keepOpen(chat.projectId, { chat: chat.id })
+  }, [chat?.projectId, chat?.id])
 
   if (!id) return <List chats={chats} />
-  if (id === 'new') return <NewChat wanted={projectId ?? chats?.[0]?.projectId} />
+  if (id === 'new') return <NewChat key={space} wanted={projectId ?? chats?.[0]?.projectId} />
   if (chat) return <Conversation key={chat.id} chat={chat} again={() => again.current()} />
   if (chat === null) return <Page title="This chat is gone" trail={TRAIL} about="Claude Code removes old chats after a while, or its project was removed from Orkovo."><Button asChild variant="outline" className="self-start"><a href="#/chats">See all chats</a></Button></Page>
   return <><Bar title="Chat" trail={TRAIL} /><div className="flex flex-1 items-center justify-center"><Spinner aria-label="Loading" className="size-5" /></div></>
@@ -46,15 +51,26 @@ function List({ chats }: { chats?: Chat[] }) {
 }
 
 function NewChat({ wanted }: { wanted?: string }) {
-  const { here, projects } = useStore()
+  const { here, projects, space } = useStore()
+  const draft = `new chat ${space}`
+  const projectKey = `orkovo-chat-project ${space}`
   const [chosen, setChosen] = useState('')
-  const project = [chosen, wanted, projects[0]?.id].map((id) => here.find((item) => item.id === id)).find(Boolean)
+  /** The project on screen, also from before you left. */
+  const [last, setLast] = useState(() => localStorage.getItem(projectKey) ?? '')
+  // Words or files that wait stay with it. Looked up each time, as they can be typed just before a newer chat arrives.
+  const held = drafts.get(draft) || attached.get(draft)?.length ? last : ''
+  const project = [chosen, held, wanted, projects[0]?.id].map((id) => here.find((item) => item.id === id)).find(Boolean)
+  const shown = project?.id
+  if (shown && shown !== last) setLast(shown)
+  useEffect(() => {
+    if (shown) save(projectKey, shown)
+  }, [projectKey, shown])
   if (!project) return <Page title="New chat" trail={TRAIL} about="A chat works in the folder of a project. Add a project first."><Button asChild className="self-start"><a href="#/add"><PlusIcon />Add a project</a></Button></Page>
   return (
     <>
       <Bar title="New chat" trail={TRAIL} />
       <ChatStart
-        draft="new chat" project={project}
+        draft={draft} project={project}
         left={(
           <Select value={project.id} onValueChange={setChosen}>
             <QuietTrigger aria-label="Project for the new chat"><SelectValue /></QuietTrigger>

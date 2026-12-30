@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useStore } from '@/lib/api'
 import { ago, countsOf, duration, headlineOf, plural, totalOf, weekChange } from '@/lib/format'
+import { chatsOf } from '@/lib/kept'
 import { cn } from '@/lib/utils'
 import { Start } from '@/pages/home'
 
@@ -83,6 +84,7 @@ export default function DashboardPage() {
 
 /** What goes on in each project, one line each. */
 function Table({ lines }: { lines: ProjectLine[] }) {
+  const { state } = useStore()
   return (
     <Panel>
       <div className="@container overflow-x-auto">
@@ -109,7 +111,7 @@ function Table({ lines }: { lines: ProjectLine[] }) {
                 <Count value={done?.week} />
                 <td className={cn('text-right whitespace-nowrap', !done?.worked && 'text-muted-foreground')}>{done ? duration(done.worked) : '–'}</td>
                 <td className="whitespace-nowrap text-muted-foreground">{done ? ago(last) || 'Nothing yet' : '–'}</td>
-                <td className="pr-4! text-right"><a href={`#/projects/${project.id}/chat`} className="rounded underline underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50">Chat<span className="sr-only"> in {project.name}</span></a></td>
+                <td className="pr-4! text-right"><a href={`#${chatsOf(project.id, state.tasks)}`} className="rounded underline underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50">Chat<span className="sr-only"> in {project.name}</span></a></td>
               </tr>
             ))}
           </tbody>

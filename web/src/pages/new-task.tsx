@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { ChevronDownIcon, FolderIcon, LayersIcon, LinkIcon, PlayIcon, ShapesIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { AgentsAtOnce, Label, Pick, Section } from '@/components/bits'
-import { drafts } from '@/components/message-box'
 import { Page } from '@/components/page'
 import { LinkArtifacts } from '@/components/project-artifacts'
 import { LEVEL } from '@/components/related'
@@ -13,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea'
 import { artifactsOf, go, stepsOf, useStore, type Task, type Work } from '@/lib/api'
 import { guessWork, planAgentsOf, plural, SPACE, titleOf, WORK, WORKS } from '@/lib/format'
+import { drafts } from '@/lib/kept'
 import { cn } from '@/lib/utils'
 
 const NEXT: Record<string, string> = { plan: 'Writes a plan', build: 'Makes changes', review: 'Looks for bugs', security: 'Looks for ways in', test: 'Runs tests', docs: 'Updates the docs', ship: 'Asks, then ships',
@@ -20,8 +20,8 @@ const NEXT: Record<string, string> = { plan: 'Writes a plan', build: 'Makes chan
 const flip = (list: string[], id: string) => (list.includes(id) ? list.filter((item) => item !== id) : [...list, id])
 
 export default function NewTaskPage({ projectId, artifact }: { projectId?: string; artifact?: string }) {
-  const { state, here, projects, send } = useStore()
-  const [text, setText] = useState(() => drafts.get('home') ?? '')
+  const { state, here, projects, send, space } = useStore()
+  const [text, setText] = useState(() => drafts.get(`home ${space}`))
   const [picked, setWork] = useState<Work>()
   const work = picked ?? guessWork(text) ?? 'code'
   const [chosen, setChosen] = useState(projectId && projectId !== '-' ? projectId : '')
@@ -53,7 +53,7 @@ export default function NewTaskPage({ projectId, artifact }: { projectId?: strin
     })
     setBusy(false)
     if (!task) return
-    drafts.delete('home')
+    drafts.delete(`home ${space}`)
     if (!start) toast.success('Added to Up next.')
     go(start ? `/tasks/${task.id}` : '/chats')
   }

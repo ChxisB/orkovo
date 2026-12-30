@@ -10,6 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from '@/components/ui/sidebar'
 import { useStore, withSteps, type SpaceId } from '@/lib/api'
 import { AI, aiName, isOpen, limitName, planLines, plural, SPACE, waits } from '@/lib/format'
+import { chatsOf } from '@/lib/kept'
 import { cn } from '@/lib/utils'
 
 const PAGES = [
@@ -133,10 +134,13 @@ export function AppSidebar({ path, onSwap, width, onWidth }: { path: string; onS
                       <SidebarMenuSub className="mr-0 pr-0">
                         {PARTS.map(([id, name]) => {
                           const here = project.id === current && part === id
+                          // Back to where you left it. Already there, it shows the list.
+                          const to = () => `#${id === 'chat' && !here ? chatsOf(project.id, mine) : `/projects/${project.id}/${id}`}`
                           return (
                             <SidebarMenuSubItem key={id}>
                               <SidebarMenuSubButton asChild isActive={here} className="text-[13px]">
-                                <a href={`#/projects/${project.id}/${id}`} aria-current={here ? 'page' : undefined}>
+                                {/* The menu is not drawn again when a chat is kept, so the address is looked up once more on a press. */}
+                                <a href={to()} aria-current={here ? 'page' : undefined} onClick={(event) => { event.currentTarget.href = to() }}>
                                   <span>{name}</span>
                                   {id === 'chat' && (waiting || open) > 0 && <span className={cn('ml-auto text-xs tabular-nums', waiting ? 'text-tone-amber-fg' : 'text-muted-foreground')} aria-label={waiting ? needs(waiting) : plural(open, 'open task')}>{waiting || open}</span>}
                                 </a>

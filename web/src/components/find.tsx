@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { SearchIcon } from 'lucide-react'
 import { Word } from '@/components/bits'
-import { drafts } from '@/components/message-box'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { go, request, useStore, type Chat } from '@/lib/api'
 import { ago, wordOf, type Tone } from '@/lib/format'
+import { drafts } from '@/lib/kept'
 import { cn } from '@/lib/utils'
 
 const OPEN = 'orkovo-find'
@@ -43,7 +43,7 @@ export function Find() {
 }
 
 function Finder({ close }: { close: () => void }) {
-  const { state, tasks, projects, projectName } = useStore()
+  const { state, tasks, projects, projectName, space } = useStore()
   const [text, setText] = useState('')
   const [at, setAt] = useState(0)
   const [chats, setChats] = useState<Chat[]>([])
@@ -59,7 +59,7 @@ function Finder({ close }: { close: () => void }) {
     ...pick(chats.filter((chat) => ids.has(chat.projectId) && !chat.task).map((chat) => ({ group: 'Chats', name: chat.title, also: chat.project, word: ago(chat.at), to: `/chats/${chat.id}` }))),
     ...pick(projects.map((project) => ({ group: 'Projects', name: project.name, also: project.tags.join(' '), word: '', to: `/projects/${project.id}` }))),
     ...(words.length ? pick(PLACES.filter(([, , to]) => to !== '/clean-up' || state.trashName).map(([name, also, to]) => ({ group: 'Go to', name, also, word: '', to }))) : []),
-    ...(words.length && projects.length ? [{ group: 'New', name: `Start a task: “${text.trim()}”`, word: '', to: '/', act: () => drafts.set('home', text.trim()) }] : []),
+    ...(words.length && projects.length ? [{ group: 'New', name: `Start a task: “${text.trim()}”`, word: '', to: '/', act: () => drafts.set(`home ${space}`, text.trim()) }] : []),
   ]
   const now = Math.min(at, found.length - 1)
   const choose = (item?: Found) => {

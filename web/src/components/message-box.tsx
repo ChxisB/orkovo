@@ -12,10 +12,12 @@ import { Sort, Viewer, type Shown } from '@/components/viewer'
 import { go, request, useRead, type Provider, type Task, type Work } from '@/lib/api'
 import { useDictation } from '@/lib/dictation'
 import { asksForTasks, asksForWork, guessWork, titleOf } from '@/lib/format'
+import { drafts } from '@/lib/kept'
 import { cn } from '@/lib/utils'
 
-/** What was typed and not sent, while the page is open. */
-export const drafts = new Map<string, string>()
+// shortcut: attached files are kept only while the page is open, use IndexedDB when they must survive a restart
+/** The files that wait in each box. */
+export const attached = new Map<string, File[]>()
 /** Normal answers straight away and changes nothing. The Factory plans, asks, builds and checks. Test tries the app and changes nothing. */
 export type Mode = 'normal' | 'factory' | 'test'
 /** `auto` says that the wording picked the Factory, and `stay` that the person picked Normal by hand. */
@@ -57,7 +59,7 @@ const sizeOf = ({ size }: File) => (size < 1e6 ? `${Math.max(1, Math.round(size 
  *  It starts on the mode chosen last, unless `start` says where this box starts.
  *  `foot` is a line along the bottom, inside the frame. A button in it needs `type="button"`, or it sends the message. */
 export function MessageBox({ id, label, placeholder, hint, left, right, modes, start, project, foot, focus = true, onSend }: { id: string; label: string; placeholder: string; hint?: ReactNode; left?: ReactNode; right?: ReactNode; modes?: Partial<Record<Mode, ReactNode>>; start?: Mode; project?: { id: string; name: string }; foot?: ReactNode; focus?: boolean; /** Gives false when it was not sent, so the text stays. */ onSend: (message: Message) => Promise<unknown> }) {
-  const [text, setText] = useState(drafts.get(id) ?? '')
+  const [text, setText] = useState(() => drafts.get(id))
   const [chosen, setChosen] = useState<Mode>(() => start ?? lastMode())
   const [picked, setPicked] = useState<Mode>() // by hand, for this message
   const leaving = useRef(false)
@@ -75,7 +77,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
     setChosen(next)
     localStorage.setItem('orkovo-mode', next)
   }
-  const [files, setFiles] = useState<File[]>([])
+  const [files, setFiles] = useState<File[]>(() => attached.get(id) ?? [])
   const [busy, setBusy] = useState(false)
   const [shown, setShown] = useState<Shown | null>(null)
   const [naming, setNaming] = useState(false)
@@ -87,19 +89,21 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
     const field = box.current!
     if (document.activeElement === field) field.setSelectionRange(field.value.length, field.value.length)
   }, [])
-  const waiting = useRef(files)
-  useEffect(() => { waiting.current = files }, [files])
-  useEffect(() => () => waiting.current.forEach(forget), [])
   const empty = !text.trim() && !files.length
   const type = (next: string) => {
     setText(next)
     drafts.set(id, next)
     if (!next) setPicked(undefined)
   }
+  // Kept beside the page too, so they are still in the box after you were elsewhere.
+  const hold = (next: File[]) => {
+    attached.set(id, next)
+    setFiles(next)
+  }
   const add = (more: File[]) => {
     const all = [...files, ...more].slice(0, 10)
     if (all.reduce((sum, { size }) => sum + size, 0) > MOST_BYTES) toast.error('These files are too big together. Choose less than 10 MB.')
-    else setFiles(all)
+    else hold(all)
   }
   const pick = (event: ChangeEvent<HTMLInputElement>) => {
     add([...(event.target.files ?? [])])
@@ -117,7 +121,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
       if (sent !== false) {
         type('')
         files.forEach(forget)
-        setFiles([])
+        hold([])
       }
     } catch (error) {
       toast.error((error as Error).message)
@@ -136,7 +140,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
                     ? <img src={addressOf(file)} alt="" className="size-full object-cover object-top" />
                     : <><Sort name={file.name} /><span className="min-w-0 text-[13px] leading-5"><span className="block truncate font-medium">{file.name}</span><span className="text-muted-foreground">{sizeOf(file)}</span></span></>}
                 </button>
-                <button type="button" aria-label={`Remove ${file.name}`} onClick={() => { forget(file); setFiles(files.filter((other) => other !== file)) }} className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full border bg-card shadow-xs outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"><XIcon aria-hidden className="size-3" /></button>
+                <button type="button" aria-label={`Remove ${file.name}`} onClick={() => { forget(file); hold(files.filter((other) => other !== file)) }} className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full border bg-card shadow-xs outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"><XIcon aria-hidden className="size-3" /></button>
               </li>
             ))}
           </ul>

@@ -1,5 +1,5 @@
 // The Chats tab of a project: its chats and tasks on the left, and the open chat beside them.
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { ListChecksIcon, PlusIcon } from 'lucide-react'
 import { ChatStart, Conversation, useChats } from '@/components/chat'
 import type { Bar } from '@/components/page'
@@ -8,18 +8,17 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { WorkList } from '@/components/work-list'
 import { useStore, withSteps, type Chat, type Project } from '@/lib/api'
-
-/** What was open last in each project, while the page is open: a chat, or `new`. */
-const opened = new Map<string, string>()
+import { keepOpen, openIn } from '@/lib/kept'
 
 export function ProjectChat({ project, part }: { project: Project; /** The chat in the address, or `new`. */ part?: string }) {
-  const wanted = part || opened.get(project.id) || 'new'
+  // Read once for each address, so that another window of Orkovo does not move this one.
+  const wanted = useMemo(() => part || openIn(project.id).chat || 'new', [project.id, part])
   const id = wanted === 'new' ? '' : wanted
   const { chats, chat, again } = useChats(id, project.id)
   const lost = id !== '' && (chat === null || (chat !== undefined && chat.projectId !== project.id))
   // The chat that was open last can be gone by now. Then a new one starts.
   const open = lost && !part ? 'new' : wanted
-  useEffect(() => { opened.set(project.id, open) }, [project.id, open])
+  useEffect(() => { keepOpen(project.id, { chat: open }) }, [project.id, open])
   const at = `/projects/${project.id}/chat`
 
   return (

@@ -53,7 +53,8 @@ function Page({ path, space }: { path: string; space: SpaceId }) {
   const [, name, id, tab, artifact] = path.split('/')
   if (name === 'settings' && id === 'standards') return tab === 'import' ? <ImportStandardsPage /> : <StandardsPage />
   if (name === 'settings' && id === 'design') return tab === 'import' ? <ImportDesignPage /> : tab ? <DesignPage key={tab} id={tab} part={artifact} /> : <DesignsPage />
-  if (name === 'tasks' && id === 'new') return <NewTaskPage key={path} projectId={tab} artifact={artifact} />
+  // It starts again on the other side, so words typed for one side are never added to the other.
+  if (name === 'tasks' && id === 'new') return <NewTaskPage key={`${space} ${path}`} projectId={tab} artifact={artifact} />
   if (name === 'tasks' && id) return <TaskPage key={id} id={id} tab={tab} />
   if (name === 'dashboard') return <DashboardPage />
   if (name === 'chats') return <ChatsPage id={id} projectId={tab} />

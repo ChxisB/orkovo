@@ -4,8 +4,9 @@ import { Word } from '@/components/bits'
 import { Spark } from '@/components/stats'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import type { Activity, Project } from '@/lib/api'
+import { useStore, type Activity, type Project } from '@/lib/api'
 import { activityOf, ago, dollars, duration, lastWeek, whole, type countsOf, type totalOf } from '@/lib/format'
+import { chatsOf } from '@/lib/kept'
 import { cn } from '@/lib/utils'
 
 /** A project with its numbers. `done` is nothing while they are read. */
@@ -25,6 +26,7 @@ export function ProjectCards({ lines, ...extra }: { lines: ProjectLine[] } & Ext
 
 function Card({ project, last, you, working, check, next, done, activity, reading }: ProjectLine & Extra) {
   const used = activityOf(activity, [project.id])
+  const { state } = useStore()
   return (
     <li className="relative flex min-w-0 flex-col gap-3 rounded-2xl border bg-card p-4 text-sm shadow-xs transition-[border-color,box-shadow] hover:border-ring hover:shadow-md">
       <div className="flex items-start gap-2">
@@ -33,7 +35,7 @@ function Card({ project, last, you, working, check, next, done, activity, readin
           <h3 className="flex"><a href={`#/projects/${project.id}`} title={project.name} className="min-w-0 truncate text-[15px] font-semibold tracking-tight outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-3 focus-visible:after:ring-ring/50">{project.name}</a></h3>
           {project.missing && <p className="text-xs text-tone-red-fg">Folder is gone</p>}
         </div>
-        <Button asChild variant="outline" size="xs" className="relative"><a href={`#/projects/${project.id}/chat`}>Chat<span className="sr-only"> in {project.name}</span></a></Button>
+        <Button asChild variant="outline" size="xs" className="relative"><a href={`#${chatsOf(project.id, state.tasks)}`}>Chat<span className="sr-only"> in {project.name}</span></a></Button>
       </div>
       <p className="flex flex-wrap gap-x-3 gap-y-1">
         {you > 0 && <Word tone="amber">{you} {you === 1 ? 'needs' : 'need'} you</Word>}

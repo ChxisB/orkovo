@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlarmClockIcon, ArchiveIcon, EllipsisIcon, InfoIcon, Maximize2Icon, MessageSquareIcon, Trash2Icon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { ArtifactCard, Gallery } from '@/components/artifact-card'
@@ -12,7 +12,7 @@ import { Files, Sources } from '@/components/document'
 import { FlowMap } from '@/components/flow-map'
 import { LiveView } from '@/components/live-view'
 import { Markdown } from '@/components/markdown'
-import { drafts, MessageBox, QuietTrigger } from '@/components/message-box'
+import { MessageBox, QuietTrigger } from '@/components/message-box'
 import { Bar, Page } from '@/components/page'
 import { Questions, useTaskQuestion } from '@/components/question'
 import { LEVEL } from '@/components/related'
@@ -26,6 +26,7 @@ import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/
 import { SheetTitle } from '@/components/ui/sheet'
 import { go, useRead, useStore, withSteps, type ChangedFile, type FullTask, type Task } from '@/lib/api'
 import { aiOf, chatOf, clock, isSnoozed, planAgentsOf, questionsOf, statusOf, stepName } from '@/lib/format'
+import { drafts, keepOpen } from '@/lib/kept'
 import { written } from '@/lib/written'
 
 export default function TaskPage({ id, tab = '' }: { id: string; tab?: string }) {
@@ -69,6 +70,10 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   const [wrote, setWrote] = useState<string>()
   const end = useEnd(!finished || (Boolean(since) && wrote === since))
   useClock(active)
+  // The Chats of its project lead back here. A look in the drawer does not count.
+  useEffect(() => {
+    if (task.kind === 'task' && !drawer) keepOpen(task.projectId, { task: id })
+  }, [task.kind, task.projectId, id, drawer])
   // The drawer has no side panel. What would open there opens in full view.
   const look = (panel: string) => (drawer ? void go(`/tasks/${id}/${panel}`) : side.show(panel))
 
