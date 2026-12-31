@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { HOME, SPACES, accountEnv, claudeDir, holds } from './home.mjs'
 import { LOOK } from './claude.mjs'
 import { chatFile } from './accounts.mjs'
-import { WINDOWS, endAll } from './run.mjs'
+import { WINDOWS, endAll, forTask, working } from './run.mjs'
 import { NAMES, SIDES, accountFor, accountOf, activeTasks, addLog, agentCount, factoryFor, getConfig, WORKS, getTask, know, line, listTasks, load, newId, payerOf, permissionsOf, planAgents, removeTask, save, saveChanges, saveTask, sidesOf, stepsFor } from './store.mjs'
 import { agentsIn, bringChat, bringMemory, git, hasChat, isRepo, passChat, repoRoot, sessionsFolder, skillsIn, userAgents } from './project.mjs'
 import { agentsOf } from './agents.mjs'
@@ -698,7 +698,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
           update(taskId, (item) => (item.runs.find((one) => one.id === runId).sessionId = sessionId))
         }
         const shipping = currentRuns(task).some((one) => one.question?.kind === 'ship')
-        const { done, stop } = runAI({
+        const { done, stop } = working.run(forTask(task), runAI, {
           provider, cwd, schema: entry.over ? CHECKED : TALK,
           prompt: entry.over ? checkedText(mine, taskId, shipping) : talkText(mine, step.kind, taskId),
           resume: run.sessionId,
@@ -1012,7 +1012,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       store(task)
       // Another one may have waited for it: the next in its plan, the task it is part of, or one in the same folder.
       if (task.status === 'done') again = true
-      for (const id of starting) queueMicrotask(() => start(task.id, id, project, factory, config))
+      for (const id of starting) queueMicrotask(() => working.run(forTask(task), start, task.id, id, project, factory, config))
     }
     if (again) queueMicrotask(tick)
   }
@@ -1122,7 +1122,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       plan = `${to}:${account}`
       if (restsUntil(plan)) throw Object.assign(new Error(), { limit: true, known: true })
       if (one.stopped) throw new Error(UNANSWERED)
-      const { done, stop } = runAI({
+      const { done, stop } = working.run(forTask(task), runAI, {
         provider: to, cwd, schema: ASKED,
         prompt: askedFor({ from: NAMES[from], project, related, question }),
         permissionMode: 'dontAsk',
@@ -1350,7 +1350,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       stopAsked(runId)
       service?.end()
       if (diff) fs.rmSync(diff, { force: true })
-      if (entry.made) drawArtifacts()
+      if (entry.made) working.exit(drawArtifacts) // that is Orkovo's own work, not the task's
     }
     if (!halted() || live.get(runId) !== entry) return
     // A permission that it asked for is not needed now. It asks again when it comes to it.

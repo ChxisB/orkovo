@@ -2,13 +2,30 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFile, spawn } from 'node:child_process'
+import { subscribe } from 'node:diagnostics_channel'
 import { promisify } from 'node:util'
 
 export const WINDOWS = process.platform === 'win32'
 const start = promisify(execFile)
 // `async`, because Node throws at once for some programs that can't start, such as a broken .exe on Windows.
 export const run = async (program, args, options) => start(program, args, { windowsHide: true, ...options })
+
+/** Who the programs that start now work for, so that use.mjs can count their CPU and GPU: working.run(forTask(task), …). */
+export const working = new AsyncLocalStorage()
+export const forTask = (task) => ({ kind: 'task', id: task.id, title: task.title, projectId: task.projectId })
+export const workers = new Map() // pid -> who a running program works for
+// Node tells here of every program that starts, wherever that is. Its pid is only there a moment later.
+subscribe('child_process', ({ process: child }) => {
+  const owner = working.getStore()
+  if (!owner) return
+  queueMicrotask(() => {
+    if (!child.pid) return
+    workers.set(child.pid, owner)
+    child.once('exit', () => workers.delete(child.pid))
+  })
+})
 
 // Windows PowerShell is part of Windows. Texts go in `env`, so they can't be run as script.
 export const powershell = (script, { args = [], env, ...options } = {}) =>

@@ -10,6 +10,7 @@ import { SIZES, openBrowserView } from './browser.mjs'
 import { cleanFlow, runFlow, runStep, stepToShow } from './calls.mjs'
 import { openPhone, phonesHere } from './phones.mjs'
 import { showFile } from './reading.mjs'
+import { forTask, working } from './run.mjs'
 
 const now = () => new Date().toISOString()
 const HOLD = 10 * 60_000 // how long the AI waits for a person who paused it or took over
@@ -194,6 +195,7 @@ export function createLive({ update, changed }) {
 
   async function show(session, { address, size, phone, app }, folder = session.cwd) {
     const key = phone ?? 'website'
+    const owner = forTask(getTask(session.taskId))
     if (!session.windows[key]) {
       const window = { waiting: [], seen: Date.now() }
       const options = {
@@ -206,7 +208,7 @@ export function createLive({ update, changed }) {
       try {
         // Fewer pictures are enough while only the AI is at work. Someone who has taken over gets every one.
         const calm = () => session.ai && !session.taken
-        window.view = await (phone ? openPhone({ platform: phone, calm, ...options }) : openBrowserView({ size, fence: (url) => fence(session, url), calm, ...options }))
+        window.view = await working.run(owner, () => (phone ? openPhone({ platform: phone, calm, ...options }) : openBrowserView({ size, fence: (url) => fence(session, url), calm, ...options })))
       } finally {
         delete session.opening
         changed()
@@ -221,7 +223,7 @@ export function createLive({ update, changed }) {
     const { view } = session.windows[key]
     session.on = key
     try {
-      if (phone) return await view.install(app, folder)
+      if (phone) return await working.run(owner, () => view.install(app, folder))
       if (size && view.size !== size) await view.resize(size)
       await view.go(address)
     } catch (error) {

@@ -224,6 +224,8 @@ export type Context = {
   files: { kind: string; name: string; path: string; updatedAt: string }[]
   agents: string[]; sessions: { id: string; title: string; updatedAt: string }[]; readAt: string; notes: string; noteFolders: string[]
 }
+/** How much of this computer Orkovo uses, in percent of all of it, and for which task or chat. `kind` '' is Orkovo itself. Null is no figure. */
+export type Use = { cpu: number | null; gpu: number | null; rows: { kind: 'task' | 'chat' | ''; id: string; title: string; projectId: string; cpu: number; gpu: number | null }[] }
 /** What was done, counted by the server over every task there ever was. `days` ends today, and `worked` is in milliseconds for the last 7 days. */
 export type Stats = { days: string[]; projects: Record<string, { done: number; perDay: number[]; worked: number; /** When a task or a chat there was last active, or empty. */ last: string }> }
 /**
