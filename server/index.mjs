@@ -6,7 +6,7 @@ import path from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { HOME, SPACES, claudeDir, holds, readServer, saveServer } from './home.mjs'
 import { EFFORTS, LEVELS, MODELS, MORE_STEPS, NAMES, PROVIDERS, SIDES, WORK_STEPS, accountOf, accountsInUse, agentCount, cleanFactory, cleanTags, copyFactory, factoryFor, firstLevel, getConfig, getTask, line, listTasks, load, newId, overrideFactory, payerOf, saveConfig, savedChanges, sidesOf, splitShared } from './store.mjs'
-import { foldersIn, knownFolders, pickFolder, projectContext, projectFiles, readContextFile, skillsIn, userAgents, watchProject } from './project.mjs'
+import { cloneProject, foldersIn, knownFolders, pickFolder, projectContext, projectFiles, readContextFile, skillsIn, userAgents, watchProject } from './project.mjs'
 import { FACES, SKILL_NAME, addAgent, changeAgent, getAgents, removeAgent } from './agents.mjs'
 import { addedFile } from './transcript.mjs'
 import { addSchedule, changeSchedule, getCloud, getSchedules, removeSchedule, runDue, syncCloud } from './schedules.mjs'
@@ -353,6 +353,13 @@ const routes = {
 
   'GET /api/folders': () => knownFolders(getConfig().projects.map((project) => project.path)),
   'POST /api/folders/pick': async () => ({ path: await pickFolder() }),
+  // `path` is the new folder, the whole of it, as the page shows it.
+  'POST /api/folders/clone': async ({ body }) => {
+    const target = String(body.path ?? '')
+    // A short path would be taken from wherever the server was started.
+    if (!/^~[\\/]/.test(target) && !path.isAbsolute(target)) throw new Error('Choose a folder to clone into, such as ~/code.')
+    return { path: await cloneProject(String(body.address ?? '').trim(), path.join(folderAt(path.dirname(target)), path.basename(target))) }
+  },
   // What Orkovo finds in a folder, before it is added.
   'POST /api/folders/look': ({ body }) => projectContext(folderAt(body.path)),
   // The folders in one, and the side of those that are a project already.

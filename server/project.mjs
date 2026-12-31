@@ -358,6 +358,36 @@ export async function pickFolder() {
   }
 }
 
+// https://, ssh:// or user@host:path, and nothing else that Git takes, such as a helper that runs a program.
+// No password or token: Git would save it in the project, where an AI can read it.
+const ADDRESS = /^(?:(?:https|ssh):\/\/(?:\w[^\s:@/]*@)?\w[\w.-]*(?::\d+)?\/|\w[\w.-]*@\w[\w.-]*:)\S*[^\s/]\/*$/
+// A token in place of the user name: the start GitHub, GitLab or Bitbucket give one, 40 hex digits, or longer than a name gets.
+// shortcut: a shorter token with no such start gets through, add its start here when one turns up.
+const TOKEN = /^(?:\w+:\/\/)?(?:(?:gh[pousr]_|github_pat_|gl(?:pat|dt|cbt|oas)-|ATBB)[^@/:]*|[\da-f]{40}|[^%@/:]{51}[^@/:]*)@/
+
+/** Clones a repository into a new folder, with the person's own Git settings and sign-in. */
+// shortcut: no progress and no Stop button, add them when someone needs longer than 10 minutes.
+export async function cloneProject(address, target) {
+  if (!ADDRESS.test(address) || TOKEN.test(address)) throw new Error('Type a Git address such as https://github.com/owner/name.git or git@github.com:owner/name.git. Leave a password or token out of it.')
+  // Made here, so it is safe to remove when the clone fails. One that was there is never removed.
+  try {
+    fs.mkdirSync(target)
+  } catch (error) {
+    throw new Error(error.code === 'EEXIST' ? `The folder ${target} is already there. Choose another one, or add it with From a folder.` : `The folder ${target} could not be made.`)
+  }
+  try {
+    await run('git', ['clone', '--quiet', '--', address, target], { timeout: 10 * 60_000, env: { ...process.env, GIT_ALLOW_PROTOCOL: 'https:ssh', GIT_TERMINAL_PROMPT: '0' } })
+  } catch (error) {
+    await fs.promises.rm(target, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch(() => {})
+    if (error.code === 'ENOENT') throw new Error('Git is not installed on this computer.')
+    if (error.killed) throw new Error('Cloning took longer than 10 minutes. Clone it in a terminal and add the folder.')
+    // Not a warning from Git or SSH, whose lines of one can start with ** alone, nor a frame around the reason: GitLab's is "remote:" and rows of =.
+    const said = error.stderr.split('\n').map((text) => text.replace(/^remote:/i, '').trim()).find((text) => /\p{L}/u.test(text) && !/^(warning|\*\*)/i.test(text))
+    throw new Error(`It could not be cloned. Check the address, and that Git on this computer is signed in to that site.${said ? ` Git says: ${said}` : ''}`)
+  }
+  return target
+}
+
 const RELEVANT = /^(CLAUDE|AGENTS|readme)[^/]*\.md$|^package\.json$|^\.claude\/|^(docs|plans)\/|^\.git\/(HEAD|index|refs\/heads\/)/i
 // Linux cannot watch a whole tree at once: Node would watch every folder in it, node_modules too. There, only these are watched.
 // shortcut: one of these that is made later is only watched after Orkovo starts again.
