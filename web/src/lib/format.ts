@@ -191,6 +191,13 @@ export function statusNow(task: Task): { label: string; tone: Tone } {
   if (status === 'limit') return { label: `Carries on at ${clock(limitOf(task)!)}`, tone: 'plain' }
   return STATUS[status]
 }
+/** Which open TODO speaks for its chat, the most urgent first. */
+const SPEAKS: Status[] = ['answer', 'failed', 'check', 'working', 'limit', 'held', 'stopped', 'upcoming']
+/** How the open TODOs of a chat are doing, in the words of their list. Nothing when all are done or dismissed. */
+export function todosNow(todos: Task[]) {
+  const first = SPEAKS.flatMap((status) => todos.filter((task) => statusOf(task) === status))[0]
+  return first && statusNow(first)
+}
 /** The same in one word, for the list on the left. `live`: someone works on it now. */
 export function wordOf(task: Task): { label: string; tone: Tone; live?: boolean } {
   const status = statusOf(task)

@@ -6049,6 +6049,24 @@ test('a comment on a task that waits its turn says whether it is answered now or
   assert.equal(statusOf(task(done, { status: 'queued', round: 1 })), 'working', 'only what is queued for this step counts')
 })
 
+test('the top of a chat says how its most urgent open TODO is doing', async () => {
+  const { todosNow } = await import('../web/src/lib/format.ts')
+  const task = (status, more) => ({ status, step: 'review', steps: [{ id: 'review', kind: 'review', name: 'Review' }], loops: {}, runs: [], ...more })
+  const running = task('active', { runs: [{ status: 'running' }] })
+  const asks = task('active', { runs: [{ status: 'waiting', question: { kind: 'claude' } }] })
+  const next = task('upcoming')
+  const limit = task('active', { runs: [{ status: 'queued', limit: new Date(Date.now() + 36e5).toISOString() }] })
+  assert.deepEqual(todosNow([next, running, next]), { label: 'Checking', tone: 'blue' })
+  assert.equal(todosNow([next, next]).label, 'Up next')
+  assert.equal(todosNow([running, asks]).label, 'Needs your answer')
+  assert.equal(todosNow([task('active', { heldBy: 'other' })]).label, 'Waiting its turn')
+  assert.match(todosNow([limit]).label, /^Carries on at /)
+  assert.equal(todosNow([task('stopped')]).label, 'Stopped')
+  assert.equal(todosNow([task('done', { ready: true })]).label, 'Ready to check')
+  assert.equal(todosNow([task('done'), task('dismissed')]), undefined)
+  assert.equal(todosNow([]), undefined)
+})
+
 test('the chat lists have one line for each task, in place of the chats of its steps, and no task is left out', async () => {
   const { inGroups } = await import('../web/src/lib/format.ts')
   const ago = (days) => new Date(Date.now() - days * 864e5).toISOString()
