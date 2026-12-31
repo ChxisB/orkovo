@@ -1,4 +1,6 @@
 import { Fragment, type ReactNode } from 'react'
+import { ArrowLeftIcon } from 'lucide-react'
+import { Quiet } from '@/components/bits'
 import { SidebarTrigger } from '@/components/ui/sidebar'
 import { cn } from '@/lib/utils'
 
@@ -10,17 +12,23 @@ type Props = {
   children: ReactNode
 }
 
+/** To the chat that a TODO was made from. In a narrow bar it is only the arrow. */
+export const Back = ({ chat }: { chat: string }) => (
+  <Quiet asChild title="Back to chat" className="shrink-0"><a href={`#/chats/${chat}`}><ArrowLeftIcon /><span className="@max-[40rem]:sr-only">Back to chat</span></a></Quiet>
+)
+
 /** The one line at the top of every page: where you are, how it is doing, and what you can do. */
-export function Bar({ title, trail = [], badge, actions }: Pick<Props, 'title' | 'trail' | 'badge' | 'actions'>) {
+export function Bar({ title, trail = [], badge, actions, back }: Pick<Props, 'title' | 'trail' | 'badge' | 'actions'> & { /** The chat to go back to. */ back?: string }) {
   return (
-    <header className="flex min-h-12 shrink-0 items-center gap-2 border-b px-2.5 py-1">
+    <header className="@container flex min-h-12 shrink-0 items-center gap-2 border-b px-2.5 py-1">
       <SidebarTrigger className="text-muted-foreground" />
+      {back && <Back chat={back} />}
       {/* Beside tabs the title keeps its width, and they go on a second line. A very long title still leaves them room. */}
       <div className="mr-auto flex min-w-0 items-center gap-2 text-sm has-[[role=group]]:[&>h1]:max-w-[max(10rem,calc(100%-15rem))] has-[[role=group]]:[&>h1]:shrink-0">
         {trail.map(([name, to]) => (
           <Fragment key={to}>
-            <a href={`#${to}`} className="max-w-48 shrink-0 truncate rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">{name}</a>
-            <span aria-hidden className="text-muted-foreground/60">/</span>
+            <a href={`#${to}`} className={cn('max-w-48 shrink-0 truncate rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50', back && '@max-[36rem]:hidden')}>{name}</a>
+            <span aria-hidden className={cn('text-muted-foreground/60', back && '@max-[36rem]:hidden')}>/</span>
           </Fragment>
         ))}
         <h1 title={title} className="truncate font-medium">{title}</h1>

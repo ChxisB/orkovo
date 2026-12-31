@@ -448,6 +448,9 @@ speak. New lines come in while the AI works. The top shows how far it is, and
 Overview, a task opens in a drawer over the page you are on, and **Full view**
 gives it the whole window.
 
+**Back to chat** at the top of a TODO goes back to the chat it was made from. The
+chat of one of its steps has the same button.
+
 Write a message about the task or one sub-task at the bottom. You can ask, steer
 or interrupt while the AI works. It stops what it does and answers you first.
 
@@ -533,6 +536,11 @@ In a chat, the TODOs are the tasks that were made from it, and the numbers count
 their work too. What a TODO asks pops up in the chat. On a task, they are the task
 itself and the tasks it added. The chat of one step of a task also lists that
 task, and counts only its own work.
+
+The word at the top of a chat is of its most urgent open TODO, such as
+**Needs your answer**, **Checking** or **Up next**. While the AI works or asks
+in the chat itself, the word is about that. **Finished** shows only when no TODO
+is open.
 
 ### The flow
 
