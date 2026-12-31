@@ -5,6 +5,7 @@ import { StateWord, Word } from '@/components/bits'
 import { BoxCount, BoxList, Mark, Progress } from '@/components/checklist'
 import { FlowDialog } from '@/components/flow-dialog'
 import { Markdown } from '@/components/markdown'
+import { Ref } from '@/components/ref'
 import { Main } from '@/components/task-extras'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
@@ -57,7 +58,7 @@ function Body({ task, close }: { task: Task; close: () => void }) {
           <DialogClose asChild><Button variant="ghost" size="icon-sm" aria-label="Close" title="Close" className="-mt-1 -mr-2 rounded-[9px] text-muted-foreground"><XIcon /></Button></DialogClose>
         </div>
         <DialogDescription className="sr-only">The plan of this TODO and its mini tasks.</DialogDescription>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><StateWord task={task} /><Progress task={task} /></div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><Ref value={task.ref} className="-mx-1" /><StateWord task={task} /><Progress task={task} /></div>
         <Count task={task} />
         <div className="flex flex-wrap items-center gap-1.5">
           <Button variant="outline" size="sm" aria-haspopup="dialog" onClick={() => setFlow(true)}><WorkflowIcon />See the flow</Button>

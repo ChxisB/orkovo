@@ -15,6 +15,7 @@ import { Markdown } from '@/components/markdown'
 import { MessageBox, PermissionSelect, QuietTrigger } from '@/components/message-box'
 import { Bar, Page } from '@/components/page'
 import { Questions, useTaskQuestion } from '@/components/question'
+import { Ref } from '@/components/ref'
 import { LEVEL } from '@/components/related'
 import { Foot, Log, SideButton, Split, Top, useEnd, useSide, type Panel } from '@/components/story'
 import { Main, PlanOf, TaskTags, useDismiss } from '@/components/task-extras'
@@ -82,7 +83,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   const look = (panel: string) => (drawer ? void go(`/tasks/${id}/${panel}`) : side.show(panel))
 
   if (!drawer && task.kind === 'map' && full?.map && !active) {
-    return <><Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}/context`]]} badge={<StateWord task={task} />} actions={<><Main task={task} /><More task={task} full={full} /></>} /><div className="min-h-0 flex-1 overflow-y-auto"><FlowMap key={full.updatedAt} map={full.map} /></div></>
+    return <><Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}/context`]]} badge={<><Ref value={task.ref} /><StateWord task={task} /></>} actions={<><Main task={task} /><More task={task} full={full} /></>} /><div className="min-h-0 flex-1 overflow-y-auto"><FlowMap key={full.updatedAt} map={full.map} /></div></>
   }
 
   const files = changed?.files ?? []
@@ -194,7 +195,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
     <>
       <header className="flex shrink-0 items-center gap-2 py-2 pr-3 pl-6 max-sm:gap-1 max-sm:pl-4">
         <div className="mr-auto min-w-0">
-          <p className="truncate text-xs text-muted-foreground">{projectName(task.projectId)}</p>
+          <p className="flex items-center gap-2 text-xs text-muted-foreground"><Ref value={task.ref} className="-mx-1" /><span className="truncate">{projectName(task.projectId)}</span></p>
           <SheetTitle title={task.title} className="truncate text-sm">{task.title}</SheetTitle>
         </div>
         {/* A phone has no room for it beside the title. The steps under it say where the task is. */}
@@ -208,7 +209,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   )
   return (
     <>
-      <Split side={side} panels={panels} label="Task" top={<Bar title={task.title} back={task.chat} trail={[[projectName(task.projectId), `/projects/${task.projectId}`]]} badge={badge} actions={<>{atTop && <Main task={task} />}<More task={task} full={full} />{!side.open && <SideButton side={side} />}</>} />}>{story}</Split>
+      <Split side={side} panels={panels} label="Task" top={<Bar title={task.title} back={task.chat} trail={[[projectName(task.projectId), `/projects/${task.projectId}`]]} badge={<><Ref value={task.ref} />{badge}</>} actions={<>{atTop && <Main task={task} />}<More task={task} full={full} />{!side.open && <SideButton side={side} />}</>} />}>{story}</Split>
     </>
   )
 }

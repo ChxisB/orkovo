@@ -1,13 +1,15 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { ChevronLeftIcon, ChevronRightIcon, ExternalLinkIcon, GlobeIcon, XIcon } from 'lucide-react'
 import { opener } from '@/components/document'
 import { toBase64 } from '@/components/drop-files'
 import { Markdown } from '@/components/markdown'
+import { RefLink } from '@/components/ref'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
 import { request, useStore, type ChatFile, type ChatLink, type ChatPicture, type TaskFile } from '@/lib/api'
 import { plural } from '@/lib/format'
+import { REF } from '@/lib/refs'
 import { cn } from '@/lib/utils'
 
 // ---- in the chat ------------------------------------------------------------------
@@ -105,9 +107,11 @@ function LinkChip({ url, title }: ChatLink) {
 }
 
 const ADDRESS = /(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]])/
-/** What the person typed, with its web addresses as links. */
+/** What the person typed, with its web addresses and references as links. */
 export const WithLinks = ({ text }: { text: string }) =>
-  text.split(ADDRESS).map((part, at) => (at % 2 && URL.canParse(part) ? <a key={at} href={part} target="_blank" rel="noreferrer" className="font-medium text-tone-blue-fg underline underline-offset-4">{part}</a> : part))
+  text.split(ADDRESS).map((part, at) => (at % 2 && URL.canParse(part)
+    ? <a key={at} href={part} target="_blank" rel="noreferrer" className="font-medium text-tone-blue-fg underline underline-offset-4">{part}</a>
+    : <Fragment key={at}>{part.split(REF).map((word, n) => (n % 2 ? <RefLink key={n} value={word} /> : word))}</Fragment>))
 
 // ---- the viewer -------------------------------------------------------------------
 type Thing = { kind: 'picture' | 'document' | 'link'; address: string; name: string; /** A file that is not sent yet. */ file?: File }

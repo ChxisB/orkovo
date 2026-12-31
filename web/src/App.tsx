@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { AppSidebar } from '@/components/app-sidebar'
 import { Find } from '@/components/find'
+import { RefPage } from '@/components/ref'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { useWidth } from '@/components/resize'
 import { TaskDrawer } from '@/components/task-drawer'
@@ -59,6 +60,7 @@ function Page({ path, view, space }: { path: string; view: View; space: SpaceId 
   if (name === 'settings' && id === 'standards') return tab === 'import' ? <ImportStandardsPage /> : <StandardsPage />
   if (name === 'settings' && id === 'design') return tab === 'import' ? <ImportDesignPage /> : tab ? <DesignPage key={tab} id={tab} part={artifact} /> : <DesignsPage />
   if (name === 'tasks' && id) return <TaskPage key={id} id={id} tab={tab} />
+  if (name === 'ref' && id) return <RefPage key={id} value={id} />
   if (name === 'dashboard') return <DashboardPage />
   if (name === 'chats') return <ChatsPage id={id} projectId={tab} />
   if (name === 'projects' && id) return <ProjectPage key={id} id={id} tab={tab} part={artifact} />
@@ -163,7 +165,8 @@ export default function App() {
       </StoreContext>
     )
   // The settings of a side can be opened before it is ready. A side with a folder on it needs no first steps, and neither does Combined.
-  const settingUp = view !== 'both' && !project?.both && (setup === 'saved' || (canSetUp(state) && !state.spaces[view].ready && !shared)) && !['settings', 'add', 'clean-up'].includes(path.split('/')[1])
+  // A reference can lead to the other side, so it is looked up all the same.
+  const settingUp = view !== 'both' && !project?.both && (setup === 'saved' || (canSetUp(state) && !state.spaces[view].ready && !shared)) && !['settings', 'add', 'clean-up', 'ref'].includes(path.split('/')[1])
   return (
     <StoreContext value={store}>
       <SidebarProvider style={{ '--sidebar-width': menuWidth ? `${menuWidth}px` : '260px' } as CSSProperties}>

@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { HOME, SPACES, claudeDir, holds, readServer, saveServer } from './home.mjs'
-import { EFFORTS, LEVELS, MODELS, MORE_STEPS, NAMES, PROVIDERS, SIDES, WORK_STEPS, accountOf, accountsInUse, agentCount, cleanFactory, cleanTags, copyFactory, factoryFor, firstLevel, getConfig, getTask, line, listTasks, load, newId, overrideFactory, payerOf, saveConfig, savedChanges, sidesOf, splitShared } from './store.mjs'
+import { EFFORTS, LEVELS, MODELS, MORE_STEPS, NAMES, PROVIDERS, SIDES, WORK_STEPS, accountOf, accountsInUse, agentCount, cleanFactory, cleanTags, copyFactory, factoryFor, firstLevel, getConfig, getTask, idOf, lastRefs, line, listTasks, load, newId, overrideFactory, payerOf, refOf, saveConfig, savedChanges, showTask, sidesOf, splitShared } from './store.mjs'
 import { cloneProject, foldersIn, knownFolders, pickFolder, projectContext, projectFiles, readContextFile, skillsIn, userAgents, watchProject } from './project.mjs'
 import { FACES, SKILL_NAME, addAgent, changeAgent, getAgents, removeAgent } from './agents.mjs'
 import { addedFile } from './transcript.mjs'
@@ -58,6 +58,7 @@ const chatsChanged = telling('event: chats\ndata: changed\n\n', 600)
 
 const factory = createFactory({
   runAI, changed, notify, usage, check: () => keepApart(),
+  aboutRefs: (...args) => chats.aboutRefs(...args), // chats is made below, and nothing asks before that
   drawArtifacts: () => syncArtifacts(changed).catch((error) => console.error(new Date().toISOString(), error.message)).finally(changed),
 })
 const chats = createChats({ runAI, factory, notify, changed: chatsChanged, limits: (provider, account) => plans.get(`${provider}:${account}`) ?? [] })
@@ -235,8 +236,9 @@ const routes = {
       projects: config.projects.map((project) => ({ artifacts: [], ...project, jiraSync: jiraSync(project.id), factory: factoryFor(config, project), busy: factory.busyIn(project.id), filesAt: filesAt.get(project.path) ?? 0, missing: !fs.existsSync(project.path) })),
       // The plan, the flow and the full instructions are only sent with the task itself. Of the sub-tasks, only the list.
       // MCP servers are for the sidebar, which asks for them itself.
+      refs: lastRefs(),
       tasks: listTasks().filter((task) => config.projects.some((project) => project.id === task.projectId)).map(({ map, plan, subtasks, base, details, found, tries = [], comments = [], ...task }) => ({
-        ...task, chat: madeIn.get(task.id), live: factory.views.state(task.id), trying: tries.some((item) => !item.endedAt), comments: comments.length, hasMap: Boolean(map), hasPlan: Boolean(plan), kept: planKept(task), checklist: checklistOf({ ...task, subtasks, comments }, ...(subtasks?.length ? whoCan(task.projectId) : [])),
+        ...task, ref: refOf(task.id), chat: madeIn.get(task.id), live: factory.views.state(task.id), trying: tries.some((item) => !item.endedAt), comments: comments.length, hasMap: Boolean(map), hasPlan: Boolean(plan), kept: planKept(task), checklist: checklistOf({ ...task, subtasks, comments }, ...(subtasks?.length ? whoCan(task.projectId) : [])),
         runs: task.runs.map(({ details, checks, next, asks, musts, popped, servers, ...run }) => ({ ...run, activity: factory.activity(run.id), ...(asks && { asks: asks.map(({ answer, ...ask }) => ({ ...ask, activity: factory.asking(ask.id) })) }) })),
       })),
       schedules: getSchedules(), cloud: getCloud(), artifacts: { ...listArtifacts(), syncing: syncProgress() }, machine: await machine(), storage: storage(), trashName: trashName(),
@@ -518,7 +520,16 @@ const routes = {
   'GET /api/tasks/:id': ({ id }) => {
     const { base, ...task } = getTask(id) ?? {}
     if (!task.id) throw new Error('That task no longer exists.')
-    return task
+    return { ...task, ref: refOf(id) }
+  },
+  // Where the task or chat with a reference is.
+  'GET /api/refs/:ref': ({ ref }) => {
+    const id = idOf(ref)
+    // One that is old is taken along from now on, so the page can open it.
+    const task = id && ref.startsWith('T') && showTask(id) && getTask(id)
+    if (task && getConfig().projects.some((project) => project.id === task.projectId)) return { path: `/tasks/${id}` }
+    if (id && ref.startsWith('C') && chats.has(id)) return { path: `/chats/${id}` }
+    throw new Error(`Nothing has the reference ${ref}, or it was removed.`)
   },
   'GET /api/tasks/:id/changes': async ({ id }) => ({ files: (await factory.changes(id)) ?? savedChanges(id) ?? [] }),
   // The sidebar, and the plan of one of its TODOs.

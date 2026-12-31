@@ -454,6 +454,10 @@ tasks. The search on **Chats** finds tasks by their name, project, plan or Jira
 key. To find any task, chat or project from anywhere, press ⌘K on a Mac, or
 Ctrl K.
 
+Each task has a short reference such as `T-42`, and each chat one such as
+`C-17`. Press it to copy it; search finds it, and typed in a chat or a comment it
+is a link to that task or chat.
+
 Small faces on the line of a task show who is on it: the [agents](#agents) working
 on it now, or else the ones that did. Where there is no agent, it is the letter of
 the AI. Point at them to see the names. A task that has not started shows none.
