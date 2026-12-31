@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { BotIcon, CalendarClockIcon, ChevronRightIcon, FolderIcon, FolderOpenIcon, HouseIcon, LayoutDashboardIcon, MessageSquareIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunIcon } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { Chip, Word } from '@/components/bits'
-import { timeOf, useChats } from '@/components/chat'
+import { timeOf, TodoCount, useChats } from '@/components/chat'
 import { openFind } from '@/components/find'
 import { holds, Unsent } from '@/components/message-box'
 import { LimitRow, Meter } from '@/components/meter'
@@ -10,7 +10,7 @@ import { Edge } from '@/components/resize'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarSeparator } from '@/components/ui/sidebar'
-import { payerOf, SIDES, useRead, useStore, viewsOf, withSteps, type Project, type Task, type Use, type View } from '@/lib/api'
+import { payerOf, SIDES, useRead, useStore, viewsOf, withSteps, type Chat, type Project, type Task, type Use, type View } from '@/lib/api'
 import { AI, aiName, goingOf, limitName, menuLines, planLines, planWords, plural, SPACE, VIEW, waits, wordOf, type Listed } from '@/lib/format'
 import { chatsOf, openIn } from '@/lib/kept'
 import { cn } from '@/lib/utils'
@@ -112,7 +112,7 @@ export function AppSidebar({ path, project: opened, onSwap, width, onWidth }: { 
                 const back = !inside && (left.task || (left.chat && (left.chat !== 'new' || holds(`new chat ${project.id}`))))
                 return `#${back ? chatsOf(project.id, mine) : `/projects/${project.id}`}`
               }
-              const lit = !inside ? [] : page === 'chats' ? [at] : page === 'tasks' ? [at, task?.chat] : tab === 'chat' ? [part || openIn(project.id).chat] : []
+              const lit = !inside ? [] : page === 'chats' ? [at] : page === 'tasks' ? [task?.chat] : tab === 'chat' ? [part || openIn(project.id).chat] : []
               return (
                 <SidebarMenuItem key={project.id}>
                   <div className="group/row relative">
@@ -241,25 +241,25 @@ function UseMeter() {
   )
 }
 
-/** The chats of an open project, and its tasks that no chat made. Only an open project is read. */
+/** The chats of an open project. Only an open project is read. */
 function MenuChats({ project, tasks, lit }: { project: Project; tasks: Task[]; /** The one that is open. */ lit: (string | undefined)[] }) {
   const { chats } = useChats('', project.id)
   const [all, setAll] = useState(false)
   if (!chats) return null
   const lines = menuLines(chats, tasks, project.id)
   if (!lines.length) return <p className={cn(SUB, 'flex items-center text-muted-foreground')}>No chats yet</p>
-  const isLit = (line: Listed) => lit.includes((line.chat ?? line.task).id)
+  const isLit = (line: ChatLine) => lit.includes(line.chat.id)
   return (
     <SidebarMenu aria-label={`Chats in ${project.name}`} className="mt-px gap-px">
       {/* The open one stays in view, however far down it is. */}
       {lines.filter((line, at) => all || at < FIRST || isLit(line)).map((line) => {
-        const { id, title } = line.chat ?? line.task
+        const { id, title } = line.chat
         const on = isLit(line)
         return (
           <SidebarMenuItem key={id}>
             <SidebarMenuButton asChild isActive={on} className={SUB}>
-              <a href={line.chat ? `#/projects/${project.id}/chat/${id}` : `#/tasks/${id}`} title={title} aria-current={on ? 'page' : undefined}>
-                <span className="min-w-0 flex-1 truncate">{title}</span><Right line={line} on={on} />
+              <a href={`#/projects/${project.id}/chat/${id}`} title={title} aria-current={on ? 'page' : undefined}>
+                <span className="min-w-0 flex-1 truncate">{title}</span><TodoCount chat={line.chat} /><Right line={line} on={on} />
               </a>
             </SidebarMenuButton>
           </SidebarMenuItem>
@@ -270,17 +270,18 @@ function MenuChats({ project, tasks, lit }: { project: Project; tasks: Task[]; /
   )
 }
 
+type ChatLine = Extract<Listed, { chat: Chat }>
+
 /** What a chat's line says on the right: that it waits for you, that it works, that something is not sent, or since when. */
-export function Right({ line, on }: { line: Listed; on: boolean }) {
-  const { chat, at } = line
-  if (chat?.state === 'ask') return <Word tone="amber">Answer</Word>
-  // What the line is about: its task, or the TODO that the chat speaks for.
-  const about = line.chat ? line.todo : line.task
-  const going = about && goingOf(about)
-  if (going === 'you' || going === 'check') return <Word tone={wordOf(about!).tone}>{wordOf(about!).label}</Word>
-  if (going === 'working' || chat?.state === 'work') return <Word tone="blue" live>Working</Word>
+export function Right({ line, on }: { line: ChatLine; on: boolean }) {
+  const { chat, todo, at } = line
+  if (chat.state === 'ask') return <Word tone="amber">Answer</Word>
+  // The TODO that the chat speaks for.
+  const going = todo && goingOf(todo)
+  if (going === 'you' || going === 'check') return <Word tone={wordOf(todo!).tone}>{wordOf(todo!).label}</Word>
+  if (going === 'working' || chat.state === 'work') return <Word tone="blue" live>Working</Word>
   // The open chat shows its box.
-  if (chat && !on && holds(chat.id)) return <Unsent id={chat.id} />
+  if (!on && holds(chat.id)) return <Unsent id={chat.id} />
   return <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">{timeOf({ state: 'done', at })}</span>
 }
 

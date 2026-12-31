@@ -3130,7 +3130,7 @@ function setupChats({ changed, limits, terminal, ...options } = {}) {
       return { done, stop: () => (call.stopped = true), interrupt: () => (call.interrupted = true), say: (text) => call.open && Boolean(call.said.push(text)) }
     },
   })
-  return { chats, calls, dir: store.getConfig().projects[0].path, look: (id) => chats.page({ open: id, from: null, have: null }).chat }
+  return { engine, chats, calls, dir: store.getConfig().projects[0].path, look: (id) => chats.page({ open: id, from: null, have: null }).chat }
 }
 const hook = (name, input, env = {}) => execFileSync(process.execPath, [path.join(import.meta.dirname, name)], { input: JSON.stringify(input), env: { ...process.env, ...env } }).toString()
 // How Claude Code saves what message.mjs woke Claude with.
@@ -3363,6 +3363,34 @@ test('one chat answer can make several tasks: FACTORY lines start them, TASK lin
   const started = store.listTasks().filter((task) => ['fix the total', 'add a dark mode'].includes(task.title))
   assert.deepEqual(started.map((task) => [task.status, task.approve]), [['active', true], ['active', true]])
   await calls[0].end()
+})
+
+test('a task asked for in the chat of a step of a TODO is a TODO of the main chat, and stays one when that TODO is removed', async () => {
+  const { engine, chats, calls, dir, look } = setupChats()
+  const { id } = chats.start({ project: 'p', text: 'add search as a task', mode: 'normal' })
+  saveChat(dir, id, [me('add search as a task'), claude('TASK: Search', 1)])
+  calls[0].onTurn('TASK: Search')
+  await calls[0].end()
+  const named = (title) => store.listTasks().find((task) => task.title === title).id
+  const search = named('Search')
+  const stepChat = randomUUID()
+  // It ran a step, and added a task there.
+  const added = engine.add({ projectId: 'p', title: 'Added' }).id
+  store.saveTask({ ...store.getTask(search), status: 'done', runs: [{ id: 'r1', step: 'build', title: 'Build', status: 'done', sessionId: stepChat }], comments: [{ id: 'c', from: 'claude', step: 'build', text: '', at: now(), tasks: [{ id: added, title: 'Added' }] }] })
+  // “Open chat” on it goes to the chat of that step, and a task is asked for there.
+  saveChat(dir, stepChat, [me('Hello')])
+  chats.send(stepChat, { text: 'add a filter as a task' })
+  calls[1].says('TASK: Filter')
+  await calls[1].end()
+  const filter = named('Filter')
+  const todos = async (...expected) => {
+    for (const task of expected) assert.equal(chats.madeIn().get(task), id)
+    assert.deepEqual(look(id).todos.filter(store.getTask), expected, 'what they ask is asked in the main chat')
+    assert.deepEqual((await chats.side(id)).todos, expected, 'and the panel and the top bar count them')
+  }
+  await todos(search, added, filter)
+  engine.remove(search)
+  await todos(added, filter)
 })
 
 test('a chat from VS Code that goes on here adds the tasks named anywhere in its answer, each once', async () => {
@@ -6281,16 +6309,17 @@ test('the chat lists have one line for each task, in place of the chats of its s
   assert.deepEqual(inGroups([], []), [])
 })
 
-test('an open project in the menu lists its own chats, and the tasks that no chat made, without what comes next or was dismissed', async () => {
+test('an open project in the menu lists only its own chats, and no task', async () => {
   const { limitTitle, menuLines, planWords } = await import('../web/src/lib/format.ts')
   const task = (id, status, more) => ({ id, status, runs: [], steps: [], step: '', updatedAt: new Date().toISOString(), ...more })
   const chat = (id, projectId, more) => ({ id, projectId, state: 'open', at: new Date().toISOString(), ...more })
   const lines = menuLines(
     [chat('mine', 'shop'), chat('other', 'api'), chat('step', 'shop', { task: { id: 'alone' } })],
-    [task('alone', 'stopped'), task('made', 'stopped', { chat: 'mine' }), task('next', 'upcoming'), task('gone', 'dismissed')],
+    [task('alone', 'stopped'), task('made', 'failed', { chat: 'mine' }), task('next', 'upcoming'), task('gone', 'dismissed')],
     'shop',
   )
-  assert.deepEqual(lines.map((line) => line.chat?.id ?? line.task.id).sort(), ['alone', 'mine'])
+  assert.deepEqual(lines.map((line) => line.chat?.id ?? line.task.id), ['mine'])
+  assert.equal(lines[0].todo.id, 'made', 'its TODO with a problem still speaks for it')
   const limits = [['5 hours', 4], ['This week', 2], ['This week, Opus', 71]].map(([name, used]) => ({ name, used }))
   assert.equal(planWords({ limits, most: limits[2] }), '4% 5 hours · 2% week · 71% week, Opus')
   assert.equal(planWords({ limits: limits.slice(0, 2), most: limits[0] }), '4% 5 hours · 2% week')
@@ -6367,7 +6396,7 @@ test('the line of a chat says how many of its TODOs are done, and that something
   const { createServer } = await import('../web/node_modules/vite/dist/node/index.js')
   const vite = await createServer({ root: path.join(import.meta.dirname, '../web'), appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] } })
   t.after(() => vite.close())
-  const { ChatRow } = await vite.ssrLoadModule('/src/components/chat.tsx')
+  const { ChatRow, TodoCount } = await vite.ssrLoadModule('/src/components/chat.tsx')
   const { StoreContext } = await vite.ssrLoadModule('/src/lib/api.ts')
   const { createElement } = (await import('../web/node_modules/react/index.js')).default
   const { renderToStaticMarkup } = (await import('../web/node_modules/react-dom/server.node.js')).default
@@ -6379,6 +6408,11 @@ test('the line of a chat says how many of its TODOs are done, and that something
 
   assert.match(row('c'), /^Shop 1\/2 TODOs done \d\d:\d\d$/)
   assert.match(row('left'), /^Shop Draft \d\d:\d\d$/)
+  // The line in the menu has the count alone, without the icon.
+  const count = (id) => renderToStaticMarkup(createElement(StoreContext.Provider, { value }, createElement(TodoCount, { chat: { id } })))
+  assert.equal(count('c').replace(/<[^>]*>/g, ''), '1/2 TODOs done')
+  assert.doesNotMatch(count('c'), /<svg/)
+  assert.equal(count('left'), '')
 })
 
 test('a chat starts with no panel open, its top bar counts the TODOs and changed lines, and an open panel can grow', async (t) => {
@@ -7277,6 +7311,8 @@ test('the sidebar counts the work of the tasks too, with their lines from Git an
   // Also once it is done, and with a task that it added.
   const added = engine.add({ projectId: 'p', title: 'Added' }).id
   store.saveTask({ ...store.getTask(id), comments: [{ id: 'c', from: 'claude', step: 'build', text: '', at: now(), tasks: [{ id: added, title: 'Added' }] }] })
+  assert.equal(chats.madeIn().get(added), IDS[2], 'what a TODO added is a TODO of the same chat')
+  assert.deepEqual((await chats.side(IDS[2])).todos, [id, added])
   const done = await chats.taskSide(id)
   assert.deepEqual([done.added, done.removed, done.read, done.todos], [2, 1, 1000, [id, added]])
 })

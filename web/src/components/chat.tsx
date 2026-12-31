@@ -95,11 +95,22 @@ export function timeOf({ state, at }: Pick<Chat, 'state' | 'at'>) {
   return days < 2 ? clock(at) : new Date(at).toLocaleDateString('en-GB', days < 7 ? { weekday: 'short' } : { day: 'numeric', month: 'short' })
 }
 
+/** How many TODOs of a chat are done. Nothing for a chat without any. */
+export function TodoCount({ chat, icon }: { chat: Chat; icon?: boolean }) {
+  const todos = useStore().state.tasks.filter((task) => task.chat === chat.id && task.status !== 'dismissed')
+  if (!todos.length) return null
+  const done = todos.filter((task) => task.status === 'done').length
+  return (
+    <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground tabular-nums" title={`${done} of ${todos.length} TODOs done`}>
+      {icon && <ListChecksIcon aria-hidden className="size-3.5" />}
+      {done}/{todos.length}<span className="sr-only"> TODOs done</span>
+    </span>
+  )
+}
+
 /** One chat in a list. */
 export function ChatRow({ chat, todo }: { chat: Chat; /** A TODO of it that the line speaks for. */ todo?: Task }) {
   const word = todo && wordOf(todo)
-  const todos = useStore().state.tasks.filter((task) => task.chat === chat.id && task.status !== 'dismissed')
-  const done = todos.filter((task) => task.status === 'done').length
   return (
     <LineRow>
       <a href={`#/chats/${chat.id}`} title={chat.title} className='min-w-0 truncate font-medium outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-3 focus-visible:after:ring-ring/50'>{chat.title}</a>
@@ -108,12 +119,7 @@ export function ChatRow({ chat, todo }: { chat: Chat; /** A TODO of it that the 
         {/* A folder on both sides: whose plan it last worked with. */}
         {chat.side && !chat.foreign && <span className="shrink-0 text-xs text-muted-foreground"><span className="sr-only">Plan: </span>{SPACE[chat.side].name}</span>}
         <Unsent id={chat.id} />
-        {todos.length > 0 && (
-          <span className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums" title={`${done} of ${todos.length} TODOs done`}>
-            <ListChecksIcon aria-hidden className="size-3.5" />
-            {done}/{todos.length}<span className="sr-only"> TODOs done</span>
-          </span>
-        )}
+        <TodoCount chat={chat} icon />
         {chat.state === 'ask' ? <Word tone="amber">Answer</Word> : word ? <Word tone={word.tone} live={word.live}>{word.label}</Word> : chat.state === 'work' ? <Word tone="blue" live>Working</Word> : <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{timeOf(chat)}</span>}
       </span>
     </LineRow>

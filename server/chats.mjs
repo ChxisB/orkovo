@@ -19,7 +19,7 @@ import { notesFolder } from './machine.mjs'
 import { bringChat, sessionsFolder } from './project.mjs'
 import { COMMENTS, TASK_STEP, askedTasks, chatNotes } from './prompts.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
-import { NAMES, PROVIDERS, accountFor, accountOf, factoryFor, getConfig, getTask, know, listTasks, load, newId, payerOf, permissionsOf, readLog, savedChanges, sidesOf } from './store.mjs'
+import { NAMES, PROVIDERS, accountFor, accountOf, cameFrom, factoryFor, getConfig, getTask, know, listTasks, load, newId, payerOf, permissionsOf, readLog, savedChanges, sidesOf } from './store.mjs'
 import { FILES, STOPPED, aboutChat, addedFrom, addedPicture, addedPictures, allPictures, firstLine, firstWords, helperChanges, itemsOf, outputOf, pageRows, pageStart, pictureAt, readBytes, rowsSince } from './transcript.mjs'
 
 const TREES = path.join(HOME, 'worktrees')
@@ -413,7 +413,7 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       doing: chat.state !== 'work' ? '' : own?.summingUp ? 'Summing up the chat, to make room' : last?.kind === 'step' && !last.done ? last.doing : 'Working',
       text, question: question || null, waiting,
       // What a TODO of this chat asks is asked here too.
-      todos: [...new Set((inner.handed ?? []).map((item) => item.task))],
+      todos: todosOf(inner.handed),
       problem: last?.bad ? '' : problem,
       live: factory.views.state(chat.id),
       // Missing when this chat can never be a terminal, so the page has no switch.
@@ -549,6 +549,19 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     }
   }
   const tasksNamed = (ids) => [...new Set(ids)].map((id) => getTask(id)).filter(Boolean)
+  // What says which task came out of which. Read once, also when many chats are asked about. The kept list of tasks saves
+  // reading each one again; it leaves out the oldest finished ones.
+  const links = () => ({ near: new Map(listTasks().map((task) => [task.id, task])), chats: load('chats', {}), removed: load('removed', {}) })
+  // The TODOs of a chat: the tasks it handed over, and all that came out of those, at any depth. Of a removed one, what
+  // came out of it was noted.
+  const todosOf = (handed = [], { near, chats, removed } = links()) => {
+    const all = new Set(handed.map((item) => item.task)) // the loop also goes over what is added on the way
+    for (const id of all) {
+      const task = near.get(id) ?? getTask(id)
+      for (const one of removed[id] ?? (task ? cameFrom(task, chats) : [])) all.add(one)
+    }
+    return [...all]
+  }
 
   // What a chat or a task used of the plan, in percent of each limit. Claude tells only what the whole plan has used, so this
   // is worked out: its share of what all the chats of the account on this computer cost in the same time.
@@ -579,10 +592,10 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
 
   function chatWork(id) {
     const { task, side, inner } = must(id)
-    const { provider, target, project, mode, handed = [], taskId } = inner
+    const { provider, target, project, mode, handed, taskId } = inner
     const runs = taskId ? getTask(taskId)?.runs.filter((run) => (run.chat ?? run.sessionId) === id) ?? [] : []
     return {
-      tasks: tasksNamed(handed.map((item) => item.task)), listed: tasksNamed(taskId ? [taskId] : []), own: { provider, target, task: Boolean(task) },
+      tasks: tasksNamed(todosOf(handed)), listed: tasksNamed(taskId ? [taskId] : []), own: { provider, target, task: Boolean(task) },
       // A folder on both sides keeps a copy of the chat in both accounts, so it is that of the side that last worked with it.
       provider, account: side ? accountOf(getConfig(), side, provider) : inner.account ?? accountOf(getConfig(), project.space, provider),
       known: [...runs.flatMap((run) => run.servers ?? []), ...(load('chats', {})[id]?.servers ?? [])],
@@ -970,8 +983,15 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       for (const { projectId, at } of all().values()) if (at > (last[projectId] ?? '')) last[projectId] = at
       return last
     },
-    // Which chat made each task, as a task does not know it.
-    madeIn: () => new Map(Object.entries(load('chats', {})).flatMap(([id, { handed = [] }]) => handed.map(({ task }) => [task, id]))),
+    // Which chat made each task, as a task does not know it. The chat of a step of a TODO hands tasks over too: the main
+    // chat reaches all of those and more, so it comes last and has the last word.
+    madeIn() {
+      const known = links()
+      return new Map(Object.entries(known.chats)
+        .map(([id, { handed }]) => [id, todosOf(handed, known)])
+        .sort(([, a], [, b]) => a.length - b.length)
+        .flatMap(([id, todos]) => todos.map((task) => [task, id])))
+    },
     // The part of a chat before the one that is on the page.
     earlier(id, before) {
       const chat = must(id)

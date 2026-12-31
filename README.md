@@ -407,11 +407,11 @@ project, clone it in a terminal and add the folder.
 ### A project in the menu
 
 Press a project in the menu on the left, and its chats open below it: the ones
-that need you or are being worked on first, then the newest. Tasks that no chat
-made have a line too. Each line says **Answer**, **Working** or since when. The
-menu shows six, and **Show all** shows the rest. What is up next or no longer
-needed is on the list of all chats. The arrow beside a project opens and closes
-its chats.
+that need you or are being worked on first, then the newest. Each line says
+**Answer**, **Working** or since when, and how many of the chat's
+[TODOs](#the-top-bar-and-the-sidebar) are done, such as 2/5. The menu shows six,
+and **Show all** shows the rest. Tasks that no chat made are on the list of all
+chats. The arrow beside a project opens and closes its chats.
 
 From another project or page, pressing a name brings you back to the chat or
 task you left there. In the project already, or with nothing left there, it opens
@@ -429,15 +429,17 @@ At the top of the page are **Overview**, **Artifacts**, **Context** and
 
 ## Tasks
 
-Tasks are in the same lists as your chats: **Chats** in the menu, the list of
-one project, and under an open project in the menu. On the lists, a task has one
-line with how it is doing and how many of its sub-tasks are done, such as 2/5.
+Tasks are in the same lists as your chats: **Chats** in the menu and the list of
+one project. There, a task has one line with how it is doing and how many of its
+sub-tasks are done, such as 2/5.
 
 A task that was made from a chat is different: it is a TODO in that chat, under
-[TODOs](#the-top-bar-and-the-sidebar), and has no line of its own. The chat's line says how
-many of its TODOs are done, such as 2/5, and when one needs you or is being worked
-on, and moves to that group. A search on
-**Chats** still finds the task. If the chat is gone, the task gets its own line.
+[TODOs](#the-top-bar-and-the-sidebar), and has no line of its own. A task that a
+TODO added, or one you asked for in the chat of its step, is a TODO of the same
+chat, also after that TODO is removed. The chat's line says how many of its TODOs
+are done, such as 2/5, and when one needs you or is being worked on, and moves to
+that group. A search on **Chats** still finds the task. If the chat is gone, the
+task gets its own line on those lists.
 
 | Group | What is in it |
 | --- | --- |
@@ -575,7 +577,8 @@ The **TODOs** panel of a chat and the sidebar of a task have these parts:
 - **Connectors of claude.ai and servers of plugins** show once the chat uses
   them.
 
-In a chat, the TODOs are the tasks that were made from it, and the numbers count
+In a chat, the TODOs are the tasks that were made from it, and the ones those
+added or that you asked for in the chat of one of their steps. The numbers count
 their work too. What a TODO asks pops up in the chat. On a task, they are the task
 itself and the tasks it added. The chat of one step of a task also lists that
 task, and counts only its own work.

@@ -351,10 +351,10 @@ export function inGroups(chats: Chat[] | undefined, tasks: Task[], searching = f
   })
 }
 
-/** The lines under an open project in the menu: its chats, and its `tasks` that no chat made. What comes next and what was dismissed stay on the Chats page. */
+/** The lines under an open project in the menu: its chats. Its `tasks` only say how those are doing; the ones that no chat made are on the Chats page. */
 export const menuLines = (chats: Chat[], tasks: Task[], project: string) =>
   inGroups(chats.filter((chat) => chat.projectId === project && !chat.task), tasks)
-    .flatMap(([group, items]) => (group === 'Up next' || group === 'No longer needed' ? [] : items))
+    .flatMap(([, items]) => items.flatMap((item) => (item.chat ? [item] : [])))
 
 /** `worked` and `waited` hold what is finished; `since` and `askedAt` are when the part that still goes on began. */
 const going = (from: string | null | undefined, on: boolean) => (on && from ? Math.max(0, Date.now() - new Date(from).getTime()) : 0)
