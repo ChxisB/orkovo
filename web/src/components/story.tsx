@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
-import { ChevronRightIcon, FileIcon, Maximize2Icon, Minimize2Icon, PanelRightIcon, TriangleAlertIcon } from 'lucide-react'
+import { ChevronRightIcon, FileIcon, Maximize2Icon, Minimize2Icon, PanelRightIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { AiTile } from '@/components/ai'
 import { Tab } from '@/components/bits'
 import { Added } from '@/components/code'
@@ -68,6 +68,71 @@ export function Split({ side, panels, label, top, children }: { side: Side; pane
     </div>
   )
 }
+
+/** Which panel of a chat is open. Each chat starts with none, and nothing is kept. */
+export function usePanel() {
+  const [panel, setPanel] = useState({ id: '', big: false })
+  return {
+    ...panel,
+    show: (id: string) => setPanel((now) => ({ id, big: now.id === id && now.big })),
+    flip: (id: string) => setPanel((now) => ({ id: now.id === id ? '' : id, big: false })),
+    grow: () => setPanel((now) => ({ ...now, big: !now.big })),
+    close: () => setPanel({ id: '', big: false }),
+  }
+}
+type ChatPanels = ReturnType<typeof usePanel>
+
+type ChatPanel = { id: string; name: string; /** Its width until it is dragged. */ width: number; /** Does its own scrolling. */ whole?: boolean; view: ReactNode }
+
+/** The top bar of a chat over all of it, the chat under it, and the open panel on the right, or over the chat where there is little room. */
+export function Beside({ side, panels, top, children }: { side: ChatPanels; panels: ChatPanel[]; top: ReactNode; children: ReactNode }) {
+  const panel = panels.find(({ id }) => id === side.id)
+  const box = useRef<HTMLDivElement>(null)
+  const close = () => {
+    // Its button in the top bar gets the focus back.
+    box.current?.querySelector<HTMLElement>(`[data-panel="${side.id}"]`)?.focus()
+    side.close()
+  }
+  return (
+    <div ref={box} className="@container/chat flex min-h-0 flex-1 flex-col [--column:860px]">
+      {top}
+      <div className="relative flex min-h-0 flex-1">
+        {/* The panel comes first here and is shown on the right, so Tab goes from its button into it. */}
+        {panel && <Aside key={panel.id} panel={panel} big={side.big} onGrow={side.grow} onClose={close} />}
+        {panel && !side.big && <button type="button" tabIndex={-1} aria-label="Close the panel" onClick={close} className="absolute inset-0 z-20 cursor-default bg-black/20 @min-[56rem]/chat:hidden" />}
+        {/* Hidden and not taken away, so what was typed stays. */}
+        <section aria-label="Chat" className={cn('flex min-w-0 flex-1 flex-col', side.big && panel && 'hidden')}>{children}</section>
+      </div>
+    </div>
+  )
+}
+
+function Aside({ panel, big, onGrow, onClose }: { panel: ChatPanel; big: boolean; onGrow: () => void; onClose: () => void }) {
+  const [width, setWidth] = useWidth(`chat-${panel.id}`)
+  // On the whole page: after a press on its button, the focus is on that button, or nowhere, as in Safari.
+  useEffect(() => {
+    // A pop-up, a menu or a question takes Esc for itself first, and the message box keeps it.
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented && !(event.target as Element).matches('textarea, input')) onClose() }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  })
+  return (
+    <aside
+      aria-label={panel.name}
+      style={big ? undefined : { '--wide': width ? `${width}px` : undefined, '--start': `${panel.width}px` } as CSSProperties}
+      className={cn('relative order-last flex min-h-0 min-w-0 flex-col bg-background', big ? 'flex-1' : 'w-[min(var(--wide,var(--start)),calc(100%-360px))] shrink-0 border-l @max-[56rem]/chat:absolute @max-[56rem]/chat:inset-y-0 @max-[56rem]/chat:right-0 @max-[56rem]/chat:z-30 @max-[56rem]/chat:w-[min(var(--wide,var(--start)),100%)] @max-[56rem]/chat:shadow-xl')}
+    >
+      {!big && <Edge side="left" label="Width of the panel" min={320} max={(part) => part.parentElement!.clientWidth - 360} width={width} onWidth={setWidth} className="@max-[56rem]/chat:hidden" />}
+      <div className="flex min-h-12 shrink-0 items-center gap-0.5 border-b py-1 pr-2.5 pl-4">
+        <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{panel.name}</h2>
+        <Button variant="ghost" size="icon-sm" aria-label={big ? 'Make smaller' : 'Enlarge'} title={big ? 'Make smaller' : 'Enlarge'} onClick={onGrow} className="rounded-[9px] text-muted-foreground">{big ? <Minimize2Icon /> : <Maximize2Icon />}</Button>
+        <Button variant="ghost" size="icon-sm" aria-label="Close the panel" title="Close the panel" onClick={onClose} className="rounded-[9px] text-muted-foreground"><XIcon /></Button>
+      </div>
+      <div tabIndex={0} role="region" aria-label={panel.name} className={cn('min-h-0 flex-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset', !panel.whole && 'overflow-y-auto [scrollbar-width:thin]')}>{panel.view}</div>
+    </aside>
+  )
+}
+
 /** Keeps the newest line in view, until the person scrolls up to read. */
 export function useEnd(on = true) {
   const box = useRef<HTMLDivElement>(null)
@@ -104,7 +169,7 @@ export function keepPlace(box: Element, draw: () => void) {
   box.scrollTo({ top: box.scrollHeight - below, behavior: 'instant' })
 }
 
-const COLUMN = 'mx-auto w-full max-w-[720px]'
+const COLUMN = 'mx-auto w-full max-w-[var(--column,720px)]'
 /** Keeps the story and the message box in line, with or without a scroll bar. */
 const EDGES = 'px-6 [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]'
 export function Log({ end, gap = 'gap-3.5 pt-3 pb-6', onClick, children }: { end: End; gap?: string; onClick?: (event: MouseEvent<HTMLElement>) => void; children: ReactNode }) {
