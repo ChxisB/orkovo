@@ -112,7 +112,7 @@ export const SIDES = { work: 'Work', personal: 'Personal' }
 export const WORKS = ['code', 'document', 'research', 'other']
 
 // `who` is an agent that the person set up, and `agent` one of Claude Code. A step has one of them at most.
-const step = (id, kind, name, about, effort, back = '') => ({ id, kind, name, about, agent: '', who: '', model: '', effort, back, max: 3, must: '' })
+const step = (id, kind, name, about, effort, back = '') => ({ id, kind, name, about, agent: '', who: '', model: '', effort, back, max: 2, must: '' })
 const FIRST_STEPS = [
   step('plan', 'plan', 'Plan', 'Reads the code, writes the plan and draws the flow', 'xhigh'),
   step('build', 'build', 'Build', 'Makes the changes, split between subagents', 'high'),
@@ -181,8 +181,12 @@ export function getConfig() {
   }
   // Until 0.3.0 a step that named nobody was Claude's. One with a model or an agent still is.
   for (const { steps, works = {} } of [...SPACES.map((space) => config.spaces[space].factory), ...config.projects.map((project) => project.overrides ?? {})])
-    for (const step of [steps, ...Object.values(works).map((own) => own.steps ?? own)].flatMap((some) => Object.values(some ?? {})))
+    for (const step of [steps, ...Object.values(works).map((own) => own.steps ?? own)].flatMap((some) => Object.values(some ?? {}))) {
       if (!step.provider && (step.model || step.agent)) step.provider = 'claude'
+      // Up to 0.26.1 a step started with 3 rounds, and that was saved with it. Now it starts with 2 (one loop), so that becomes 2, once.
+      if (!config.oneLoop && step.max === 3) step.max = 2
+    }
+  config.oneLoop = true
   return config
 }
 /**
@@ -356,7 +360,7 @@ function cleanSteps(input) {
       effort: oneOf(item.effort, ALL_EFFORTS, 'Effort'),
       // Work can only go back to a step that comes before this one.
       back: seen.includes(item.back) ? item.back : '',
-      max: within(item.max, 2, 9), must: line(item.must, 300),
+      max: within(item.max, 1, 9), must: line(item.must, 300),
       ...(provider && { provider }),
       ...(ask && ask !== provider && { ask }),
     }

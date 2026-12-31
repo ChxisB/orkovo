@@ -355,12 +355,13 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     goBack(task, step.back || task.steps.slice(0, task.steps.indexOf(step)).findLast((item) => item.kind === 'build')?.id || step.id, found)
   }
 
-  // The first time round counts too: with 3 rounds, the work goes back twice.
+  // `max` counts the first check too: with a max of 3, the work goes back twice.
   function problem(task, run, found) {
     const step = stepOf(task, run.step)
+    const loops = task.loops[step.id] ?? 0
     run.found = found
-    if (!step.back || (task.loops[step.id] ?? 0) >= step.max - 1) {
-      const times = step.back ? `After ${step.max} rounds, ${step.name} still finds a problem.` : `${step.name} found a problem.`
+    if (!step.back || loops >= step.max - 1) {
+      const times = loops ? `After ${loops} ${loops === 1 ? 'loop' : 'loops'}, ${step.name} still finds a problem.` : `${step.name} found a problem.`
       return ask(task, run, 'problem', `${times} What should happen?`, [CHOICE.fix, CHOICE.carryOn])
     }
     rest(run, 'done')

@@ -162,15 +162,15 @@ export const PART: Record<Part['state'], { label: string; tone: Tone }> = {
 export const stepName = (task: Task, id: string) => task.steps.find((step) => step.id === id)?.name ?? id
 
 export type StepState = 'done' | 'now' | 'answer' | 'failed' | 'later'
-/** The step that sent the work back to where it is now, and which round this is. */
-export function roundOf(task: Task) {
+/** The step that sent the work back to where it is now, and which loop this is. */
+export function loopOf(task: Task) {
   const step = task.steps.find((item, at) => item.back && task.loops[item.id] && at >= task.steps.findIndex((other) => other.id === task.step))
-  return step && !['done', 'dismissed'].includes(task.status) ? { step, round: task.loops[step.id] + 1, max: step.max } : undefined
+  return step && !['done', 'dismissed'].includes(task.status) ? { step, loop: task.loops[step.id], max: step.max - 1 } : undefined
 }
 /** The step that found a problem, while an earlier step works on it. */
 export function sentBack(task: Task) {
-  const round = roundOf(task)
-  return task.status === 'active' && round && round.step.id !== task.step ? round.step : undefined
+  const now = loopOf(task)
+  return task.status === 'active' && now && now.step.id !== task.step ? now.step : undefined
 }
 /** What the task does now, in the words of its page. */
 export function statusNow(task: Task): { label: string; tone: Tone } {
@@ -272,8 +272,9 @@ export function progressText(task: Task) {
   if (task.status === 'upcoming') return 'Not started'
   if (task.status === 'done') return 'All steps done'
   if (task.status === 'dismissed') return task.gone ? 'Closed or given to someone else in Jira' : 'No longer needed'
-  const round = roundOf(task)
-  return `${stepNow(task)?.name ?? ''}${round ? `, round ${round.round} of ${round.max}` : ''}`
+  const now = loopOf(task)
+  // The person can ask for more loops than the step makes by itself.
+  return `${stepNow(task)?.name ?? ''}${now ? `, loop ${now.loop}${now.loop > now.max ? '' : ` of ${now.max}`}` : ''}`
 }
 
 const midnight = new Intl.DateTimeFormat('en-CA')
