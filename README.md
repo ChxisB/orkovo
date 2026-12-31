@@ -487,7 +487,7 @@ window it starts closed.
 
 | Part | What you see |
 | --- | --- |
-| **TODOs** | The tasks of this chat, each with how many of its sub-tasks are done |
+| **TODOs** | The tasks of this chat, each with its stage, such as Planning or Testing, what the AI does now, and how many of its sub-tasks are done |
 | **Context** | The lines added and removed, the cost, how many tokens the chat holds now and how much of each limit of your plan is used. Point at a line for more: the tokens read and written, how much was this chat, and today's use |
 | **MCP in use** | Only when there are some: the MCP servers that the chat used, and those you set up yourself, each with whether it is connected |
 
