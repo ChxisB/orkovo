@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { HOME, WAITING, accountEnv, claudeAccounts, claudeDir, file, holds } from './home.mjs'
 import { joinsChats } from './hooks.mjs'
 import { listArtifacts } from './artifacts.mjs'
+import { LOOK } from './claude.mjs'
 import { numbersOf, partsOf } from './activity.mjs'
 import { CHOICE, REPLY, fences, forOthers, providerOf, relatedTo, shareAfter, shareBefore } from './factory.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
@@ -25,7 +26,7 @@ const STATES = { busy: 'work', shell: 'work', idle: 'open', waiting: 'ask' }
 // Where Claude Code says a server comes from, when the person or their project set it up. The rest come with plugins and claude.ai.
 const OWN_SERVERS = ['user', 'local', 'project']
 // What a chat in Normal mode runs with, so that an answer comes at once. It can read the project, and change nothing.
-const QUICK = { claude: { model: 'sonnet', effort: 'low', tools: 'Read,Grep,Glob', quick: true }, openai: { effort: 'low' }, google: { effort: 'low' } }
+const QUICK = { claude: { model: 'sonnet', effort: 'low', tools: LOOK.join(), quick: true }, openai: { effort: 'low' }, google: { effort: 'low' } }
 // How long Claude stays for the next message of such a chat.
 // shortcut: every chat keeps its own Claude that long, cap how many when memory runs short
 const STAYS = 5 * 60_000
@@ -752,7 +753,7 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     let asking = Promise.resolve() // one question at a time, even when Claude asks for several things at once
     const { done, say, stop, interrupt, pid } = runAI({
       provider, cwd, prompt,
-      ...(claudes ? { resume, fork: Boolean(resume && resume !== id), session: resume === id ? undefined : id, notes: brief }
+      ...(claudes ? { resume, fork: Boolean(resume && resume !== id), session: resume === id ? undefined : id, notes: brief, allow: LOOK }
         // These give a chat a name of their own, so Orkovo keeps that with it.
         : { ...forOthers(config, project, related), account, resume: load('chats', {})[id]?.thread ?? thread, brief: fs.readFileSync(brief, 'utf8'), record: () => chatFile(project.id, id), onSession: (thread) => know(id, { thread }) }),
       permissionMode: normal ? 'dontAsk' : choiceOf(id) ?? factoryFor(config, project).permissions,

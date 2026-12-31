@@ -88,7 +88,7 @@ const { HOME } = await import('./home.mjs')
 assert.equal(HOME, process.env.ORKOVO_HOME, 'the tests must never use the real folder')
 const store = await import('./store.mjs')
 const { taskStats } = await import('./stats.mjs')
-const { createFactory, CHOICE, checklistOf, planKept, fences, rulePath } = await import('./factory.mjs')
+const { createFactory, CHOICE, checklistOf, planKept, fences, forOthers, rulePath } = await import('./factory.mjs')
 const { alwaysOf } = await import('./asks.mjs')
 const { CHECKED, TALK } = await import('./prompts.mjs')
 const { toAsk } = await import('./next.mjs')
@@ -98,6 +98,7 @@ const { artifactsFrom, listArtifacts, remember } = await import('./artifacts.mjs
 const { draw, filesFrom } = await import('./previews.mjs')
 const { describeReadme, projectFiles, sessionsFolder, watchProject } = await import('./project.mjs')
 const { findClaude, runClaude } = await import('./claude.mjs')
+const LOOKS = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch']
 const { CLAUDE_AI } = await import('./designs.mjs')
 const { parseDiff } = await import('./changes.mjs')
 const { machine, notesFolder } = await import('./machine.mjs')
@@ -112,7 +113,7 @@ const { linkCopy, openLink } = await import('./links.mjs')
 const { FILES, itemsOf, pageRows, pageStart, rowsSince } = await import('./transcript.mjs')
 const { chatFile } = await import('./accounts.mjs')
 const { askedTasks } = await import('./prompts.mjs')
-const { WAITING, accountEnv, fromPerson, saveServer } = await import('./home.mjs')
+const { WAITING, accountEnv, claudeDir, fromPerson, saveServer } = await import('./home.mjs')
 const { answerMcp } = await import('./mcp.mjs')
 const { cleanFlow, runFlow, runStep, stepToShow } = await import('./calls.mjs')
 const { isHere, shotFile } = await import('./live.mjs')
@@ -302,14 +303,14 @@ test('a document goes from outline to a file, with its sources, and asks where t
   engine.add({ projectId: 'p', title: 'Lone working policy', work: 'document', start: true })
   await until(() => calls.length)
   assert.ok(!calls[0].schema.properties.map, 'there is no code to draw')
-  assert.deepEqual(calls[0].allow, ['WebSearch', 'WebFetch'], 'it may look things up, although it can change nothing')
+  assert.deepEqual(calls[0].allow, LOOKS, 'it may look things up, although it can change nothing')
   assert.match(calls[0].prompt, /outline as the plan/)
   await calls[0].reply({ status: 'done', plan: '# Outline', subtasks: [] })
   assert.match(waiting().question.text, /outline is ready/)
   engine.answer(task().id, waiting().id, CHOICE.good)
   await until(() => calls.length === 2)
   assert.equal(task().worktree, undefined, 'a document is written where the person looks for it')
-  assert.equal(calls[1].allow, undefined, 'here the settings of the factory count')
+  assert.deepEqual(calls[1].allow, LOOKS, 'for everything but looking, the settings of the factory count')
   const dir = calls[1].cwd
   fs.writeFileSync(path.join(dir, 'policy.md'), '# Policy')
   const source = { fact: 'Two people on nights', from: 'handbook.docx', quote: 'Nights are worked in pairs.' }
@@ -374,6 +375,7 @@ test('plan, approve, build in parallel up to the limit, review, test', async () 
   await settled()
   assert.equal(calls.length, 1)
   assert.equal(calls[0].permissionMode, 'dontAsk')
+  assert.deepEqual(calls[0].allow, LOOKS, 'the plan of a code task may read the web and other folders')
   assert.ok(calls[0].deny.includes('Edit'))
   await calls[0].reply({ status: 'done', plan: '# Plan', subtasks: [{ title: 'a', details: '' }, { title: 'b', details: '' }, { title: 'c', details: '' }, { title: 'd', details: '', dependsOn: [0, 9] }] })
   assert.equal(waiting().question.kind, 'plan')
@@ -390,7 +392,7 @@ test('plan, approve, build in parallel up to the limit, review, test', async () 
   await calls[5].reply({ status: 'done' })
   assert.equal(task().step, 'security')
   assert.match(calls[6].prompt, /osv\.dev/)
-  assert.deepEqual(calls[6].allow, ['WebSearch', 'WebFetch'], 'it may look up packages, although it can change nothing')
+  assert.deepEqual(calls[6].allow, LOOKS, 'it may look up packages, although it can change nothing')
   await calls[6].reply({ status: 'done' })
   await calls[7].reply({ status: 'done' })
   assert.equal(task().status, 'done', 'nothing to ship outside a git repository')
@@ -967,7 +969,8 @@ test('a question stops the step, is answered and waits, until "continue" resumes
   await until(() => calls.length === 2)
   const [work, talk] = calls
   assert.deepEqual([work.stopped, work.said.length], [true, 0])
-  assert.deepEqual([talk.resume, talk.effort, talk.permissionMode, talk.tools, talk.quick, talk.onAsk], ['s', 'low', 'dontAsk', 'Read,Grep,Glob', true, undefined])
+  assert.deepEqual([talk.resume, talk.effort, talk.permissionMode, talk.tools, talk.quick, talk.onAsk], ['s', 'low', 'dontAsk', LOOKS.join(), true, undefined])
+  assert.deepEqual(talk.allow, LOOKS)
   assert.deepEqual(talk.schema, TALK)
   assert.ok(['Edit', 'Write', 'NotebookEdit', 'Agent', 'AskUserQuestion', `Read(/${rulePath(HOME)}/server.json)`].every((rule) => talk.deny.includes(rule)), 'it only reads')
   assert.match(talk.prompt, /Answer them now[^]*When in doubt[^]*# Comments on this task\nThe person: Why blue\?$/, 'the one for Review waits')
@@ -1481,7 +1484,7 @@ test('finished work is answered before anything moves, and typing that it is goo
   engine.comment(before.id, { text: 'What did you change?' })
   await until(() => calls.length === 2)
   const talk = calls[1]
-  assert.deepEqual([talk.schema, talk.resume, talk.effort, talk.permissionMode, talk.tools], [CHECKED, 's', 'low', 'dontAsk', 'Read,Grep,Glob'])
+  assert.deepEqual([talk.schema, talk.resume, talk.effort, talk.permissionMode, talk.tools, talk.allow], [CHECKED, 's', 'low', 'dontAsk', LOOKS.join(), LOOKS])
   assert.ok(['Edit', 'Write', 'NotebookEdit'].every((rule) => talk.deny.includes(rule)), 'it only reads')
   assert.match(talk.prompt, /The work is finished[^]*"TASK: the work in a few words"[^]*# Comments on this task\nThe person: What did you change\?$/)
   assert.doesNotMatch(talk.prompt, /press one of its buttons/, 'there is no question about the changes')
@@ -1927,6 +1930,7 @@ test('with worktrees, subtasks share one worktree and shipping waits for the per
     await until(() => calls.length > at)
     await calls[at].reply({ status: 'done' })
   }
+  assert.ok(calls[3].prompt.includes(`saved in ${path.join(HOME, 'runs', 'p')}${path.sep}`), 'saved changes are kept by project, so that those of another one can be closed')
   assert.equal(waiting().question.kind, 'ship')
   assert.deepEqual((await engine.changes(task().id)).map((file) => [file.path, file.status, file.added, file.removed]), [['a.txt', 'changed', 1, 1], ['new file.txt', 'added', 1, 0]])
   assert.equal(calls.length, 6, 'nothing is committed without an answer')
@@ -2140,6 +2144,13 @@ test('Claude runs on the plan of the person, and a yes or no reaches it', async 
   const more = ['second', 'third']
   assert.equal((await runClaude({ cwd: folder(), prompt: 'first', schema: {}, permissionMode: 'manual', onResult: () => more.shift() }).done).output.prompt, 'third')
   delete process.env.ANTHROPIC_API_KEY
+})
+
+test('rules too long for a command line go to Claude in a file', async () => {
+  const deny = Array.from({ length: 1000 }, (_, at) => `Read(//projects/${at}/**)`)
+  const { settings } = (await runClaude({ cwd: folder(), prompt: 'x', schema: {}, permissionMode: 'manual', deny, onAsk: async () => true }).done).output
+  assert.equal(path.dirname(settings), path.join(HOME, 'settings'))
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), { permissions: { deny } })
 })
 
 test('Claude says when it is summing up a long chat, and when it carries on', async () => {
@@ -2914,7 +2925,8 @@ test('a Normal chat answers quickly and changes nothing, and hands work to the F
   const { chats, calls, dir, look } = setupChats()
   const { id } = chats.start({ project: 'p', text: 'Hi', mode: 'normal' })
   const [first] = calls
-  assert.deepEqual([first.permissionMode, first.tools, first.quick, first.onAsk], ['dontAsk', 'Read,Grep,Glob', true, undefined])
+  assert.deepEqual([first.permissionMode, first.tools, first.quick, first.onAsk], ['dontAsk', LOOKS.join(), true, undefined])
+  assert.deepEqual(first.allow, LOOKS)
   assert.match(fs.readFileSync(first.notes, 'utf8'), /FACTORY:/)
   saveChat(dir, id, [me('Hi'), claude('Hello.', 1)])
   first.onTurn('Hello.')
@@ -4824,8 +4836,86 @@ test('a standard is for Work or for Personal, never both', () => {
 })
 
 test('Claude can not read what Orkovo itself remembers', () => {
-  const rules = fences({ projects: [] }, {}, [])
+  const rules = fences({ ...store.getConfig(), projects: [] }, { space: 'work' }, [])
   assert.ok(rules.includes(`Read(/${rulePath(HOME)}/orkovo.db*)`) && rules.includes(`Read(/${rulePath(HOME)}/server.json)`))
+})
+
+// Reads the rules the way Claude Code does: ** is any folders, * stays inside one name, and a folder covers its files.
+const closes = (rules, tool, target) => rules.filter((rule) => rule.startsWith(`${tool}(/`)).some((rule) => {
+  const source = rule.slice(tool.length + 2, -1).replace(/\\(.)|\*\*|\*|[.+^${}()|[\]?]/g, (found, escaped) => (escaped ? `\\${escaped}` : found === '**' ? '.*' : found === '*' ? '[^/]*' : `\\${found}`))
+  return new RegExp(`^${source}(/.*)?$`).test(rulePath(target).replace(/\\(.)/g, '$1'))
+})
+
+test('looking is free, so the private places are closed, and a run keeps its own', () => {
+  const at = (name) => path.join(HOME, 'fenced', name)
+  const project = (id) => ({ id, path: at(id), space: 'personal' })
+  const [mine, other, kin] = ['mine', 'other', 'kin'].map(project)
+  const config = { ...store.getConfig(), computer: { claude: 'work' }, projects: [mine, other, kin] }
+  const rules = fences(config, mine, [{ id: 'kin' }])
+  // The personal side has an account of its own here, and Work has the one of this computer.
+  const [own, theirs] = [claudeDir('personal'), claudeDir('')]
+  const copy = (id) => path.join(HOME, 'worktrees', id, 't1')
+  const home = (name) => path.join(os.homedir(), name)
+
+  const shut = [
+    path.join(other.path, 'a.js'), path.join(copy('other'), 'a.js'), path.join(HOME, 'chats/other/1.jsonl'), path.join(HOME, 'runs/other/1.diff'), path.join(HOME, 'runs/from-before.diff'),
+    path.join(sessionsFolder(other.path, 'personal'), '1.jsonl'), path.join(sessionsFolder(copy('other'), 'personal'), '1.jsonl'),
+    path.join(sessionsFolder(at('anything'), ''), '1.jsonl'), path.join(theirs, 'history.jsonl'), path.join(own, 'history.jsonl'), path.join(own, 'file-history/1/a'),
+    path.join(own, '.credentials.json'), path.join(theirs, '.credentials.json'), path.join(HOME, 'openai/personal/auth.json'), home('.codex/auth.json'), home('.ssh/id_ed25519'), home('.netrc'),
+    ...['server.json', 'orkovo.db-wal', 'server.log', 'todos/1/plan.md', 'briefs/other.md', 'waiting/1.json'].map((name) => path.join(HOME, name)),
+  ]
+  for (const target of shut) assert.ok(closes(rules, 'Read', target) && closes(rules, 'Edit', target), target)
+
+  const open = [
+    path.join(mine.path, 'a.js'), path.join(copy('mine'), 'a.js'), path.join(HOME, 'runs/mine/1.diff'), path.join(HOME, 'files/1/picture.png'), path.join(own, 'skills/house/SKILL.md'),
+    path.join(sessionsFolder(mine.path, 'personal'), '1/tool-results/page.txt'), path.join(sessionsFolder(copy('mine'), 'personal'), '1/tool-results/page.txt'),
+  ]
+  for (const target of open) assert.ok(!closes(rules, 'Read', target) && !closes(rules, 'Edit', target), target)
+
+  assert.ok(!closes(rules, 'Read', path.join(kin.path, 'a.js')) && closes(rules, 'Edit', path.join(kin.path, 'a.js')), 'a related project can be read')
+})
+
+test('every account folder is closed, also one that no side uses now', () => {
+  // This computer's own is not always ~/.claude: a server started with CLAUDE_CONFIG_DIR has another.
+  const dirs = [claudeDir(''), claudeDir('work'), claudeDir('personal'), path.join(os.homedir(), '.claude')]
+  for (const computer of ['', 'work', 'personal']) for (const space of ['work', 'personal']) {
+    const config = { ...store.getConfig(), computer: { claude: computer }, projects: [] }
+    const rules = fences(config, { space }, [])
+    for (const dir of dirs) {
+      for (const name of ['.credentials.json', '.claude.json', 'history.jsonl', 'file-history/1/a', 'paste-cache/1.txt', 'backups/.claude.json.backup.1']) {
+        assert.ok(closes(rules, 'Read', path.join(dir, name)), `${space} reads ${name} in ${dir}`)
+      }
+      const mine = dir === claudeDir(store.accountOf(config, space))
+      assert.equal(closes(rules, 'Read', path.join(dir, 'projects/x/1.jsonl')), !mine, `${space} and the chats in ${dir}`)
+    }
+  }
+})
+
+test('a folder on both sides keeps the chats of the plan that pays open, and not of the other', () => {
+  const config = { ...store.getConfig(), computer: { claude: 'work' }, projects: [] }
+  const rules = fences(config, { space: 'work', both: true, pays: 'personal' }, [])
+  assert.ok(!closes(rules, 'Read', path.join(claudeDir('personal'), 'projects/x/1.jsonl')), 'its own chats and memory')
+  assert.ok(closes(rules, 'Read', path.join(claudeDir(''), 'projects/x/1.jsonl')))
+})
+
+test('a project in this one, or around it, keeps its copies, chats and saved changes closed', () => {
+  const project = (id, at, space) => ({ id, path: path.join(HOME, 'nested', at), space })
+  const [outer, mine, inner] = [project('outer', 'a', 'work'), project('mine', 'a/b', 'personal'), project('inner', 'a/b/c', 'work')]
+  const config = { ...store.getConfig(), computer: { claude: 'work' }, projects: [outer, mine, inner] }
+  // As a chat hands it in: the same project, read another time.
+  const rules = fences(config, { ...mine }, [])
+  const kept = ({ id, path: dir }, account) => [
+    path.join(HOME, 'worktrees', id, 't1/a.js'), path.join(HOME, 'chats', id, '1.jsonl'), path.join(HOME, 'runs', id, '1.diff'),
+    path.join(sessionsFolder(dir, account), '1.jsonl'), path.join(sessionsFolder(path.join(HOME, 'worktrees', id, 't1'), account), '1.jsonl'),
+  ]
+  for (const target of [...kept(outer, 'personal'), ...kept(inner, 'personal')]) assert.ok(closes(rules, 'Read', target) && closes(rules, 'Edit', target), target)
+  // The folders themselves are this project's too.
+  for (const target of [path.join(mine.path, 'a.js'), path.join(inner.path, 'a.js'), path.join(outer.path, 'a.js'), ...kept(mine, 'personal')]) {
+    assert.ok(!closes(rules, 'Edit', target), target)
+  }
+  const related = fences(config, mine, [{ id: 'outer' }, { id: 'inner' }])
+  assert.ok(!closes(related, 'Edit', path.join(mine.path, 'a.js')) && !closes(related, 'Edit', path.join(inner.path, 'a.js')), 'related or not')
+  assert.ok(!forOthers(config, mine, []).closed.some((item) => [outer.path, inner.path].includes(item.path)), 'nor for OpenAI and Google')
 })
 
 test('issues of a Jira project become tasks, and stay up to date', async () => {
@@ -5333,7 +5423,8 @@ test('it works the other way round, on the side of the project, and stops with t
   await until(() => calls.length === 1)
   const answer = use(calls[0], 'ask', { question: 'Is this safe?' })
   await until(() => calls.length === 2)
-  assert.deepEqual([calls[1].provider, calls[1].tools, calls[1].env], ['claude', 'Read,Grep,Glob', accountEnv('personal')], 'a personal project asks the personal account')
+  assert.deepEqual([calls[1].provider, calls[1].tools, calls[1].env], ['claude', LOOKS.join(), accountEnv('personal')], 'a personal project asks the personal account')
+  assert.deepEqual(calls[1].allow, LOOKS)
   engine.stop(id)
   assert.equal(calls[1].stopped, true)
   assert.match(await answer, /^Claude gave no answer\. Stopped before it answered\./)
@@ -6204,7 +6295,7 @@ test('the agent of a step is told in the prompt who it is, whichever AI does it'
     const files = [path.join(process.env.CLAUDE_CONFIG_DIR, 'skills/house-style/SKILL.md'), path.join(projectDir(), '.claude/skills/shared/SKILL.md')]
     if (provider === 'claude') {
       assert.match(prompt, /with the Skill tool when the work calls for one: house-style, shared\./)
-      assert.deepEqual(allow, ['Skill(house-style)', 'Skill(house-style *)', 'Skill(shared)', 'Skill(shared *)'])
+      assert.deepEqual(allow, [...LOOKS, 'Skill(house-style)', 'Skill(house-style *)', 'Skill(shared)', 'Skill(shared *)'])
       assert.ok(!addDirs.some((dir) => dir.includes('skills')))
     } else {
       for (const file of files) assert.ok(prompt.includes(`: ${file}`), `${provider} reads ${file}`)
@@ -6228,8 +6319,8 @@ test('the skills of an agent are also allowed in a step that only reads, and wha
   }
   const plain = await check('')
   const sam = await check(id)
-  assert.deepEqual(plain.allow, ['WebSearch', 'WebFetch'])
-  assert.deepEqual(sam.allow, ['WebSearch', 'WebFetch', 'Skill(lookup)', 'Skill(lookup *)'])
+  assert.deepEqual(plain.allow, LOOKS)
+  assert.deepEqual(sam.allow, [...LOOKS, 'Skill(lookup)', 'Skill(lookup *)'])
   assert.deepEqual([sam.permissionMode, sam.deny], ['dontAsk', plain.deny])
   assert.ok(sam.deny.includes('Edit'))
   noAgents()

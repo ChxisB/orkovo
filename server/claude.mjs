@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { HOME, accountEnv, claudeDir } from './home.mjs'
 import { WINDOWS, behind, endAll, findProgram, remembered, run } from './run.mjs'
 import { line, nearest } from './store.mjs'
@@ -25,6 +26,18 @@ function start(args, options) {
   } catch {
     return spawn(`${bin}-cannot-start`, args, options) // nothing is there
   }
+}
+
+// Looking changes nothing, so it needs no yes, and what is fenced stays closed.
+export const LOOK = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch']
+
+// Windows takes about 32,000 characters on a command line, and each other project adds rules. So long settings go in a file.
+function settingsArg(json) {
+  if (json.length < 16_000) return json
+  const target = path.join(HOME, 'settings', `${createHash('sha256').update(json).digest('hex').slice(0, 16)}.json`)
+  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(target, json, { mode: 0o600 })
+  return target
 }
 
 // Claude must use the person's own plan. A key left in the environment would switch it to paid use without a word.
@@ -145,7 +158,7 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
   const free = [...allow, ...(service ? [`mcp__${service.name}`] : [])]
   if (free.length) args.push('--allowedTools', free.join(','))
   // As JSON, because a folder name can hold a comma or a space.
-  if (deny || quick) args.push('--settings', JSON.stringify({ ...(deny && { permissions: { deny } }), ...(quick && { disableAllHooks: true }) }))
+  if (deny || quick) args.push('--settings', settingsArg(JSON.stringify({ ...(deny && { permissions: { deny } }), ...(quick && { disableAllHooks: true }) })))
   for (const dir of addDirs ?? []) args.push('--add-dir', dir)
 
   const child = start(args, {

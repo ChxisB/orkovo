@@ -27,7 +27,7 @@ export type Mode = 'normal' | 'factory' | 'test'
 /** `auto` says that the wording picked the Factory, and `stay` that the person picked Normal by hand. */
 export type Message = { text: string; files: { name: string; data: string }[]; mode?: Mode; auto?: boolean; stay?: boolean }
 const MODES = {
-  normal: ['Normal', 'Normal answers straight away. It reads the project and changes nothing.'],
+  normal: ['Normal', 'Normal answers straight away. It reads the project, other folders and the web, and changes nothing.'],
   factory: ['Factory', 'Factory plans, asks you, then builds and checks.'],
   test: ['Test', 'Test opens your app or site and tries it as a person would. It changes no code.'],
 }

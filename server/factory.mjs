@@ -1,10 +1,12 @@
 // Moves tasks through the steps of the factory. A step can send the work back, so it is fixed and checked again.
 // tick() looks at what is saved and does whatever comes next, so a restart loses nothing.
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { HOME, accountEnv, claudeDir } from './home.mjs'
+import { HOME, SPACES, accountEnv, claudeDir, holds } from './home.mjs'
+import { LOOK } from './claude.mjs'
 import { chatFile } from './accounts.mjs'
 import { WINDOWS, endAll } from './run.mjs'
 import { NAMES, SIDES, accountFor, accountOf, activeTasks, addLog, agentCount, factoryFor, getConfig, WORKS, getTask, know, line, listTasks, load, newId, payerOf, permissionsOf, planAgents, removeTask, save, saveChanges, saveTask, sidesOf, stepsFor } from './store.mjs'
@@ -129,23 +131,48 @@ export function relatedTo(config, project, task = {}) {
 export const rulePath = (dir, windows = WINDOWS) =>
   (windows ? dir.replaceAll('\\', '/').replace(/^([a-z]):/i, (_, drive) => `/${drive.toLowerCase()}`) : dir).replace(/[\\*?[\]{}()!]/g, '\\$&')
 
-// Claude Code itself holds to these rules, for its own tools and for the shell commands it can read.
+// What no run may see of Orkovo's own. The server reads the TODO files itself and hands a chat its brief.
+// runs/*.diff are saved changes of all projects, from before each project had its own folder for them.
+const ORKOVO_KEEPS = ['orkovo.db*', 'server.json', 'server.log', 'openai/**', 'waiting/**', 'briefs/**', 'todos/**', 'settings/**', 'runs/*.diff']
+// Sign-ins and keys in the home folder.
+const HOME_KEEPS = ['.ssh/**', '.aws/**', '.gnupg/**', '.kube/**', '.azure/**', '.config/gcloud/**', '.config/gh/**', 'Library/Keychains/**',
+  '.docker/config.json', '.netrc', '.npmrc', '.git-credentials', '.claude.json', '.codex/auth.json', '.gemini/oauth_creds.json']
+
+// Claude Code itself holds to these rules, for its own tools and for the shell commands it can read. Deny beats allow, and
+// looking is allowed everywhere (LOOK), so whatever is private has to be named here.
 // A changed project is only ever changed by a task of its own, so from here every other project is read-only at most.
 export function fences(config, project, related) {
-  const rule = (tool, dir) => `${tool}(/${rulePath(dir)}/**)`
-  // What Orkovo itself remembers, such as its sign-in to Jira, is no business of a task.
-  const own = ['orkovo.db*', 'server.json'].flatMap((name) => ['Read', 'Edit'].map((tool) => `${tool}(/${rulePath(HOME)}/${name})`))
-  return own.concat(closedTo(config, project, related).flatMap(({ path: dir, look }) => (look ? [rule('Edit', dir)] : [rule('Read', dir), rule('Edit', dir)])))
+  // `end` goes on after the path is escaped, so a * in it stands for any text.
+  const shut = (target, end = '') => ['Read', 'Edit'].map((tool) => `${tool}(/${rulePath(target)}${end})`)
+  // The one Claude runs with here. For a folder on both sides that is the plan that pays.
+  const account = accountFor(config, project)
+  // Another project is more than its folder: Orkovo and Claude Code keep copies, chats and saved changes of it elsewhere.
+  const others = closedTo(config, project, related).flatMap(({ id, path: dir, look, nested }) => {
+    if (look) return nested ? [] : [`Edit(/${rulePath(dir)}/**)`]
+    const folders = [...(nested ? [] : [dir]), ...['worktrees', 'chats', 'runs'].map((name) => path.join(HOME, name, id)), sessionsFolder(dir, account)]
+    // Each copy that a task made has its chats in a folder of its own.
+    return [...folders.flatMap((folder) => shut(folder, '/**')), ...shut(sessionsFolder(path.join(HOME, 'worktrees', id), account), '*/**')]
+  })
+  // Work and Personal share nothing. Claude Code also keeps what was typed, pasted and changed in all projects of an account.
+  // So every folder an account can have is closed, used now or not, and only the chats in this side's own stay open.
+  const own = path.resolve(claudeDir(account))
+  const folders = new Set([...['', ...SPACES].map((name) => claudeDir(name)), path.join(os.homedir(), '.claude')].map((dir) => path.resolve(dir)))
+  const accounts = [...folders].flatMap((dir) => ['.credentials.json', '.claude.json', 'history.jsonl', 'file-history/**', 'paste-cache/**', 'backups/**',
+    ...(dir === own ? [] : ['projects/**'])].flatMap((end) => shut(dir, `/${end}`)))
+  return [...ORKOVO_KEEPS.flatMap((end) => shut(HOME, `/${end}`)), ...HOME_KEEPS.flatMap((end) => shut(os.homedir(), `/${end}`)), ...accounts, ...others]
 }
-// The projects that this one must leave alone. Those with `look` can be read.
+// The projects that this one must leave alone. Those with `look` can be read. A `nested` one, in this one or around it,
+// shares its folder, so only what is kept of it elsewhere can be closed.
 function closedTo(config, project, related) {
-  const holds = (outer, inner) => (inner + path.sep).startsWith(outer + path.sep)
-  return config.projects.filter((other) => other !== project && !holds(other.path, project.path) && !holds(project.path, other.path))
-    .map((other) => ({ path: other.path, look: related.some((item) => item.id === other.id) }))
+  // By id, as the project can come from another read of the config.
+  return config.projects.filter((other) => other.id !== project.id).map((other) => ({
+    id: other.id, path: other.path, look: related.some((item) => item.id === other.id),
+    nested: holds(other.path, project.path) || holds(project.path, other.path),
+  }))
 }
 /** The same fences for OpenAI and Google, as plain folders and files. */
 export const forOthers = (config, project, related) => ({
-  closed: [...closedTo(config, project, related), ...['orkovo.db', 'orkovo.db-wal', 'orkovo.db-shm', 'server.json'].map((name) => ({ path: path.join(HOME, name) }))],
+  closed: [...closedTo(config, project, related).filter((other) => !other.nested), ...['orkovo.db', 'orkovo.db-wal', 'orkovo.db-shm', 'server.json'].map((name) => ({ path: path.join(HOME, name) }))],
 })
 
 // ---- a folder on both sides ------------------------------------------------
@@ -678,7 +705,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
           model: step.model,
           effort: 'low',
           permissionMode: 'dontAsk',
-          ...(claudes ? { tools: 'Read,Grep,Glob', quick: true } : { ...forOthers(config, project, related), account, record: () => chatFile(project.id, run.chat) }),
+          ...(claudes ? { tools: LOOK.join(), allow: LOOK, quick: true } : { ...forOthers(config, project, related), account, record: () => chatFile(project.id, run.chat) }),
           deny: [...NO_CHANGES, ...fences(config, project, related)],
           addDirs: foldersFor(task, related, notesFolder(config.spaces[project.space].obsidian, project)),
           env: accountEnv(account),
@@ -1030,10 +1057,11 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     fs.copyFileSync(from, to)
   }
 
-  async function saveDiff(cwd, base, runId) {
+  async function saveDiff(cwd, base, projectId, runId) {
     if (!base) return ''
     const [diff, extra] = await Promise.all([git(cwd, 'diff', base.commit), git(cwd, 'ls-files', '--others', '--exclude-standard')])
-    const target = path.join(HOME, 'runs', `${runId}.diff`)
+    // By project, so that a run of another one can be kept out.
+    const target = path.join(HOME, 'runs', projectId, `${runId}.diff`)
     fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 })
     fs.writeFileSync(target, `${diff}\n\nNew files:\n${extra}\n`, { mode: 0o600 })
     return target
@@ -1098,7 +1126,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         provider: to, cwd, schema: ASKED,
         prompt: askedFor({ from: NAMES[from], project, related, question }),
         permissionMode: 'dontAsk',
-        ...(to === 'claude' ? { tools: 'Read,Grep,Glob', quick: true } : { ...forOthers(config, project, related), account }),
+        ...(to === 'claude' ? { tools: LOOK.join(), allow: LOOK, quick: true } : { ...forOthers(config, project, related), account }),
         deny: [...NO_CHANGES, ...fences(config, project, related)],
         addDirs: related.map((item) => item.path),
         env: accountEnv(account),
@@ -1164,7 +1192,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const permissions = task.permissions ?? factory.permissions
       const early = ['plan', 'map', 'try'].includes(step.kind) && task.base === undefined
       const cwd = early ? project.path : await folderFor(task, project, factory)
-      if (['review', 'security'].includes(step.kind)) diff = await saveDiff(cwd, mustFind(taskId).base, runId)
+      if (['review', 'security'].includes(step.kind)) diff = await saveDiff(cwd, mustFind(taskId).base, project.id, runId)
       if (entry.stopped) return settle(taskId, runId, new Error('Stopped'))
       // The person wrote something before the AI was even called. That is answered first.
       if (halted()) throw new Error('Paused')
@@ -1190,12 +1218,9 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       // Kept with the run, so it is still named after the agent is renamed or removed.
       if (!run.next) update(taskId, (item) => void (item.runs.find((one) => one.id === runId).by = doer && { id: doer.id, name: doer.name }))
       const skills = skillsFor(doer, config, project, provider)
-      const allow = [
-        // A step that only reads can't ask. Facts are checked where they came from, and packages in the public lists.
-        ...(readOnly && (!isCode(task) || step.kind === 'security') ? ['WebSearch', 'WebFetch'] : []),
-        // Its agent's skills are used without asking. What is denied below stays denied.
-        ...(claudes ? skills.flatMap(({ name }) => [`Skill(${name})`, `Skill(${name} *)`]) : []),
-      ]
+      // Looking, and its agent's skills, are used without asking: a step that only reads can't ask. What is denied below
+      // stays denied.
+      const allow = claudes ? [...LOOK, ...skills.flatMap(({ name }) => [`Skill(${name})`, `Skill(${name} *)`])] : []
       const artifacts = (task.artifacts ?? []).map((item) => ({ ...item, path: artifactPath(item.slug) }))
       const notes = notesFolder(config.spaces[project.space].obsidian, project)
       const design = designFor(project)

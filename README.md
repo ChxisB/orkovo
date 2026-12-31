@@ -224,6 +224,23 @@ came from. In research, every source is opened again to see if it really says so
 Whatever you already allow in your own Claude settings stays allowed. If you
 allow every command there, Orkovo will not ask about commands either.
 
+**Looking never asks.** In every step and chat, Claude can read files in other
+folders, open web pages and pictures, and search the web. Looking changes
+nothing. These stay closed to it:
+
+- Your other projects, with the copies, chats and saved changes that Orkovo and
+  Claude Code keep of them. A related project can be read. A project folder that
+  is inside this one, or around it, shares its files, so those can be read.
+- The chats of the other side, Work or Personal, and those of any Claude account
+  folder that this side does not use now.
+- Sign-ins and keys, such as `~/.ssh`, `~/.aws` and your Claude sign-in.
+- What Orkovo keeps for itself, such as its database and log.
+
+**Everything else on your computer can be read**, also passwords in a `.env` file
+of a folder that is not a project here. A bad web page can try to trick an AI
+into sending such a file out. If you turned on Claude Code's own sandbox, its
+commands can not read the closed places either, so `git push` over SSH can fail.
+
 </details>
 
 ### How many work at once
@@ -579,7 +596,7 @@ The message box on Home, in Chats and in a chat is on **Normal**, **Factory** or
 
 | | What it does |
 | --- | --- |
-| **Normal** | Answers straight away. It reads the project and changes nothing |
+| **Normal** | Answers straight away. It reads the project, other folders and the web, and changes nothing |
 | **Factory** | Plans, asks you, then builds and checks |
 | **Test** | Opens your app or website and tries it as a person would. It changes no code |
 
@@ -682,8 +699,9 @@ Any of the three can ask any of the others.
 This is off until you choose it. Open a step in the factory, and under **Ask
 another AI while it works** choose who it can ask.
 
-- **It reads your project.** The other company's AI can read the project and the
-  answers use your plan there. It cannot change anything.
+- **It only looks.** The other company's AI can read the project, and Claude can
+  also read [other folders and the web](#the-factory). It cannot change
+  anything, and the answers use your plan there.
 - **At most 3 questions** each time the step is done. The AI that is asked cannot
   ask anyone else.
 - **Work and Personal stay apart.** A step only asks an AI that is signed in on
@@ -713,8 +731,9 @@ in use for the whole folder. Orkovo never changes it by itself.
 
 - **Google works on one side only**, because Antigravity keeps one sign-in on a
   computer.
-- **OpenAI can read more.** Codex only writes in the folders you allow, but Orkovo
-  cannot stop it from reading other folders. It is told not to.
+- **OpenAI has fewer locks.** Codex only writes in the folders you allow, but
+  Orkovo cannot stop it from reading other folders, also those that are closed to
+  Claude.
 - **Always Claude:** reading in your standards and design systems, cleaning up
   storage, and everything from claude.ai.
 - **Long chats** are summed up by Claude Code, which calls it auto-compact.
@@ -1056,6 +1075,9 @@ flowchart LR
   lost.
 - **Local only.** The server listens on `127.0.0.1` and only answers with the
   key that the app gives its own window.
+- **Looking is free, private places are closed.** Claude reads files and web
+  pages without asking. Other projects, the other side's chats, sign-ins and keys
+  stay closed. See [Permissions](#the-factory).
 - **Look only is a rule, not a lock.** The AI is told not to change a related
   project that is set to **Look only**, and Claude Code refuses it. A script that
   the AI runs could still write there.
