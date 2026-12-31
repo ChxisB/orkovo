@@ -43,7 +43,8 @@ function settingsArg(json) {
 // Claude must use the person's own plan. A key left in the environment would switch it to paid use without a word.
 function ownPlan() {
   const { ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ...env } = process.env
-  return { ...env, ...accountEnv(), ORKOVO_CHILD: '1' }
+  // Without the last one, a finished answer counts as an error when auto mode could not check one action. What was refused is in `denied`.
+  return { ...env, ...accountEnv(), ORKOVO_CHILD: '1', CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR: '1' }
 }
 
 /** Whether Claude is installed and signed in, on which plan, and as whom. The email tells two accounts apart. It is never saved. */

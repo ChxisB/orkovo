@@ -14,6 +14,7 @@ process.env.ORKOVO_NO_BROWSER = '1'
 // Whoever runs the tests may have these set.
 delete process.env.DISABLE_AUTO_COMPACT
 delete process.env.DISABLE_COMPACT
+delete process.env.CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR
 // A pretend program, made the way npm does it on Windows, which works everywhere.
 function pretend(name, code) {
   const file = path.join(process.env.ORKOVO_HOME, name)
@@ -49,6 +50,12 @@ lines.on('line', (line) => {
       for (const one of JSON.parse(process.env.FAKE_EVENTS)) say(one)
       const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => /COMPACT/i.test(name)))
       return say({ type: 'result', session_id: 's', structured_output: { args: process.argv.slice(2), env } })
+    }
+    if (process.env.FAKE_RESULT) {
+      // One result and nothing after it. As the real one, it can be told not to flag an answer over an unchecked action.
+      const result = JSON.parse(process.env.FAKE_RESULT)
+      const unchecked = result.permission_denials?.some((denial) => denial.auto_mode_unchecked)
+      return say(unchecked && process.env.CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR === '1' ? { ...result, is_error: false } : result)
     }
     if (process.env.FAKE_HELPER) {
       const text = (words, parent) => say({ type: 'assistant', parent_tool_use_id: parent, message: { content: [{ type: 'text', text: words }] } })
@@ -2315,6 +2322,14 @@ test('Claude runs on the plan of the person, and a yes or no reaches it', async 
   const more = ['second', 'third']
   assert.equal((await runClaude({ cwd: folder(), prompt: 'first', schema: {}, permissionMode: 'manual', onResult: () => more.shift() }).done).output.prompt, 'third')
   delete process.env.ANTHROPIC_API_KEY
+})
+
+test('a finished answer is kept when auto mode could not check one action, and a real error still fails', async () => {
+  const run = (result) => runClaude({ cwd: folder(), prompt: 'x', schema: {}, permissionMode: 'auto', env: { FAKE_RESULT: JSON.stringify({ type: 'result', subtype: 'success', is_error: true, session_id: 's', ...result }) } }).done
+  const answer = { status: 'done', summary: 'Wrote the page.\nTASK: Add a search box\nTASK: Add a dark theme' }
+  const { output, denied } = await run({ result: JSON.stringify(answer), structured_output: answer, permission_denials: [{ tool_name: 'Bash', tool_use_id: '1', tool_input: { command: 'git push' }, auto_mode_unchecked: 'no_verdict' }] })
+  assert.deepEqual([output, denied], [answer, ['Running git push']])
+  await assert.rejects(run({ result: 'API Error: 500' }), /API Error: 500/)
 })
 
 test('rules too long for a command line go to Claude in a file', async () => {
