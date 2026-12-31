@@ -227,7 +227,9 @@ allow every command there, Orkovo will not ask about commands either.
 
 **Looking never asks.** In every step and chat, Claude can read files in other
 folders, open web pages and pictures, and search the web. Looking changes
-nothing. These stay closed to it:
+nothing. A step that only reads can also have Orkovo clone a public repository
+from github.com, gitlab.com, bitbucket.org or codeberg.org into the task's
+temporary folder. These stay closed to it:
 
 - Your other projects, with the copies, chats and saved changes that Orkovo and
   Claude Code keep of them. A related project can be read. A project folder that
@@ -1107,6 +1109,10 @@ flowchart LR
   the copies the AI works in are in `~/.orkovo/worktrees`. Do not remove that
   folder while a task is unfinished: changes that are not committed yet would be
   lost.
+- **Temporary folder.** What an AI clones or downloads only to look something up
+  goes into a folder of its task in `~/.orkovo/tmp`. Orkovo deletes it when the
+  task is finished, dismissed or removed. A stopped task keeps it. In steps that
+  may run commands, using that folder is an instruction to the AI, not a lock.
 - **Local only.** The server listens on `127.0.0.1` and only answers with the
   key that the app gives its own window.
 - **Looking is free, private places are closed.** Claude reads files and web
