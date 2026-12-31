@@ -6049,6 +6049,24 @@ test('a comment on a task that waits its turn says whether it is answered now or
   assert.equal(statusOf(task(done, { status: 'queued', round: 1 })), 'working', 'only what is queued for this step counts')
 })
 
+test('the top of a chat says how its most urgent open TODO is doing', async () => {
+  const { todosNow } = await import('../web/src/lib/format.ts')
+  const task = (status, more) => ({ status, step: 'review', steps: [{ id: 'review', kind: 'review', name: 'Review' }], loops: {}, runs: [], ...more })
+  const running = task('active', { runs: [{ status: 'running' }] })
+  const asks = task('active', { runs: [{ status: 'waiting', question: { kind: 'claude' } }] })
+  const next = task('upcoming')
+  const limit = task('active', { runs: [{ status: 'queued', limit: new Date(Date.now() + 36e5).toISOString() }] })
+  assert.deepEqual(todosNow([next, running, next]), { label: 'Checking', tone: 'blue' })
+  assert.equal(todosNow([next, next]).label, 'Up next')
+  assert.equal(todosNow([running, asks]).label, 'Needs your answer')
+  assert.equal(todosNow([task('active', { heldBy: 'other' })]).label, 'Waiting its turn')
+  assert.match(todosNow([limit]).label, /^Carries on at /)
+  assert.equal(todosNow([task('stopped')]).label, 'Stopped')
+  assert.equal(todosNow([task('done', { ready: true })]).label, 'Ready to check')
+  assert.equal(todosNow([task('done'), task('dismissed')]), undefined)
+  assert.equal(todosNow([]), undefined)
+})
+
 test('the chat lists have one line for each task, in place of the chats of its steps, and no task is left out', async () => {
   const { inGroups } = await import('../web/src/lib/format.ts')
   const ago = (days) => new Date(Date.now() - days * 864e5).toISOString()
@@ -6221,8 +6239,11 @@ test('a chat starts with no panel open, its top bar counts the TODOs and changed
   // A long chat is only partly read, so it shows no number of lines.
   assert.match(bar({ from: 40 }), /Flow Changes$/)
   assert.match(bar({ todos: [], items: [] }), /TODOs Flow Changes$/)
+  // The chat of a TODO's step leads back to the chat that the TODO was made from.
+  state.tasks.push({ ...task('d', 'done'), chat: 'main' })
+  assert.match(open({ task: { id: 'd' } }).match(/<header[^]*?<\/header>/)[0], /href="#\/chats\/main"[^]*Back to chat[^]*<h1/)
 
-  const panel = (big) => renderToStaticMarkup(createElement(Beside, { side: { id: 'flow', big, show() {}, flip() {}, grow() {}, close() {} }, top: null, panels: [{ id: 'flow', name: 'Flow', width: 520, view: 'the map' }] }, 'the talk'))
+  const panel =(big) => renderToStaticMarkup(createElement(Beside, { side: { id: 'flow', big, show() {}, flip() {}, grow() {}, close() {} }, top: null, panels: [{ id: 'flow', name: 'Flow', width: 520, view: 'the map' }] }, 'the talk'))
   assert.match(panel(false), /<aside aria-label="Flow"[^]*aria-label="Enlarge"[^]*aria-label="Close the panel"[^]*the map[^]*<section aria-label="Chat" class="(?![^"]*\bhidden\b)[^"]*">the talk/)
   // Enlarged, the chat is hidden and not taken away, so what was typed stays.
   assert.match(panel(true), /aria-label="Make smaller"[^]*<section aria-label="Chat" class="[^"]*\bhidden\b[^"]*">the talk/)

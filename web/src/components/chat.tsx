@@ -9,6 +9,7 @@ import { Added, changesOf, Diff } from '@/components/code'
 import { Flow } from '@/components/flow-dialog'
 import { Said } from '@/components/lines'
 import { begin, MessageBox, PermissionSelect, Unsent } from '@/components/message-box'
+import { Back } from '@/components/page'
 import { Questions, useTaskQuestion, useTomorrow, type Asked } from '@/components/question'
 import { Beside, Foot, keepPlace, Log, Mine, NowLine, useEnd, usePanel, Who } from '@/components/story'
 import { Button } from '@/components/ui/button'
@@ -16,7 +17,7 @@ import { SidebarTrigger } from '@/components/ui/sidebar'
 import { useViewer } from '@/components/viewer'
 import { usePermissionPick } from '@/hooks/use-permission-pick'
 import { aiFor, go, keepSame, request, useStore, withSteps, type Chat, type ChatItem, type ChatPicture, type ChatState, type OpenChat, type Provider, type Task } from '@/lib/api'
-import { aiName, clock, daysAgo, guessWork, isSnoozed, plural, questionsOf, SPACE, wordOf, type Tone } from '@/lib/format'
+import { aiName, clock, daysAgo, guessWork, isSnoozed, plural, questionsOf, SPACE, todosNow, wordOf, type Tone } from '@/lib/format'
 
 const STATE: Record<ChatState, [string, Tone]> = { ask: ['Needs your answer', 'amber'], work: ['Working', 'blue'], open: ['Nothing running', 'plain'], stop: ['Stopped', 'plain'], done: ['Finished', 'green'] }
 /** In a sentence. */
@@ -161,7 +162,6 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
   const where = place(chat.where)
   const name = aiName(chat.provider)
   const nextRead = chat.provider === 'google' ? 'when it is done with this' : 'at its next step'
-  const [status, tone] = STATE[chat.state]
 
   const post = async (what: string, body: object = {}) => {
     const answer = await request<{ id?: string }>('POST', `/chats/${chat.id}/${what}`, body)
@@ -210,6 +210,12 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
   const taskQuestion = useTaskQuestion()
   const tomorrow = useTomorrow()
   const taskOf = (id?: string) => state.tasks.filter((task) => task.id === id)
+  // The TODOs panel lists the task that the chat is of and those made from it, so the count, the flow and the status word do too.
+  const listed = [...new Set([chat.task?.id, ...(chat.todos ?? [])])].flatMap(taskOf)
+  // A reply that ended is not the end of its TODOs, so an open one speaks for the chat.
+  const now = ['ask', 'work'].includes(chat.state) ? undefined : todosNow(listed.map((task) => withSteps(state, task)))
+  const [status, tone] = now ? [now.label, now.tone] : STATE[chat.state]
+  const parent = taskOf(chat.task?.id)[0]?.chat
   const todos = [...new Set((chat.todos ?? []).flatMap(taskOf).flatMap((task) => [task, ...task.runs.flatMap((run) => taskOf(run.childId))]))]
   const waiting = todos
     .flatMap((task) => questionsOf(task).filter((run) => run.id !== chat.question?.run && !isSnoozed(run)).map((run) => ({ task, run })))
@@ -229,8 +235,6 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
     ...waiting.map(({ task, run }) => taskQuestion(withSteps(state, task), run, `From the TODO “${task.title}”`)),
   ]
 
-  // The TODOs panel lists the task that the chat is of and those made from it, so the count and the flow do too.
-  const listed = [...new Set([chat.task?.id, ...(chat.todos ?? [])])].flatMap(taskOf)
   // A dismissed one is not counted, as in the list of chats.
   const counted = listed.filter((task) => task.status !== 'dismissed')
   const done = counted.filter((task) => task.status === 'done').length
@@ -258,13 +262,14 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
 
   const top = (
     <>
-      <header className="flex min-h-[58px] shrink-0 items-center gap-2 border-b px-3 py-2">
+      <header className="@container flex min-h-[58px] shrink-0 items-center gap-2 border-b px-3 py-2">
         <SidebarTrigger className="text-muted-foreground" />
+        {parent && <Back chat={parent} />}
         <div className="mr-auto min-w-0">
           <h1 title={chat.title} className="truncate text-sm font-semibold">{chat.title}</h1>
           <p className="flex items-center gap-2 overflow-hidden text-xs whitespace-nowrap text-muted-foreground">
             <a href={`#/projects/${chat.projectId}`} className="truncate rounded outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset">{chat.project}</a>
-            <Word tone={tone} live={chat.state === 'work'}>{status}</Word>
+            <Word tone={tone} live={tone === 'blue'}>{status}</Word>
             {away && <span className="truncate">{chat.state === 'done' || chat.state === 'stop' ? 'Was' : live ? 'Also' : ''} {live || chat.state === 'done' || chat.state === 'stop' ? 'open' : 'Open'} in {where}</span>}
             {chat.side && !chat.foreign && <span className="truncate">{SPACE[chat.side].name} plan</span>}
           </p>
