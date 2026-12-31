@@ -25,6 +25,7 @@ import { chooseJira, finishJira, jiraAccount, jiraProjects, jiraSites, jiraSync,
 import { toAsk } from './next.mjs'
 import { taskStats } from './stats.mjs'
 import { activity } from './activity.mjs'
+import { use } from './use.mjs'
 import { AI, runAI, usage } from './providers.mjs'
 import { keepLogin, setStartAtLogin, startsAtLogin } from './login.mjs'
 import { joinsChats, setJoinChats } from './hooks.mjs'
@@ -235,6 +236,7 @@ const routes = {
   },
   'GET /api/stats': () => taskStats(new Date(), chats.lastTimes()),
   'GET /api/activity': () => activity(),
+  'GET /api/use': () => use(),
   'PATCH /api/spaces/:id': ({ id, body }) =>
     configChange((config) => {
       const space = config.spaces[spaceNamed(id)]

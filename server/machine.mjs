@@ -5,7 +5,7 @@ import path from 'node:path'
 import { powershell, run } from './run.mjs'
 
 // Each answer is kept for a while, because the page asks far more often than these change.
-const keep = (seconds, read) => {
+export const keep = (seconds, read) => {
   let at = 0
   let value
   return () => {

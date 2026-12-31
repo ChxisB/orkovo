@@ -12,6 +12,7 @@ import { CHOICE, REPLY, fences, forOthers, providerOf, relatedTo, shareAfter, sh
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
 import { CHATS, chatFile } from './accounts.mjs'
 import { alwaysOf, permissionOf } from './asks.mjs'
+import { working } from './run.mjs'
 import { notesFolder } from './machine.mjs'
 import { bringChat, sessionsFolder } from './project.mjs'
 import { COMMENTS, TASK_STEP, askedTasks, chatNotes } from './prompts.mjs'
@@ -751,7 +752,7 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     const share = () => claudes && here.get(id) === own && shareAfter(project.id, id, cwd, account)
     changed()
     let asking = Promise.resolve() // one question at a time, even when Claude asks for several things at once
-    const { done, say, stop, interrupt, pid } = runAI({
+    const { done, say, stop, interrupt, pid } = working.run({ kind: 'chat', id, title, projectId: project.id }, runAI, {
       provider, cwd, prompt,
       ...(claudes ? { resume, fork: Boolean(resume && resume !== id), session: resume === id ? undefined : id, notes: brief, allow: LOOK }
         // These give a chat a name of their own, so Orkovo keeps that with it.

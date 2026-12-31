@@ -1,16 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BotIcon, CalendarClockIcon, ChevronRightIcon, FolderIcon, FolderOpenIcon, HouseIcon, LayoutDashboardIcon, MessageSquareIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunIcon } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { Chip, Word } from '@/components/bits'
 import { timeOf, useChats } from '@/components/chat'
 import { openFind } from '@/components/find'
 import { holds, Unsent } from '@/components/message-box'
-import { LimitRow } from '@/components/meter'
+import { LimitRow, Meter } from '@/components/meter'
 import { Edge } from '@/components/resize'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarSeparator } from '@/components/ui/sidebar'
-import { payerOf, SIDES, useStore, viewsOf, withSteps, type Project, type Task, type View } from '@/lib/api'
+import { payerOf, SIDES, useRead, useStore, viewsOf, withSteps, type Project, type Task, type Use, type View } from '@/lib/api'
 import { AI, aiName, goingOf, limitName, menuLines, planLines, planWords, plural, SPACE, VIEW, waits, wordOf, type Listed } from '@/lib/format'
 import { chatsOf, openIn } from '@/lib/kept'
 import { cn } from '@/lib/utils'
@@ -136,6 +136,7 @@ export function AppSidebar({ path, project: opened, onSwap, width, onWidth }: { 
 
       <SidebarFooter className="gap-px px-2 pt-1 pb-2.5">
         <PlanMeter project={state.projects.find((project) => project.id === current)} />
+        <UseMeter />
         <div className="flex items-center gap-1">
           <SidebarMenuButton asChild isActive={path.startsWith('/settings')} className={cn(ROW, 'flex-1')}><a href="#/settings"><SettingsIcon />Settings</a></SidebarMenuButton>
           <Button variant="ghost" size="icon-sm" className="text-muted-foreground" title={dark ? 'Light mode' : 'Dark mode'} aria-label={dark ? 'Light mode' : 'Dark mode'} onClick={() => setTheme(dark ? 'light' : 'dark')}>{dark ? <SunIcon /> : <MoonIcon />}</Button>
@@ -144,6 +145,99 @@ export function AppSidebar({ path, project: opened, onSwap, width, onWidth }: { 
       </SidebarFooter>
       <Edge side="right" label="Width of the menu" min={220} max={() => Math.min(440, window.innerWidth - 560)} width={width} onWidth={onWidth} className="hidden md:block" />
     </Sidebar>
+  )
+}
+
+const whole = (used: number) => (used < 1 ? used : Math.round(used))
+const percent = (used: number) => (used > 0 && used < 1 ? 'under 1%' : `${whole(used)}%`)
+
+/** What GET /api/use says. It is read every 5 seconds while the page can be seen, and at once when it can be again. */
+function useUse() {
+  const [asked, setAsked] = useState(0)
+  useEffect(() => {
+    let timer = 0
+    const ask = () => setAsked((times) => times + 1)
+    const seen = () => {
+      clearInterval(timer)
+      if (document.hidden) return
+      ask()
+      timer = window.setInterval(ask, 5000)
+    }
+    seen()
+    document.addEventListener('visibilitychange', seen)
+    return () => (clearInterval(timer), document.removeEventListener('visibilitychange', seen))
+  }, [])
+  return useRead<Use>(asked ? '/use' : '', asked)
+}
+
+/** The lines of the box, heaviest first. A name shows where this view has its project. Of the others only the total of their side shows: the names stay over there. */
+export function linesOfUse({ gpu, rows }: Use, projects: Project[], view: View) {
+  const named = rows.flatMap((row) => {
+    const project = projects.find((item) => item.id === row.projectId)
+    return project ? [{ ...row, project, here: viewsOf(project).includes(view) }] : []
+  })
+  const elsewhere = SIDES.flatMap((side) => {
+    const theirs = named.filter((row) => !row.here && row.project.space === side)
+    const sum = (kind: 'cpu' | 'gpu') => theirs.reduce((total, row) => total + (row[kind] ?? 0), 0)
+    return theirs.length ? [{ key: side, name: SPACE[side].name, to: '', cpu: sum('cpu'), gpu: gpu === null ? null : sum('gpu') }] : []
+  })
+  return [
+    ...named.filter((row) => row.here).map((row) => ({ key: `${row.kind}:${row.id}`, name: row.title, to: row.kind === 'chat' ? `#/projects/${row.projectId}/chat/${row.id}` : `#/tasks/${row.id}`, cpu: row.cpu, gpu: row.gpu })),
+    ...elsewhere,
+    ...rows.filter((row) => !row.kind).map((row) => ({ key: 'itself', name: row.title, to: '', cpu: row.cpu, gpu: row.gpu })),
+  ].sort((a, b) => b.cpu - a.cpu || (b.gpu ?? 0) - (a.gpu ?? 0))
+}
+
+/** How much of this computer's CPU and GPU Orkovo uses. Press to see what each task and chat uses. */
+function UseMeter() {
+  const { state, view } = useStore()
+  const { data, error } = useUse()
+  const [open, setOpen] = useState(false)
+  // A server from before this has no figures. The page can be newer than the server.
+  if (error || !data) return null
+  const { cpu, gpu, rows } = data
+  // Before the first figure there is a dash. Once the CPU has one, a GPU without one can't be read: it has no text.
+  const meters = ([['CPU', cpu], ['GPU', gpu]] as const).map(([name, used]) => ({ name, used, text: used !== null ? percent(used) : cpu === null ? '–' : '' }))
+  const spoken = meters.map(({ name, used, text }) => `${name} ${used !== null ? text : text ? 'no figure yet' : 'not available on this computer'}`).join(', ')
+  const lines = linesOfUse(data, state.projects, view)
+  const columns = gpu === null ? 'grid-cols-[minmax(0,1fr)_3.75rem]' : 'grid-cols-[minmax(0,1fr)_3.75rem_3.75rem]'
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label={`This computer: ${spoken}`} className="grid min-h-[46px] grid-cols-[1.75rem_minmax(1.5rem,1fr)_minmax(3.5rem,auto)] content-center items-center gap-x-2.5 rounded-md px-2 py-[5px] text-left text-[13px] leading-[18px] outline-none hover:bg-sidebar-accent focus-visible:ring-3 focus-visible:ring-ring/50">
+          {meters.map(({ name, used, text }) => (
+            <span key={name} className="contents">
+              <span>{name}</span>
+              {text ? (
+                <>
+                  <Meter label={name} used={whole(used ?? 0)} />
+                  <span className="text-right text-muted-foreground tabular-nums">{text}</span>
+                </>
+              ) : <span className="col-span-2 text-xs text-muted-foreground">Not available on this computer</span>}
+            </span>
+          ))}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent side="top" align="start" aria-label="What uses this computer" className="max-h-(--radix-popover-content-available-height) w-80 gap-2.5 overflow-y-auto p-4 text-[13px]">
+        {cpu !== null && (
+          <>
+            {!rows.some((row) => row.kind) && <p>No task uses this computer right now.</p>}
+            <div aria-hidden className={cn('grid gap-2 text-right text-xs font-medium text-muted-foreground', columns)}><span /><span>CPU</span>{gpu !== null && <span>GPU</span>}</div>
+            <ul className="flex flex-col gap-2">
+              {lines.map((line) => (
+                <li key={line.key} className={cn('grid gap-2', columns)}>
+                  <span className="wrap-anywhere">{line.to ? <a href={line.to} onClick={() => setOpen(false)} className="rounded outline-none hover:underline hover:underline-offset-3 focus-visible:ring-3 focus-visible:ring-ring/50">{line.name}</a> : line.name}</span>
+                  <span className="text-right tabular-nums"><span className="sr-only">CPU </span>{percent(line.cpu)}</span>
+                  {line.gpu !== null && <span className="text-right tabular-nums"><span className="sr-only">GPU </span>{percent(line.gpu)}</span>}
+                </li>
+              ))}
+            </ul>
+            {gpu === null && <p className="text-muted-foreground">GPU: Not available on this computer.</p>}
+          </>
+        )}
+        <p className="border-t pt-2.5 leading-5 text-muted-foreground">The AI thinks on its maker's servers. This is what builds, tests and browsers use on this computer. 100% is the whole computer.</p>
+      </PopoverContent>
+    </Popover>
   )
 }
 
