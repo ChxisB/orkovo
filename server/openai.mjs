@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process'
 import { writer } from './accounts.mjs'
 import { file } from './home.mjs'
 import { WINDOWS, behind, endAll, findProgram, openBrowser, remembered } from './run.mjs'
-import { effortsOf, nearest } from './store.mjs'
+import { effortsOf, isWhole, nearest, plainError } from './store.mjs'
 
 const program = () => process.env.ORKOVO_CODEX || findProgram('codex')
 // Codex keeps an account in one folder. '' is the one that it uses on this computer, and Orkovo never signs that one in or out.
@@ -48,13 +48,13 @@ function connect(account, { cwd, onNote, onRequest } = {}) {
     if (message.method) return onNote?.(message.method, message.params ?? {})
     const { resolve, reject } = waiting.get(message.id) ?? {}
     waiting.delete(message.id)
-    if (message.error) reject?.(new Error(String(message.error.message ?? 'Codex reported an error.').slice(0, 1000)))
+    if (message.error) reject?.(new Error(plainError('OpenAI', message.error.message ?? 'Codex reported an error.')))
     else resolve?.(message.result)
   })
   // Gives the reason why it ended.
   const closed = new Promise((resolve) => {
     child.on('error', (error) => resolve(Object.assign(new Error(error.code === 'ENOENT' ? 'Codex or the project folder could not be found on this computer.' : error.message), { code: error.code })))
-    child.on('close', (code) => resolve(new Error(errors.trim().split('\n').at(-1) || `Codex stopped before finishing (code ${code}).`)))
+    child.on('close', (code) => resolve(new Error(plainError('OpenAI', errors.trim().split('\n').at(-1) || `Codex stopped before finishing (code ${code}).`))))
   })
   closed.then((error) => {
     for (const { reject } of waiting.values()) reject(error)
@@ -221,11 +221,13 @@ export function runCodex({ account, cwd, prompt, resume, brief, model, effort, s
   let turn = ''
   let words = ''
   let final = ''
+  let answer // the last message, while nothing was done after it
   let stopped = false
   let near = effort
   let ended = () => {}
 
   const begin = (item) => {
+    answer = undefined
     if (open.has(item.id)) return
     open.set(item.id, item)
     for (const { id, name, input } of toolsOf(item, cwd)) chat.uses(id, name, input)
@@ -241,6 +243,7 @@ export function runCodex({ account, cwd, prompt, resume, brief, model, effort, s
       if (item.type === 'agentMessage') {
         words = ''
         final = item.text
+        answer = item
         if (!schema) chat.says(item.text)
       } else if (item.type === 'contextCompaction') chat.summedUp()
       else {
@@ -268,6 +271,7 @@ export function runCodex({ account, cwd, prompt, resume, brief, model, effort, s
   // Starts a turn, and waits until it has ended.
   async function take(text) {
     const over = new Promise((resolve) => (ended = resolve))
+    answer = undefined
     const started = await codex.ask('turn/start', { threadId: thread, input: input(text), sandboxPolicy, approvalPolicy, ...(model && { model }), ...(effort && { effort: near }), ...(schema && { outputSchema: strict(schema) }) })
     turn = started.turn.id
     const result = await Promise.race([over, codex.closed])
@@ -292,15 +296,19 @@ export function runCodex({ account, cwd, prompt, resume, brief, model, effort, s
       await Promise.all(steers.splice(0))
       if (result.status !== 'completed') break
     }
-    if (result.status === 'interrupted') return chat.stopped(), { sessionId: thread, denied }
-    if (result.status !== 'completed') throw Object.assign(new Error(String(result.error?.message ?? 'OpenAI reported an error.').slice(0, 1000)), { limit: result.error?.codexErrorInfo === 'usageLimitExceeded' })
-    if (!schema) return { sessionId: thread, denied }
+    if (result.status === 'interrupted' && !schema) return chat.stopped(), { sessionId: thread, denied }
     let output
     try {
-      output = withoutNulls(JSON.parse(final))
-    } catch {
-      throw new Error('OpenAI finished without a clear result. Try again.')
+      output = schema && withoutNulls(JSON.parse(final))
+    } catch {}
+    // A turn that ends badly can still have given its whole answer, with nothing after it.
+    const whole = answer && !missed.length && (schema ? isWhole(output, schema) : answer.phase === 'final_answer')
+    if (result.status !== 'completed' && !whole) {
+      if (result.status === 'interrupted') throw new Error('OpenAI was stopped before it gave its result. Try again.')
+      throw Object.assign(new Error(plainError('OpenAI', result.error?.message ?? 'OpenAI reported an error.')), { limit: result.error?.codexErrorInfo === 'usageLimitExceeded' })
     }
+    if (!schema) return { sessionId: thread, denied }
+    if (!output) throw new Error('OpenAI finished without a clear result. Try again.')
     chat.gives(output)
     return { sessionId: thread, output, denied }
   }

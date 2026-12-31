@@ -334,6 +334,33 @@ export const permissionsOf = (value) => (value === null || value === undefined |
 /** The number that a plan of this project asks for. The person types its name, so only what was saved under it counts. */
 export const planAgents = (project, group) => (group && Object.hasOwn(project.planAgents ?? {}, group) ? project.planAgents[group] : undefined)
 export const line = (value, length) => String(value ?? '').trim().slice(0, length)
+/** Whether an answer has all that its schema asks for. Then it counts, also when the run is flagged as an error. */
+export function isWhole(output, schema) {
+  const statuses = schema.properties?.status?.enum
+  return Boolean(output) && typeof output === 'object' && !Array.isArray(output)
+    && (schema.required ?? []).every((name) => output[name] !== undefined && output[name] !== null)
+    && (!statuses || statuses.includes(output.status))
+}
+// JSON, also when cut off, an HTML page, an object written as text, or a bare code.
+export const RAW = /[{[]\s*["{[]|<(!doctype|html|head|body)\b|\[object Object\]|^([a-z]+(_[a-z]+)+|\{\}|\[\])$/i
+function serviceMessage(text) {
+  // Only out of the error of a service, never out of an answer.
+  if (!text.includes('"error"') || /"summary"\s*:/.test(text)) return ''
+  try {
+    return String(JSON.parse(text.match(/"message"\s*:\s*("(?:[^"\\]|\\.)*")/)[1]))
+  } catch {
+    return '' // none, or it was cut off
+  }
+}
+/** An error as the person reads it: one plain line. What it was before goes to the log, unless it is only read again. */
+export function plainError(name, raw, log = true) {
+  const text = String(raw ?? '').trim()
+  let plain = (RAW.test(text) ? serviceMessage(text) : text).split('\n').map((part) => part.trim()).find(Boolean)
+  if (!plain || RAW.test(plain)) plain = `${name} stopped with an error. Try again.`
+  plain = plain.slice(0, 300)
+  if (log && plain !== text) console.error(new Date().toISOString(), `${name} reported:`, text.slice(0, 1000))
+  return plain
+}
 export const cleanTags = (tags) => [...new Set((Array.isArray(tags) ? tags : []).map((tag) => line(tag, 40)).filter(Boolean))].slice(0, 20)
 
 /** The other providers name their own models. The name becomes a command argument, so it can't start with a dash. */

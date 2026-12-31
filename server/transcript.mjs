@@ -7,6 +7,7 @@ import { stripVTControlCharacters } from 'node:util'
 import { describe } from './claude.mjs'
 import { FROM_PERSON, HOME } from './home.mjs'
 import { helperResult, helperState } from './patches.mjs'
+import { plainError } from './store.mjs'
 
 export const FILES = 'Files I added, read them:'
 export const STOPPED = 'Stopped'
@@ -273,7 +274,8 @@ function take(event, rows, steps, place) {
         if (id) steps.set(id, { asked: !plan, row })
       }
       if (block.type === 'text') {
-        if (event.isApiErrorMessage) note(block.text, { bad: true })
+        // Saved as it came, so it can be raw data. The lines that Orkovo saves for the other AIs name no model.
+        if (event.isApiErrorMessage) note(plainError(event.message.model ? 'Claude' : 'The AI', block.text, false), { bad: true })
         else if (event.message.model !== '<synthetic>') write(block.text)
       }
       if (block.type !== 'tool_use') continue
