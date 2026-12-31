@@ -204,6 +204,12 @@ export const sidesOf = (project) => (project.both ? SPACES : [project.space])
 export const payerOf = (project) => (project?.both && project.pays) || project?.space
 export const accountFor = (config, project, provider = 'claude') => accountOf(config, provider === 'claude' ? payerOf(project) : project?.space, provider)
 
+/** The tasks that came out of a task: those it added, and those asked for in the chat of one of its steps. */
+export const cameFrom = (task, chats = load('chats', {})) => [
+  ...(task.comments ?? []).flatMap((item) => item.tasks ?? []).map((one) => one.id),
+  ...task.runs.flatMap((run) => chats[run.chat ?? run.sessionId]?.handed ?? []).map((one) => one.task),
+]
+
 /** What Orkovo notes about a chat, by its id. */
 export const know = (id, more) => {
   const chats = load('chats', {})

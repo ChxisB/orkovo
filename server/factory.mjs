@@ -9,7 +9,7 @@ import { HOME, SPACES, accountEnv, claudeDir, holds } from './home.mjs'
 import { LOOK } from './claude.mjs'
 import { chatFile } from './accounts.mjs'
 import { WINDOWS, endAll, forTask, working } from './run.mjs'
-import { NAMES, RAW, SIDES, accountFor, accountOf, activeTasks, addLog, agentCount, factoryFor, getConfig, WORKS, getTask, know, line, listTasks, load, newId, payerOf, permissionsOf, plainError, planAgents, removeTask, save, savedChanges, saveChanges, saveTask, sidesOf, stepsFor } from './store.mjs'
+import { NAMES, RAW, SIDES, accountFor, accountOf, activeTasks, addLog, agentCount, cameFrom, factoryFor, getConfig, WORKS, getTask, know, line, listTasks, load, newId, payerOf, permissionsOf, plainError, planAgents, removeTask, save, savedChanges, saveChanges, saveTask, sidesOf, stepsFor } from './store.mjs'
 import { agentsIn, bringChat, bringMemory, git, hasChat, isRepo, passChat, repoRoot, sessionsFolder, skillsIn, userAgents } from './project.mjs'
 import { agentsOf } from './agents.mjs'
 import { changedFiles, snapshot } from './changes.mjs'
@@ -1794,6 +1794,10 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
 
     remove(taskId) {
       engine.stop(taskId)
+      // What came out of it stays a TODO of the chat that made it, so that is noted before the task is gone.
+      const task = getTask(taskId)
+      const left = task ? cameFrom(task) : []
+      if (left.length) save('removed', { ...load('removed', {}), [taskId]: left })
       removeTask(taskId)
       removeTodo(taskId)
       views.forget(taskId)
