@@ -130,6 +130,7 @@ export function AskToStart({ path }: { path: string }) {
   if (!task || busy === task.id || path.startsWith(`/tasks/${task.id}`)) return null
   const asks = projects.find((project) => project.id === task.projectId)!.space
   const answer = async (act: () => Promise<unknown>) => { setBusy(task.id); await act(); setBusy('') }
+  const notNow = () => answer(() => send('POST', `/tasks/${task.id}/later`, {}))
   return (
     <section aria-label="Can I start this task?" className="fixed right-4 bottom-4 z-40 flex w-[352px] flex-col gap-3 rounded-2xl border bg-popover p-4 text-popover-foreground shadow-lg">
       <div className="flex items-start gap-3">
@@ -138,11 +139,12 @@ export function AskToStart({ path }: { path: string }) {
           <a href={`#/tasks/${task.id}`} onClick={peek(task.id)} className="mt-1 line-clamp-3 text-[15px] leading-[1.4] font-medium wrap-anywhere hover:underline">{task.title}</a>
           <p className="mt-0.5 text-[13px] text-muted-foreground">{projectName(task.projectId)}</p>
         </div>
+        <Button variant="ghost" size="icon-sm" aria-label="Close" title="Close, and ask again in an hour or so" className="-mt-1 -mr-2 rounded-[9px] text-muted-foreground" onClick={notNow}><XIcon /></Button>
       </div>
       <TaskTags task={task} />
       <div className="flex flex-wrap gap-1.5">
         <Button size="sm" onClick={() => answer(() => send('POST', `/tasks/${task.id}/start`, {}))}><PlayIcon />Start</Button>
-        <Button size="sm" variant="outline" title="Ask again in an hour or so" onClick={() => answer(() => send('POST', `/tasks/${task.id}/later`, {}))}>Not now</Button>
+        <Button size="sm" variant="outline" title="Ask again in an hour or so" onClick={notNow}>Not now</Button>
         <Button size="sm" variant="ghost" onClick={() => answer(() => dismiss(task))}>No longer needed</Button>
       </div>
       <a href={`${SPACE[asks].settings}/factory`} className="text-xs text-muted-foreground underline-offset-4 hover:underline">Stop asking me this</a>
