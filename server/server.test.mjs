@@ -33,6 +33,55 @@ if (process.argv[2] === 'auth') {
   console.log(JSON.stringify({ loggedIn, authMethod: loggedIn ? 'claude.ai' : 'none', ...(loggedIn && { subscriptionType: 'max', email: require('node:path').basename(process.env.CLAUDE_CONFIG_DIR) + '@example.com' }) }))
   process.exit(loggedIn || process.argv[3] === 'logout' ? 0 : 1)
 }
+// In a real terminal there is no -p. It writes down what it was given, keeps its state as Claude Code does, and reads words.
+if (process.argv.includes('--resume') && !process.argv.includes('-p')) {
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions')
+  const target = path.join(dir, process.pid + '.json')
+  let sessionId = process.argv[process.argv.indexOf('--resume') + 1]
+  const state = (status) => (fs.mkdirSync(dir, { recursive: true }), fs.writeFileSync(target, JSON.stringify({ pid: process.pid, sessionId, cwd: process.cwd(), entrypoint: 'cli', status })))
+  // While it starts, Claude Code may name another chat for a moment.
+  const own = sessionId
+  sessionId = process.env.FAKE_FIRST_NAME || own
+  state('idle')
+  fs.writeFileSync(path.join(__dirname, 'terminal.json'), JSON.stringify({ pid: process.pid, args: process.argv.slice(2), cwd: process.cwd(), config: process.env.CLAUDE_CONFIG_DIR, key: process.env.ANTHROPIC_API_KEY ?? '', child: process.env.ORKOVO_CHILD }))
+  process.on('exit', () => fs.rmSync(target, { force: true }))
+  process.on('SIGHUP', () => process.exit(129))
+  let typed = ''
+  process.stdin.setRawMode(true)
+  process.stdin.setEncoding('utf8')
+  process.stdin.on('data', (data) => {
+    typed += data
+    if (typed === '\\x1b') {
+      typed = ''
+      state('idle')
+      return process.stdout.write('stopped\\r\\n')
+    }
+    if (!typed.endsWith('\\r')) return
+    if (typed.length > 1000) {
+      fs.writeFileSync(path.join(__dirname, 'typed.txt'), typed)
+      typed = ''
+      return process.stdout.write('did_long\\r\\n')
+    }
+    const [word, next] = typed.trim().split(' ')
+    typed = ''
+    // Reads nothing for a while, as a program that is paused or too busy.
+    if (word === 'deaf') {
+      process.stdin.pause()
+      setTimeout(() => process.stdin.resume(), 2000)
+    }
+    if (next) sessionId = next
+    state(word === 'clear' ? 'idle' : word)
+    process.stdout.write('did_' + word + '\\r\\n')
+  })
+  setTimeout(() => {
+    sessionId = own
+    state('idle')
+    process.stdout.write('ready_é✓\\r\\n')
+  }, process.env.FAKE_FIRST_NAME ? 200 : 0)
+  return
+}
 const lines = require('node:readline').createInterface({ input: process.stdin })
 const say = (value) => console.log(JSON.stringify(value))
 let prompt
@@ -3058,7 +3107,7 @@ test('files that were added to a task go with the tasks it adds', async () => {
   assert.equal(details.split(FILES).length, 2, 'one list, at the end')
 })
 
-function setupChats({ changed, limits, ...options } = {}) {
+function setupChats({ changed, limits, terminal, ...options } = {}) {
   fs.rmSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true, force: true })
   const { engine } = setup({}, options)
   const calls = []
@@ -3067,6 +3116,7 @@ function setupChats({ changed, limits, ...options } = {}) {
     notify() {},
     changed,
     limits,
+    terminal,
     runAI(given) {
       const call = { ...given, said: [], open: true }
       // As the real one does: each message comes as a whole, and in Normal mode then what it answered.
@@ -3077,7 +3127,7 @@ function setupChats({ changed, limits, ...options } = {}) {
         call.fail = async (message) => (reject(new Error(message)), await settled())
       })
       calls.push(call)
-      return { done, stop() {}, interrupt: () => (call.interrupted = true), say: (text) => call.open && Boolean(call.said.push(text)) }
+      return { done, stop: () => (call.stopped = true), interrupt: () => (call.interrupted = true), say: (text) => call.open && Boolean(call.said.push(text)) }
     },
   })
   return { chats, calls, dir: store.getConfig().projects[0].path, look: (id) => chats.page({ open: id, from: null, have: null }).chat }
@@ -7449,6 +7499,297 @@ test('use: the menu names only what this view has, and gives the rest as one tot
   assert.deepEqual(lines('both'), [['Work', '', 8, 1], ['Personal', '', 6, 5], ['Name of d', '#/tasks/d', 5, 4], ['Orkovo itself', '', 1, 0]])
   // Without a figure for the graphics card, a total of a side has none either.
   assert.equal(lines('work', null)[1][3], null)
+})
+
+// ---- a chat as a real terminal ----------------------------------------------
+
+// What the last pretend terminal was given. Nothing while it has not written it all.
+const startedIn = () => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(HOME, 'terminal.json'), 'utf8'))
+  } catch {
+    return { args: [] }
+  }
+}
+// Chats with one saved chat, `id`, and what a page sees of its terminal.
+function terminalChats(t, { terminal, ...options } = {}) {
+  fs.rmSync(path.join(HOME, 'accounts'), { recursive: true, force: true })
+  const set = setupChats({ ...options, terminal: { every: 20, ...terminal } })
+  t.after(() => set.chats.stopAll())
+  const id = randomUUID() // one of its own, so nothing that was noted of another chat counts
+  const save = (chat) => saveChat(set.dir, chat, [me('Hello'), claude('Hi.', 1)])
+  save(id)
+  const watch = (chat = id) => {
+    const seen = { text: '', moved: '', ended: false }
+    seen.leave = set.chats.watchTerminal(chat, { data: (data) => (seen.text += data), moved: (next) => (seen.moved = next), end: () => (seen.ended = true) })
+    return seen
+  }
+  const open = async (chat = id) => {
+    assert.deepEqual(await set.chats.openTerminal(chat, 90, 30), { id: chat, running: true })
+    const seen = watch(chat)
+    await until(() => seen.text.includes('ready'))
+    return seen
+  }
+  // Types a word into the terminal, and waits until it was read.
+  const type = async (seen, words, chat = id) => {
+    seen.text = ''
+    set.chats.typeInTerminal(chat, `${words}\r`)
+    await until(() => seen.text.includes(`did_${words.split(' ')[0]}`))
+  }
+  return { ...set, id, save, watch, open, type }
+}
+
+test('a chat opens as a real terminal, with the account, the mode and the closed folders of its project', async (t) => {
+  const other = folder()
+  const { chats, dir, id, look, open, watch } = terminalChats(t, { more: [{ id: 'mine', name: 'Mine', space: 'personal', path: other, tags: [], links: {}, overrides: {} }] })
+  const config = store.getConfig()
+  config.computer.claude = 'personal' // so Work has an account folder of its own
+  store.saveConfig(config)
+  const key = process.env.ANTHROPIC_API_KEY
+  t.after(() => (key === undefined ? delete process.env.ANTHROPIC_API_KEY : (process.env.ANTHROPIC_API_KEY = key)))
+  process.env.ANTHROPIC_API_KEY = 'paid'
+
+  assert.deepEqual(look(id).terminal, { running: false })
+  assert.equal(chats.watchTerminal(id, {}), undefined)
+  // Two at the same moment start one terminal.
+  const [first, second] = await Promise.all([chats.openTerminal(id, 90, 30), chats.openTerminal(id, 90, 30)])
+  assert.deepEqual([first, second], [{ id, running: true }, { id, running: true }])
+  const seen = watch()
+  await until(() => seen.text.includes('ready'))
+
+  const given = startedIn()
+  const after = (name) => given.args[given.args.indexOf(name) + 1]
+  assert.deepEqual([after('--resume'), after('--permission-mode'), after('--allowedTools'), given.args.includes('-p')], [id, 'auto', LOOKS.join(), false])
+  assert.deepEqual([given.cwd, given.config, given.key, given.child], [dir, path.join(HOME, 'accounts', 'work'), '', '1'])
+  assert.ok(fs.existsSync(path.join(given.config, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`)), 'the chat came along')
+  assert.ok(fs.existsSync(after('--append-system-prompt-file')))
+  const settings = after('--settings')
+  const { deny } = JSON.parse(settings.startsWith('{') ? settings : fs.readFileSync(settings, 'utf8')).permissions
+  assert.ok(deny.includes(`Read(/${rulePath(other)}/**)`), 'the other side is closed')
+  assert.deepEqual([look(id).terminal, look(id).where, look(id).state], [{ running: true }, 'Orkovo', 'done'])
+
+  // Opening again joins the one that runs, and a page that comes later sees what it wrote.
+  await open()
+  assert.equal(startedIn().pid, given.pid)
+  assert.ok(watch().text.includes('ready'))
+  chats.stopAll()
+  await until(() => seen.ended && gone(given.pid))
+  assert.deepEqual(look(id).terminal, { running: false })
+})
+
+test('a terminal that is free ends for a message from Chat, and one that works or asks refuses it', async (t) => {
+  const { chats, calls, id, look, open, type } = terminalChats(t)
+  chats.setPermissions(id, 'manual')
+  const seen = await open()
+  assert.equal(startedIn().args[startedIn().args.indexOf('--permission-mode') + 1], 'manual')
+  assert.equal(chats.busy(), 0)
+  for (const [status, state] of [['busy', 'work'], ['waiting', 'ask']]) {
+    await type(seen, status)
+    assert.deepEqual([look(id).state, chats.busy(), chats.busyIn('p')], [state, 1, 1])
+    await assert.rejects(chats.leaveTerminal(id), /^Error: Claude is working in the terminal\. Write there, or wait until it is done\.$/)
+    assert.throws(() => chats.send(id, { text: 'Go on' }), /working in the terminal/)
+  }
+  chats.endWaiting()
+  assert.equal(seen.ended, false, 'one that works is left alone')
+  chats.stop(id)
+  await until(() => seen.text.includes('stopped') && look(id).state === 'done')
+
+  await chats.leaveTerminal(id)
+  assert.equal(seen.ended, true)
+  chats.send(id, { text: 'Go on' })
+  assert.equal(calls[0].resume, id)
+  assert.match(look(id).terminal.reason, /Claude is answering in Chat/)
+  assert.deepEqual(await chats.openTerminal(id, 90, 30), { id, running: false, waiting: true })
+  await calls[0].end()
+  const next = await open()
+  chats.endWaiting()
+  await until(() => next.ended)
+})
+
+test('a Claude that waits for a next message ends before the terminal starts', async (t) => {
+  const { chats, calls, id, save } = terminalChats(t)
+  const chat = chats.start({ project: 'p', text: 'Hi', mode: 'normal' }).id
+  save(chat)
+  calls[0].onTurn('Hello.')
+  const opening = chats.openTerminal(chat, 90, 30)
+  await until(() => calls[0].stopped)
+  assert.equal(chats.watchTerminal(chat, {}), undefined, 'not before it has really ended')
+  await calls[0].end()
+  assert.deepEqual(await opening, { id: chat, running: true })
+  await until(() => startedIn().args.includes(chat))
+  assert.equal(startedIn().args[startedIn().args.indexOf('--permission-mode') + 1], 'manual', 'a person is there to ask')
+  chats.stopIn('p')
+  await until(() => !chats.watchTerminal(chat, { data() {}, end() {} }))
+})
+
+test('a terminal that nobody watches ends once it is free', async (t) => {
+  const { chats, id, look, open, type } = terminalChats(t, { terminal: { stays: 300 } })
+  const seen = await open()
+  await type(seen, 'busy')
+  seen.leave()
+  await new Promise((resolve) => setTimeout(resolve, 600))
+  assert.equal(look(id).terminal.running, true, 'it works')
+  chats.typeInTerminal(id, 'idle\r')
+  await until(() => !look(id).terminal.running)
+  assert.throws(() => chats.typeInTerminal(id, 'x'), /That terminal has ended/)
+  assert.throws(() => chats.sizeTerminal(id, 80, 24), /That terminal has ended/)
+})
+
+// Windows queues the keys by itself.
+test('a program that does not read its keys holds nothing up, and gets them all once it reads', { skip: process.platform === 'win32' }, async (t) => {
+  const { chats, id, open, type } = terminalChats(t)
+  const seen = await open()
+  await type(seen, 'deaf')
+  const paste = 'é✓x'.repeat(30_000)
+  const from = Date.now()
+  chats.typeInTerminal(id, paste)
+  chats.typeInTerminal(id, 'end\r')
+  assert.ok(Date.now() - from < 1000, 'it did not wait for the program')
+  await until(() => seen.text.includes('did_long'))
+  assert.equal(fs.readFileSync(path.join(HOME, 'typed.txt'), 'utf8'), `${paste}end\r`)
+
+  // What waits has a limit, and the terminal can still be ended.
+  await type(seen, 'deaf')
+  assert.throws(() => {
+    for (let sent = 0; sent < 100; sent++) chats.typeInTerminal(id, 'x'.repeat(100_000))
+  }, /not taking what you type/)
+  chats.stopAll()
+  await until(() => seen.ended)
+})
+
+test('after /clear the terminal belongs to the new chat, and it ends where another has that chat', async (t) => {
+  const { chats, id, look, save, open, type } = terminalChats(t)
+  const [next, taken] = [randomUUID(), randomUUID()]
+  save(taken)
+  const seen = await open()
+  await type(seen, `clear ${next}`)
+  await until(() => seen.moved === next)
+  assert.deepEqual([look(next).terminal, look(next).projectId, look(id).terminal], [{ running: true }, 'p', { running: false }])
+
+  const other = await open(taken)
+  seen.text = ''
+  chats.typeInTerminal(next, `clear ${taken}\r`)
+  await until(() => seen.ended)
+  assert.equal(other.ended, false)
+})
+
+test('a chat that Claude Code names while it starts is not taken for a /clear', async (t) => {
+  const { chats, id, look, open } = terminalChats(t)
+  process.env.FAKE_FIRST_NAME = randomUUID()
+  t.after(() => delete process.env.FAKE_FIRST_NAME)
+  const seen = await open()
+  assert.deepEqual([seen.moved, look(id).terminal], ['', { running: true }])
+  chats.stopAll()
+  await until(() => seen.ended)
+})
+
+// Windows has no such pause.
+test('Ctrl+Z does not reach the terminal, as nothing there could wake Claude Code', { skip: process.platform === 'win32' }, async (t) => {
+  const { chats, id, open } = terminalChats(t)
+  const seen = await open()
+  chats.typeInTerminal(id, '\x1a')
+  chats.typeInTerminal(id, 'bu\x1asy\r')
+  await until(() => seen.text.includes('did_busy\r'))
+})
+
+test('no terminal for a task step, an OpenAI chat or a chat open elsewhere', async (t) => {
+  const { chats, calls, id, look, save } = terminalChats(t)
+  const openai = chats.start({ project: 'p', provider: 'openai', text: 'Hi' }).id
+  await calls[0].end()
+  const stepped = randomUUID()
+  save(stepped)
+  store.saveTask({ id: 'stepped', projectId: 'p', kind: 'task', title: 'Stepped', status: 'done', createdAt: minute(0), updatedAt: minute(0), steps: [], runs: [{ id: 'r1', step: 'build', title: 'Build', status: 'done', sessionId: stepped }] })
+  for (const chat of [openai, stepped]) {
+    assert.equal(look(chat).terminal, undefined)
+    await assert.rejects(chats.openTerminal(chat, 90, 30), /This chat can not be shown as a terminal/)
+  }
+  openChat(id, 'idle')
+  t.after(() => openChat())
+  assert.deepEqual(look(id).terminal, { running: false, reason: 'This chat is open in VS Code. Close it there first.' })
+  await assert.rejects(chats.openTerminal(id, 90, 30), /open in VS Code/)
+})
+
+test('without the terminal package the chat says so, and everything else works', async (t) => {
+  const { chats, calls, id, look } = terminalChats(t, { terminal: { load: () => import('no-such-package') } })
+  t.mock.method(console, 'error', () => {})
+  await assert.rejects(chats.openTerminal(id, 90, 30), { message: "This computer can't show a terminal." })
+  assert.deepEqual(look(id).terminal, { running: false, reason: "This computer can't show a terminal." })
+  await chats.leaveTerminal(id)
+  chats.send(id, { text: 'Go on' })
+  assert.equal(calls.length, 1)
+  await calls[0].end()
+})
+
+test('the terminal addresses are only for the signed-in page, and the terminal ends with the server', async () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(HOME, 'terminal-')))
+  const [claudeHome, shop] = ['claude', 'shop'].map((name) => path.join(home, name))
+  fs.mkdirSync(shop)
+  const [id, other] = [randomUUID(), randomUUID()]
+  const saved = path.join(claudeHome, 'projects', shop.replace(/[^a-zA-Z0-9]/g, '-'))
+  fs.mkdirSync(saved, { recursive: true })
+  for (const chat of [id, other]) fs.writeFileSync(path.join(saved, `${chat}.jsonl`), `${JSON.stringify({ cwd: shop, ...me('Hello') })}\n`)
+  const env = { ...process.env, ORKOVO_HOME: home, ORKOVO_PORT: '47924', ORKOVO_NO_SCAN: '1', CLAUDE_CONFIG_DIR: claudeHome }
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, 'index.mjs')], { env, stdio: 'ignore' })
+  const page = new AbortController()
+  try {
+    await answering(47924)
+    const { key } = JSON.parse(fs.readFileSync(path.join(home, 'server.json')))
+    const Cookie = `orkovo_47924=${key}`
+    const ask = (where, body, headers = { Cookie }) => fetch(`http://127.0.0.1:47924/api/${where}`, { method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body), signal: page.signal })
+    const call = async (where, body) => (await ask(where, body)).json()
+    await call('projects', { path: shop, space: 'work' })
+    const size = { cols: 80, rows: 24 }
+    assert.deepEqual(await call(`chats/${id}/terminal`, size), { id, running: true })
+
+    for (const [where, body] of [['', undefined], ['', size], ['/keys', { keys: 'busy\r' }], ['/size', size]])
+      for (const [headers, status] of [[{}, 401], [{ Cookie, Origin: 'http://evil.example' }, 403], [{ Cookie, 'Sec-Fetch-Site': 'cross-site' }, 403], [{ Cookie, 'Sec-Fetch-Site': 'same-site' }, 403]])
+        assert.equal((await ask(`chats/${id}/terminal${where}`, body, headers)).status, status, `${where} ${JSON.stringify(headers)}`)
+
+    for (const wrong of [{}, { cols: '80', rows: 24 }, { cols: 80.5, rows: 24 }]) {
+      assert.equal((await call(`chats/${id}/terminal`, wrong)).error, 'That is not a size of a terminal.')
+      assert.equal((await call(`chats/${id}/terminal/size`, wrong)).error, 'That is not a size of a terminal.')
+    }
+    for (const keys of [undefined, '', 7, ['ls'], 'x'.repeat(100_001)])
+      assert.equal((await call(`chats/${id}/terminal/keys`, { keys })).error, 'That can not be typed into a terminal.')
+    assert.equal((await ask(`chats/${id}/terminal/size`, { cols: 1e9, rows: -1 })).status, 200, 'kept within what a screen can be')
+
+    const stream = await ask(`chats/${id}/terminal`)
+    assert.equal(stream.headers.get('content-type'), 'text/event-stream')
+    let heard = ''
+    const listening = (async () => {
+      for await (const chunk of stream.body) heard += Buffer.from(chunk)
+    })()
+    listening.catch(() => {}) // when the test fails, the page stops listening
+    // What the terminal wrote, put together as a page does it.
+    const shown = () => heard.split('\n\n').filter((event) => event.startsWith('data: ')).map((event) => JSON.parse(event.slice(6))).join('')
+    await until(() => shown().includes('ready_é✓'))
+    // Windows draws the screen anew in its own way.
+    if (process.platform !== 'win32') assert.match(shown(), /ready_é✓\r*\n/, 'line breaks and special signs stay whole')
+    const busy = async () => (await (await fetch('http://127.0.0.1:47924/ping')).json()).busy
+    await call(`chats/${id}/terminal/keys`, { keys: 'busy\r' })
+    await until(() => shown().includes('did_busy'))
+    assert.equal(await busy(), 1)
+    assert.match((await call(`chats/${id}/send`, { text: 'Go on' })).error, /Claude is working in the terminal/)
+    await call(`chats/${id}/terminal/keys`, { keys: 'idle\r' })
+    await until(() => shown().includes('did_idle'))
+    assert.deepEqual(await call(`chats/${id}/send`, { text: 'Go on' }), { id })
+    await listening
+    assert.ok(heard.endsWith('event: end\ndata: true\n\n'), heard.slice(-200))
+    assert.deepEqual(await call(`chats/${id}/terminal`, size), { id, running: false, waiting: true })
+    assert.equal(await (await ask(`chats/${id}/terminal`)).text(), 'event: end\ndata: true\n\n', 'there is none to show')
+
+    await call(`chats/${other}/terminal`, size)
+    await until(() => startedIn().args.includes(other))
+    const { pid } = startedIn()
+    child.kill()
+    await until(() => gone(child.pid))
+    // Windows ends the server without asking, and closes its terminals by itself in its own time.
+    if (process.platform !== 'win32') await until(() => gone(pid))
+  } finally {
+    page.abort()
+    child.kill()
+    await until(() => gone(child.pid))
+  }
 })
 
 // ---- the Git panel of a chat ----------------------------------------------

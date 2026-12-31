@@ -164,6 +164,7 @@ export type OpenChat = Chat & {
   waiting: { text: string; files?: string[]; documents?: ChatFile[]; pictures?: ChatPicture[]; lost?: boolean }[]; problem: string
   /** The TODOs made from this chat. What they ask is asked here too. */ todos: string[]
   /** A website that the person opened here. */ live?: Live
+  /** Missing when this chat can never be a terminal. `reason` says why it can't be opened now. */ terminal?: { running: boolean; reason?: string }
 }
 
 /** An MCP server that the work used, or that the person set up. `status` is what Claude Code said, such as `connected` or `failed`, or `used` when only calls of its tools are known. */

@@ -35,6 +35,9 @@ jobs:
           node-version: 24
       - run: npm ci && npm run build && npm run lint
         working-directory: web
+      # No scripts: the terminal package comes with its files for each system ready made.
+      - run: npm ci --ignore-scripts
+        working-directory: server
       - run: node --test --test-timeout=60000 server/server.test.mjs
 
   version:
@@ -85,6 +88,13 @@ jobs:
           node-version: 24
       - run: npm ci
         working-directory: web
+      # The app takes the server folder with it, so what the server needs must be there.
+      - run: npm ci --ignore-scripts
+        working-directory: server
+      # The macOS app is for both chips, and npm only brings the files for the one it runs on.
+      - if: matrix.system == 'macOS'
+        run: npm i --no-save --force --ignore-scripts @lydell/node-pty-darwin-x64@1.1.0 @lydell/node-pty-darwin-arm64@1.1.0
+        working-directory: server
       - if: matrix.rust
         run: rustup target add ${{ matrix.rust }}
       - run: npx --yes @tauri-apps/cli@2.13.1 build ${{ matrix.args }} -- --locked

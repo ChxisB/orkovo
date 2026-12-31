@@ -967,6 +967,15 @@ the same way. Links in a chat open on top of it too, with Back and Next. When a
 site does not let other pages show it, you see a simple copy, or a button that
 opens it in your browser.
 
+A chat with Claude has a **Chat | Terminal** switch at the top. **Terminal**
+shows the same conversation as the real Claude Code, and **Ctrl+`** switches
+too, also from inside it. While Claude works or asks something there, **Chat**
+shows the progress, and you write in the terminal or wait until it is done. You
+stop it with **Esc**. A terminal that is not working closes when you send from
+Chat, or after five minutes that nobody looks at it. When the chat is open in VS
+Code or another terminal, the switch is off and says why. Chats with OpenAI or
+Google, and those of a task step, have no switch.
+
 <details>
 <summary><b>Questions and old chats</b></summary>
 
@@ -1181,8 +1190,8 @@ flowchart LR
 
 ## Change the code
 
-The server is plain Node without packages. The web app is React, Tailwind and
-shadcn/ui. The desktop app is Rust with Tauri.
+The server is plain Node with one package, for the terminal. The web app is React,
+Tailwind and shadcn/ui. The desktop app is Rust with Tauri.
 
 To try it from the code, in your browser:
 
@@ -1191,12 +1200,14 @@ git clone https://github.com/ChxisB/orkovo.git
 cd orkovo/web
 npm ci
 npm run build                     # builds the web app into server/dist
-node ../server/start.mjs --open
+cd ../server
+npm ci --ignore-scripts           # the terminal package
+node start.mjs --open
 ```
 
 To build the desktop app, install
 [what Tauri needs](https://v2.tauri.app/start/prerequisites/), run `npm ci` in
-`web/`, and then:
+`web/` and `npm ci --ignore-scripts` in `server/`, and then:
 
 ```bash
 cd app

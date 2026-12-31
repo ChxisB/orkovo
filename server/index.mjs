@@ -109,6 +109,16 @@ const spaceNamed = (id) => {
   if (!SPACES.includes(id)) throw new Error('Choose Work or Personal.')
   return id
 }
+// Columns and rows, kept within what a screen can be.
+function terminalSize({ cols, rows }) {
+  if (!Number.isInteger(cols) || !Number.isInteger(rows)) throw new Error('That is not a size of a terminal.')
+  return [Math.min(Math.max(cols, 20), 500), Math.min(Math.max(rows, 5), 200)]
+}
+// What was typed or pasted. A long paste still fits.
+function terminalKeys({ keys }) {
+  if (typeof keys !== 'string' || !keys || keys.length > 100_000) throw new Error('That can not be typed into a terminal.')
+  return keys
+}
 const providerNamed = (id = 'claude') => {
   if (!PROVIDERS.includes(id)) throw new Error('Choose Claude, OpenAI or Google.')
   return id
@@ -563,9 +573,17 @@ const routes = {
   'GET /api/chats/:id/earlier': ({ id, query }) => chats.earlier(id, Number(query.get('before'))),
   'GET /api/chats/:id/pictures': ({ id }) => chats.pictures(id),
   'PATCH /api/chats/:id': ({ id, body }) => chats.setPermissions(id, body.permissions),
-  'POST /api/chats/:id/send': async ({ id, body }) => (await keepApart(), chats.send(id, body)),
+  'POST /api/chats/:id/send': async ({ id, body }) => (await keepApart(), await chats.leaveTerminal(id), chats.send(id, body)),
   'POST /api/chats/:id/stop': ({ id }) => chats.stop(id),
   'POST /api/chats/:id/live': ({ id, body }) => chats.live(id, body),
+  // The chat as a real terminal. GET of the first address is its output, as it comes (streamTerminal).
+  'POST /api/chats/:id/terminal': async ({ id, body }) => {
+    const size = terminalSize(body)
+    await keepApart()
+    return chats.openTerminal(id, ...size)
+  },
+  'POST /api/chats/:id/terminal/keys': ({ id, body }) => chats.typeInTerminal(id, terminalKeys(body)),
+  'POST /api/chats/:id/terminal/size': ({ id, body }) => chats.sizeTerminal(id, ...terminalSize(body)),
   'POST /api/chats/:id/factory': async ({ id, body }) => (await keepApart(), chats.toFactory(id, body)),
   'POST /api/chats/:id/forget': ({ id }) => chats.forget(id),
   'POST /api/link': ({ body }) => openLink(body.url, port),
@@ -624,6 +642,16 @@ const send = (response, status, body, headers = {}) => {
 const json = (response, status, value) => send(response, status, JSON.stringify(value ?? {}), { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
 const same = (given) => given?.length === key.length && timingSafeEqual(Buffer.from(given), Buffer.from(key))
 
+// A terminal as it goes on: its recent output, then each new piece. As JSON, so line breaks and control signs stay whole.
+function streamTerminal(response, id) {
+  response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
+  const say = (value, event) => response.write(`${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(value)}\n\n`)
+  const end = () => (say(true, 'end'), response.end())
+  const leave = chats.watchTerminal(id, { data: say, moved: (next) => say(next, 'chat'), end })
+  if (!leave) return end()
+  response.on('close', leave)
+}
+
 // Files come in as base64, so reading them needs more room than anything else.
 const READS_FILES = /^\/api\/(preview|standards\/read|designs\/read|agents(\/[\w-]+)?|chats(\/[\w-]+\/(send|factory))?|tasks(\/[\w-]+\/comment)?)$/
 async function readBody(request, most) {
@@ -669,6 +697,8 @@ const server = http.createServer(async (request, response) => {
   if (/^\/(api|live)\//.test(url.pathname) && ((site && site !== 'same-origin') || (origin && origin !== url.origin))) return send(response, 403, 'Forbidden')
 
   try {
+    const shown = request.method === 'GET' && url.pathname.match(/^\/api\/chats\/([\w-]+)\/terminal$/)?.[1]
+    if (shown) return streamTerminal(response, shown)
     if (url.pathname === '/api/events') {
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
       response.write('data: hello\n\n')

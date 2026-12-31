@@ -6,14 +6,15 @@ import { randomUUID } from 'node:crypto'
 import { HOME, WAITING, accountEnv, claudeAccounts, claudeDir, file, holds } from './home.mjs'
 import { joinsChats } from './hooks.mjs'
 import { listArtifacts } from './artifacts.mjs'
-import { LOOK } from './claude.mjs'
+import { LOOK, inTerminal } from './claude.mjs'
+import { NO_TERMINAL, createTerminals } from './terminal.mjs'
 import { numbersOf, partsOf } from './activity.mjs'
 import { gitDo, gitState } from './git.mjs'
 import { CHOICE, REPLY, fences, forOthers, providerOf, relatedTo, shareAfter, shareBefore } from './factory.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
 import { CHATS, chatFile } from './accounts.mjs'
 import { alwaysOf, permissionOf } from './asks.mjs'
-import { working } from './run.mjs'
+import { workers, working } from './run.mjs'
 import { notesFolder } from './machine.mjs'
 import { bringChat, sessionsFolder } from './project.mjs'
 import { COMMENTS, TASK_STEP, askedTasks, chatNotes } from './prompts.mjs'
@@ -29,9 +30,10 @@ const STATES = { busy: 'work', shell: 'work', idle: 'open', waiting: 'ask' }
 const OWN_SERVERS = ['user', 'local', 'project']
 // What a chat in Normal mode runs with, so that an answer comes at once. It can read the project, and change nothing.
 const QUICK = { claude: { model: 'sonnet', effort: 'low', tools: LOOK.join(), quick: true }, openai: { effort: 'low' }, google: { effort: 'low' } }
-// How long Claude stays for the next message of such a chat.
+// How long Claude stays for the next message of such a chat, and how long a free terminal that nobody watches.
 // shortcut: every chat keeps its own Claude that long, cap how many when memory runs short
 const STAYS = 5 * 60_000
+const IN_TERMINAL = 'Claude is working in the terminal. Write there, or wait until it is done.'
 
 const names = (dir) => {
   try {
@@ -218,7 +220,7 @@ function withTasks(item, normal, handed) {
   ]
 }
 
-export function createChats({ runAI, factory, notify, changed = () => {}, limits = () => [] }) {
+export function createChats({ runAI, factory, notify, changed = () => {}, limits = () => [], terminal }) {
   const here = new Map() // chat id -> a chat that Orkovo ran since it started: { running, project, cwd, title, text, question, … }
   const sent = new Map() // chat id -> messages that are not in the saved chat yet
   // Messages that were still waiting when Orkovo closed.
@@ -231,6 +233,9 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
 
   const saved = new Map() // chat id -> its file, for the pictures in it
   const ours = new Set() // the process ids of the chats that run here
+  // The chats that are shown as real terminals. `terminal` changes how these behave, for a test.
+  const terminals = createTerminals({ stays: STAYS, ...terminal, look })
+  const opening = new Map() // chat id -> a terminal that is being started, so there are never two
 
   // ---- which chats there are --------------------------------------------------
   // The chats that are those of a step of a task, each with its task and run.
@@ -244,7 +249,8 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
   function all() {
     const config = getConfig()
     const { projects } = config
-    const open = openElsewhere(ours)
+    const inTerminals = terminals.list()
+    const open = openElsewhere(new Set([...ours, ...inTerminals.map((term) => term.pid)]))
     const mine = load('chats', {})
     const runs = stepChats()
     const chats = new Map()
@@ -256,6 +262,7 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       if (stat && before > written) return
       const { task, run } = runs.get(id) ?? {}
       const own = here.get(id)
+      const term = terminals.get(id)
       const away = own?.running ? null : open.get(id)
       const busy = run && ['running', 'waiting'].includes(run.status)
       const provider = own?.provider ?? (task ? providerOf(task, run.step) : mine[id]?.provider ?? 'claude')
@@ -265,14 +272,14 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       // time of what it was copied from, so with two of those, what was noted then counts.
       const wrote = provider === 'claude' && stat && before !== written && sidesOf(project).find((one) => accountOf(config, one) === account)
       const side = project.both && ((own?.running && own.side) || wrote || mine[id]?.side || (provider === 'claude' ? payerOf(project) : project.space))
-      const title = task ? [task.title, run.title].filter((part, at, both) => part && both.indexOf(part) === at).join(': ') : seen?.title || mine[id]?.title || seen?.first
+      const title = task ? [task.title, run.title].filter((part, at, both) => part && both.indexOf(part) === at).join(': ') : seen?.title || mine[id]?.title || seen?.first || (term && 'New chat')
       if (!title || (!task && title.startsWith(TASK_STEP.slice(0, 40)))) return // empty, or a step of a task that was removed
       if (target) saved.set(id, target)
       chats.set(id, {
         id, title, projectId: project.id, project: project.name,
-        where: own?.running || task || (mine[id] && !away) ? 'Orkovo' : away?.where ?? PROGRAMS[seen?.program] ?? 'Terminal',
-        state: own?.running ? (own.question ? 'ask' : 'work') : busy ? (run.question ? 'ask' : 'work') : away?.state ?? 'done',
-        at: written ?? new Date(own.at).toISOString(),
+        where: own?.running || task || term || (mine[id] && !away) ? 'Orkovo' : away?.where ?? PROGRAMS[seen?.program] ?? 'Terminal',
+        state: own?.running ? (own.question ? 'ask' : 'work') : (term && busyAs(term)) || (busy ? (run.question ? 'ask' : 'work') : away?.state ?? 'done'),
+        at: written ?? new Date(own?.at ?? term.at).toISOString(),
         ...(side && { side }),
         ...(away?.synced && !foreign && { synced: true }),
         ...(foreign && { foreign: true }),
@@ -306,6 +313,11 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     for (const [id, own] of here) {
       const project = projects.find((item) => item.id === own.project.id)
       if (project && !chats.has(id)) add(id, project, own.cwd, own.account)
+    }
+    // A terminal can be in a chat with nothing saved yet, as after /clear.
+    for (const term of inTerminals) {
+      const project = projects.find((item) => item.id === term.project.id)
+      if (project && !chats.has(term.id)) add(term.id, project, term.cwd, term.account)
     }
     return chats
   }
@@ -393,6 +405,8 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     // Until the chat goes on somewhere else.
     const problem = !own?.running && own?.problem && !(Date.parse(last?.at) > own.failedAt) ? own.problem : ''
     const { inner, ...rest } = chat
+    const term = terminals.get(chat.id)
+    const why = term ? '' : whyNoTerminal(chat)
     return {
       ...rest, version, from: start, items: version === have ? undefined : settle(chat, itemsOf(rows)),
       state: chat.state === 'done' && (stopped || own?.stopped || problem || last?.bad) ? 'stop' : chat.state,
@@ -402,6 +416,8 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       todos: [...new Set((inner.handed ?? []).map((item) => item.task))],
       problem: last?.bad ? '' : problem,
       live: factory.views.state(chat.id),
+      // Missing when this chat can never be a terminal, so the page has no switch.
+      ...(why !== undefined && { terminal: { running: Boolean(term), ...(why && { reason: why }) } }),
     }
   }
 
@@ -730,7 +746,8 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
   // Whether another program wrote in the chat since the last answer here.
   const wentOn = ({ target, size }, since) => Boolean(target) && pageRows(target, pageStart(target, size), size).some((row) => Date.parse(row.at) > since + 1000)
 
-  function launch(id, { provider = 'claude', thread, project: given, cwd, title, prompt, resume, mode, stay, byHand, work }) {
+  // What Claude starts with in a chat, the same for an answer and for a terminal.
+  function choicesOf(id, { provider = 'claude', project: given, cwd, resume, normal }) {
     if (!cwd || !fs.existsSync(cwd)) throw new Error('The folder this chat worked in is gone, so it cannot go on.')
     const config = getConfig()
     // As it is now: whose plan does the work can have changed since, while an earlier answer was made.
@@ -746,7 +763,17 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     const related = relatedTo(config, project)
     const notes = notesFolder(config.spaces[project.space].obsidian, project)
     fs.mkdirSync(FILES_DIR, { recursive: true, mode: 0o700 })
+    return {
+      config, project, account, claudes, side, related,
+      deny: fences(config, project, related),
+      addDirs: [FILES_DIR, ...related.map((item) => item.path), ...(notes ? [notes] : [])],
+      env: { ...(!normal && config.spaces[payerOf(project)].claudeAi && CLAUDE_AI), ...accountEnv(account) },
+    }
+  }
+
+  function launch(id, { provider = 'claude', thread, project: given, cwd, title, prompt, resume, mode, stay, byHand, work }) {
     const normal = mode === 'normal'
+    const { config, project, account, claudes, side, related, deny, addDirs, env } = choicesOf(id, { provider, project: given, cwd, resume, normal })
     const brief = notesFor(config, project, related, normal)
     const own = { running: true, provider, project, cwd, account, side, title, mode, stay, byHand, work, at: Date.now(), text: '', question: null, late: [], made: new Map() }
     here.set(id, own)
@@ -769,9 +796,9 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
           changed()
         },
       }),
-      deny: fences(config, project, related),
-      addDirs: [FILES_DIR, ...related.map((item) => item.path), ...(notes ? [notes] : [])],
-      env: { ...(!normal && config.spaces[payerOf(project)].claudeAi && CLAUDE_AI), ...accountEnv(account) },
+      deny,
+      addDirs,
+      env,
       // Words mean that it is at work, also when it just looked done.
       onText: (text) => {
         Object.assign(own, { text, ...(own.warm && { warm: false, running: true }) })
@@ -795,7 +822,8 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     })
     Object.assign(own, { say, stop, interrupt })
     if (pid) ours.add(pid)
-    done.catch((error) => {
+    // Settles once this Claude has really ended.
+    own.ended = done.catch((error) => {
       if (own.stopped) return
       Object.assign(own, { problem: error.message, failedAt: Date.now() })
       console.error(new Date().toISOString(), 'A chat stopped:', error.message)
@@ -809,7 +837,127 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     })
   }
 
+  // ---- a chat as a real terminal ---------------------------------------------------
+  // What Claude Code says about a terminal of ours: which chat it is in, and how it is. No file yet means that it is
+  // starting, or asks something before it starts.
+  function said(term) {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(claudeDir(term.account), 'sessions', `${term.pid}.json`), 'utf8'))
+    } catch {
+      return {}
+    }
+  }
+  // 'work' or 'ask', and nothing when it is free: idle counts as done.
+  function busyAs(term, { status } = said(term)) {
+    return STATES[status] === 'open' ? undefined : STATES[status]
+  }
+  // Claude Code may name another chat for a moment while it starts. Only once it has named ours is a new name a /clear.
+  const hasNamed = (term, now = said(term)) => (term.named ||= now.sessionId === term.id)
+  // Asked every second for each terminal. Says whether it is busy.
+  function look(term) {
+    const now = said(term)
+    if (hasNamed(term, now) && CHAT_ID.test(now.sessionId) && now.sessionId !== term.id) follow(term, now.sessionId)
+    const state = busyAs(term, now)
+    // Also for a computer that can not watch the files that say so.
+    if (state !== term.state) ((term.state = state), changed())
+    return Boolean(state)
+  }
+  // After /clear or /resume the terminal is with another chat.
+  function follow(term, next) {
+    const from = term.id
+    // Only one Claude writes in a chat, and the Factory reopens those of its steps by itself.
+    if (terminals.get(next) || opening.has(next) || here.get(next)?.running || stepChats().has(next) || all().get(next)?.inner.away) return void terminals.end(from)
+    const own = here.get(next)
+    if (own?.warm) drop(own)
+    shareAfter(term.project.id, from, term.cwd, term.account) // the chat that it leaves
+    if (!load('chats', {})[next]) know(next, { permissions: choiceOf(from), side: term.side })
+    term.at = Date.now()
+    const owner = workers.get(term.pid)
+    if (owner) owner.id = next
+    terminals.move(from, next)
+    changed()
+  }
+  // Whether a chat can be shown as a terminal. Nothing when it never can. Else why it can't be opened now, or ''.
+  function whyNoTerminal({ id, inner: { provider, taskId, away, cwd, target } }) {
+    if (provider !== 'claude' || taskId) return
+    if (here.get(id)?.running) return 'Claude is answering in Chat. The terminal can open when it is done.'
+    if (away) return `This chat is open in ${away.where}. Close it there first.`
+    if (!cwd || !fs.existsSync(cwd)) return 'The folder this chat worked in is gone, so it cannot go on.'
+    if (!target) return 'Nothing is saved for this chat yet.'
+    return terminals.broken() ? NO_TERMINAL : ''
+  }
+
+  async function startTerminal(id, cols, rows) {
+    await terminals.ready()
+    // One that is closing, and a Claude that waits or waited for a next message, end for real first.
+    if (terminals.get(id)?.ending) await terminals.get(id).ended
+    const before = here.get(id)
+    if (before && !before.running) {
+      if (before.warm) drop(before)
+      await before.ended
+    }
+    // Nothing is waited for from here on, so nothing can change in between.
+    if (terminals.get(id)) {
+      terminals.resize(id, cols, rows)
+      return { id, running: true }
+    }
+    const chat = must(id)
+    const why = whyNoTerminal(chat)
+    if (why === undefined) throw new Error('This chat can not be shown as a terminal.')
+    if (here.get(id)?.running) return { id, running: false, waiting: true }
+    if (why) throw new Error(why)
+    const { cwd, mode, project: given } = chat.inner
+    const normal = mode === 'normal'
+    const { config, project, account, side, related, deny, addDirs, env } = choicesOf(id, { project: given, cwd, resume: id, normal })
+    const term = terminals.start(id, {
+      ...inTerminal({
+        resume: id,
+        // A person is there to ask, also in Normal mode.
+        permissionMode: choiceOf(id) ?? (normal ? 'manual' : factoryFor(config, project).permissions),
+        notes: notesFor(config, project, related),
+        allow: LOOK,
+        deny,
+        addDirs,
+        env,
+      }),
+      cwd, cols, rows, project, account, side, at: Date.now(),
+      onEnd: (ended) => {
+        workers.delete(ended.pid)
+        if (!here.get(ended.id)?.running) shareAfter(project.id, ended.id, cwd, account)
+        changed()
+      },
+    })
+    workers.set(term.pid, { kind: 'chat', id, title: chat.title, projectId: project.id })
+    // What stopped or failed in Chat is not said of what goes on here.
+    if (before) Object.assign(before, { stopped: false, problem: '' })
+    changed()
+    return { id, running: true }
+  }
+
   const engine = {
+    /** Starts the terminal of a chat, or joins the one that runs. */
+    openTerminal(id, cols, rows) {
+      if (!opening.has(id)) opening.set(id, startTerminal(id, cols, rows).finally(() => opening.delete(id)))
+      return opening.get(id)
+    },
+    /** Before a message from Chat: a free terminal ends, so that only one Claude writes in the chat. */
+    async leaveTerminal(id) {
+      // Looked at again after each wait, so one that was just starting ends too.
+      while (opening.has(id) || terminals.get(id)) {
+        if (opening.has(id)) await opening.get(id).catch(() => {})
+        else if (busyAs(terminals.get(id))) throw new Error(IN_TERMINAL)
+        else await terminals.end(id)
+      }
+    },
+    watchTerminal: (id, watcher) => terminals.watch(id, watcher),
+    typeInTerminal(id, text) {
+      // Looked at before the keys go in, so a /clear typed at once still counts.
+      const term = terminals.get(id)
+      if (term) hasNamed(term)
+      terminals.write(id, text)
+    },
+    sizeTerminal: (id, cols, rows) => terminals.resize(id, cols, rows),
+
     // Everything the page shows, in one go, so the list and the open chat always agree.
     page({ open, from, have, project }) {
       const chats = all()
@@ -930,6 +1078,7 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     // Gets a message to Claude in the way that fits the chat, and tells in which chat it goes on.
     send(id, body) {
       const chat = must(id)
+      if (terminals.get(id)) throw new Error(IN_TERMINAL) // leaveTerminal comes first
       const own = here.get(id)
       const { provider, thread, away, foreign, run, taskId, project, cwd, mode } = chat.inner
       const question = own?.running ? own.question && shownQuestion(own) : run?.question && { id: askedId(run) }
@@ -987,6 +1136,8 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     },
 
     stop(id) {
+      // The same as pressing Esc there.
+      if (terminals.get(id)) return terminals.write(id, '\x1b')
       const own = here.get(id)
       if (!own?.running) {
         const { run, taskId } = must(id).inner
@@ -1016,21 +1167,24 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       const [made] = makeTasks(id, [{ title, start: body.later !== true }], { work: asked.work, message, approve: !asked.byHand && (!message || body.auto === true) })
       return { id: made.task, projectId: project.id }
     },
-    /** Lets go of every Claude that waits for a next message, as after a sign-in or a change of settings. */
+    /** Lets go of every Claude that waits for a next message or in a free terminal, as after a sign-in or a change of settings. */
     endWaiting() {
       for (const own of here.values()) if (own.warm) drop(own)
+      for (const term of terminals.list()) if (!busyAs(term)) terminals.end(term.id)
     },
 
     /** A text for a task, with the added files kept and named under it. */
     keep: ({ text = '', files }) => withFiles(String(text), keepFiles(files)).whole,
 
-    busy: () => [...here.values()].filter((own) => own.running).length,
-    busyIn: (projectId) => [...here.values()].filter((own) => own.running && own.project.id === projectId).length,
+    busy: () => [...here.values()].filter((own) => own.running).length + terminals.list().filter((term) => busyAs(term)).length,
+    busyIn: (projectId) => [...here.values()].filter((own) => own.running && own.project.id === projectId).length + terminals.list().filter((term) => term.project.id === projectId && busyAs(term)).length,
     stopIn(projectId) {
       for (const [id, own] of here) if (own.project.id === projectId) own.running ? engine.stop(id) : own.warm && drop(own)
+      for (const term of terminals.list()) if (term.project.id === projectId) terminals.end(term.id)
     },
     stopAll() {
       for (const own of here.values()) if (own.running || own.warm) own.stop()
+      terminals.stopAll()
     },
   }
   return engine
