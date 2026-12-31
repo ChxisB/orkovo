@@ -9,7 +9,7 @@ import { HOME, SPACES, accountEnv, claudeDir, holds } from './home.mjs'
 import { LOOK } from './claude.mjs'
 import { chatFile } from './accounts.mjs'
 import { WINDOWS, endAll } from './run.mjs'
-import { NAMES, SIDES, accountFor, accountOf, activeTasks, addLog, agentCount, factoryFor, getConfig, WORKS, getTask, know, line, listTasks, load, newId, payerOf, permissionsOf, planAgents, removeTask, save, saveChanges, saveTask, sidesOf, stepsFor } from './store.mjs'
+import { NAMES, SIDES, accountFor, accountOf, activeTasks, addLog, agentCount, factoryFor, getConfig, WORKS, getTask, know, line, listTasks, load, newId, payerOf, permissionsOf, planAgents, removeTask, save, savedChanges, saveChanges, saveTask, sidesOf, stepsFor } from './store.mjs'
 import { agentsIn, bringChat, bringMemory, git, hasChat, isRepo, passChat, repoRoot, sessionsFolder, skillsIn, userAgents } from './project.mjs'
 import { agentsOf } from './agents.mjs'
 import { changedFiles, snapshot } from './changes.mjs'
@@ -33,6 +33,9 @@ export const CHOICE = {
 const isCode = (task) => (task.work ?? 'code') === 'code'
 // What the person agrees to before the work starts.
 const PLANNED = { code: 'The plan is ready. Should it be built?', document: 'The outline is ready. Should it be written?', research: 'These are the questions to answer. Should they be looked up?', other: 'The plan is ready. Should it be done like this?' }
+const PLANNED_TO_SHIP = 'The plan is ready. Should it be built? On Auto it is also merged and released when all checks pass.'
+// Code on Auto is merged and released without asking at Ship, once the person agreed to the plan.
+const shipsItself = (task, factory) => isCode(task) && (task.permissions ?? factory.permissions) === 'auto'
 const READ_ONLY = ['plan', 'review', 'security', 'map']
 // A test of the project as it is changes no file, so it neither waits for the folder nor keeps others out of it.
 const leavesFolder = (kind) => kind === 'try' || READ_ONLY.includes(kind)
@@ -44,6 +47,8 @@ const mayAnswer = (task, { kind }) => (task.asked ? kind === 'plan' || kind === 
 const built = (task) => task.runs.some((run) => run.kind === 'build' && run.status === 'done' && !run.answered)
 /** A plan that was kept without building it. The task is done, but nothing on its list is made. */
 export const planKept = ({ runs = [], listRound = 0 }) => runs.some((run) => run.kind === 'plan' && run.round >= listRound && run.answers?.at(-1)?.answer === CHOICE.stop)
+// Whether the person said yes to the plan. A part in a related project goes by the plan it came from.
+const agreed = (task) => task?.runs.findLast((run) => run.kind === 'plan')?.answers.at(-1)?.answer === CHOICE.build || Boolean(task?.from && agreed(getTask(task.from.taskId)))
 // The folder that the removed worktree of a task had, or empty. The project may be a folder inside a bigger repository.
 const goneWorktree = (task, project) => (!task.worktree && task.branch?.startsWith('orkovo/') ? path.resolve(HOME, 'worktrees', project.id, task.id, path.relative(repoRoot(project.path) || project.path, project.path)) : '')
 const CARRY_ON = 'You were interrupted. Carry on from where you stopped and return the result.'
@@ -332,7 +337,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     return first.id ? (agentsOf(project.space).find((item) => item.id === first.id)?.name ?? '') : first.name
   }
 
-  function makeRuns(task, step, project, related) {
+  function makeRuns(task, step, project, related, factory) {
     const again = task.round > 0
     if (step.kind === 'build') {
       const planned = task.runs.some((run) => run.kind === 'plan' && run.round === task.round)
@@ -357,6 +362,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const code = isCode(task)
       if (code && !isRepo(project.path)) return []
       const run = newRun(task, step, step.name)
+      if (shipsItself(task, factory) && agreed(task)) return [Object.assign(run, { auto: true })]
       if (code) ask(task, run, 'ship', 'The work is finished. What should happen with the changes?', ['Commit', 'Commit and open a pull request', CHOICE.leave])
       else ask(task, run, 'ship', 'It is ready to read. Where should it go?', [CHOICE.keep, 'Also make a Word file', 'Also make a PDF'])
       return [run]
@@ -890,7 +896,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         task.heldBy = holder
         if (holder) return moved
       }
-      const made = makeRuns(task, step, project, relatedTo(config, project, task))
+      const made = makeRuns(task, step, project, relatedTo(config, project, task), factory)
       task.runs.push(...made)
       if (made.length) return true
     }
@@ -912,7 +918,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     if (unchecked && task.kind !== 'map' && !task.from && !looked) task.ready = true
     writeNote(config, project, task)
     // Kept, so the changes can still be seen after the worktree is gone or the folder has moved on.
-    if (task.base) changedFiles(task.worktree?.path ?? project.path, task.base).then((files) => (saveChanges(task.id, files), changed()), (error) => console.error(now(), error.message))
+    if (task.base) keepChanges(task, task.worktree?.path ?? project.path).then(() => changed(), (error) => console.error(now(), error.message))
     // A plan that was kept without building it is finished work, and not an answer.
     const kept = task.runs.some((run) => run.round === task.round && run.answers.at(-1)?.answer === CHOICE.stop)
     notify(task.kind === 'map' ? 'Map ready' : task.ready ? 'Ready to check' : task.answered && !kept ? 'Answered' : 'Task done', task.title)
@@ -1018,6 +1024,19 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   }
 
   // ---- the folder a task works in -------------------------------------------
+  // What the folder shows that the task changed, or null when the list kept before Ship says it better. A Ship that started
+  // by itself moves the person's folder on, back to the main branch or up to a newer one, so this holds while it was the last to work there.
+  async function folderChanges(task, cwd) {
+    const shipped = task.runs.findLast((run) => run.sessionId && !run.answered && !leavesFolder(run.kind))?.auto && savedChanges(task.id)
+    // A worktree stays on the branch of the task, so what Ship fixed there counts too.
+    if (shipped && !task.worktree) return null
+    const files = await changedFiles(cwd, task.base)
+    return shipped && !files.length ? null : files
+  }
+  async function keepChanges(task, cwd) {
+    const files = await folderChanges(task, cwd)
+    if (files) saveChanges(task.id, files)
+  }
   const opening = new Map()
   function folderFor(task, project, factory) {
     if (task.base !== undefined) return task.worktree?.path ?? project.path
@@ -1193,6 +1212,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const early = ['plan', 'map', 'try'].includes(step.kind) && task.base === undefined
       const cwd = early ? project.path : await folderFor(task, project, factory)
       if (['review', 'security'].includes(step.kind)) diff = await saveDiff(cwd, mustFind(taskId).base, project.id, runId)
+      // Git may have cleaned up the starting point meanwhile. Then there is no new list to keep, and Ship goes on.
+      if (step.kind === 'ship') await keepChanges(mustFind(taskId), cwd).catch((error) => console.error(now(), error.message))
       if (entry.stopped) return settle(taskId, runId, new Error('Stopped'))
       // The person wrote something before the AI was even called. That is answered first.
       if (halted()) throw new Error('Paused')
@@ -1450,7 +1471,12 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         writeFiles(task)
         const project = projectOf(config, task)
         // The first one is what "continue" chooses.
-        if (task.approve || factoryFor(config, project).approvePlan) return ask(task, run, 'plan', PLANNED[task.work ?? 'code'], [isCode(task) ? CHOICE.build : CHOICE.good, CHOICE.stop])
+        const factory = factoryFor(config, project)
+        if (task.approve || factory.approvePlan) {
+          // A yes here is then also one to merge and release, so the question says so.
+          const ships = shipsItself(task, factory) && task.steps.some((item) => item.kind === 'ship') && isRepo(project.path)
+          return ask(task, run, 'plan', ships ? PLANNED_TO_SHIP : PLANNED[task.work ?? 'code'], [isCode(task) ? CHOICE.build : CHOICE.good, CHOICE.stop])
+        }
         writeNote(config, project, task)
       }
       if (result.failed && !step.back && (run.tries ?? 0) < step.max - 1) {
@@ -1757,7 +1783,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const task = mustFind(taskId)
       const project = projectOf(getConfig(), task)
       if (task.status === 'done' || !project || !task.base) return null
-      return changedFiles(task.worktree?.path ?? project.path, task.base)
+      return folderChanges(task, task.worktree?.path ?? project.path) // with null the kept ones are shown
     },
 
     /** The plan of a task and its mini tasks, with how far each one is. */

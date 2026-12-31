@@ -46,7 +46,7 @@ export const WORK: Record<Work, { name: string; about: string; icon: LucideIcon 
 export const WORKS = Object.keys(WORK) as Work[]
 /** What happens without asking you, in Settings and for one chat or task. */
 export const PERMISSIONS: Record<Permissions, { name: string; about: string }> = {
-  auto: { name: 'Auto', about: 'Goes ahead without asking' },
+  auto: { name: 'Auto', about: 'Goes ahead. After your plan OK it merges and releases' },
   acceptEdits: { name: 'Accept edits', about: 'Asks before risky commands' },
   manual: { name: 'Manual', about: 'Asks before it changes a file or runs a command' },
 }

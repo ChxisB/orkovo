@@ -14,7 +14,7 @@ export function permissionOf({ tool_name: name, input }, cwd, who) {
 /** How the answer starts that also allows it from now on. */
 export const ALWAYS = 'Yes, and don’t ask again for '
 
-// The Factory ships only after a yes, so no rule may let a later step commit, push or publish without one.
+// The Factory ships only after a yes, at Ship or to the plan on Auto, so no rule may let a later step commit, push or publish.
 const SHIPS = /\b(git|gh|glab|hg|svn|commit|push|merge|publish|deploy|release|ship|pull.?request)\b/i
 // These run whatever follows them, so a rule with a * for one of them allows anything.
 const RUNS = /^(sudo|doas|su|env|xargs|eval|exec|command|nohup|nice|time|timeout|watch|find|awk|make|sh|bash|zsh|fish|dash|ksh|pwsh|powershell|cmd|node|npx|pnpx|bunx|uvx|python[\d.]*|ruby|perl|php|ssh|docker|kubectl)(\.exe)?$/i
