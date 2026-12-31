@@ -18,8 +18,8 @@ const known = (value: number | null, show: (value: number) => string) => (value 
 const about = (percent: number) => (percent === 0 ? 'none' : percent < 1 ? '<1%' : `about ${Math.round(percent)}%`)
 const SECTION = 'px-4 pt-3 pb-3.5'
 
-/** `at` is where its numbers are, read again when `stamp` changes. `changes`: where what the chat itself changed is. */
-export function ChatSide({ at, stamp, changes }: { at: string; stamp: string; changes?: string }) {
+/** `at` is where its numbers are, read again when `stamp` changes. */
+export function ChatSide({ at, stamp }: { at: string; stamp: string }) {
   const { state } = useStore()
   const [ids, setIds] = useState<string[]>([])
   // The work of its TODOs counts too, so a change to one of them reads the numbers again.
@@ -32,24 +32,28 @@ export function ChatSide({ at, stamp, changes }: { at: string; stamp: string; ch
   const limits = (account && (account.signedIn || account.checking) && account.limits) || []
   // Its part of them is read again when it used more, or the plan did.
   const { data: part } = useRead<PlanPart>(data?.provider === 'claude' && limits.length ? `${at}/plan` : '', [data?.cost, ...limits.map((limit) => limit.used)].join())
-  const mine = at.startsWith('/tasks/') ? 'this task' : 'this chat'
+  // A chat has its own button for the flow, in its top bar.
+  const ofTask = at.startsWith('/tasks/')
+  const mine = ofTask ? 'this task' : 'this chat'
   const share = (percent?: number) => percent !== undefined && `${mine[0].toUpperCase()}${mine.slice(1)} used ${about(percent)} of it.`
   if (!data) return error ? <p role="alert" className="px-4 py-3 text-[13px] text-muted-foreground">{error}</p> : <Spinner aria-label="Loading" className="mx-auto mt-6" />
 
   // The TODOs come from the store, so their ticks move by themselves.
   const todos = data.todos.flatMap((id) => { const task = state.tasks.find((item) => item.id === id); return task ? [withSteps(state, task)] : [] })
+  // A chat does not count a dismissed one, as in its top bar.
+  const counted = ofTask ? todos : todos.filter((task) => task.status !== 'dismissed')
   // Today's use is told in parts of the week, so it goes with that limit.
   const week = limits.find((limit) => limit.name === 'This week') ?? limits[0]
 
   return (
     <div className="flex flex-col divide-y pb-6 text-[13px]">
       <section aria-label="TODOs" className={SECTION}>
-        <Head action={todos.length > 0 && <span className="text-xs text-muted-foreground tabular-nums">{todos.filter((task) => task.status === 'done').length} of {todos.length}<span className="sr-only"> done</span></span>}>TODOs</Head>
+        <Head action={counted.length > 0 && <span className="text-xs text-muted-foreground tabular-nums">{counted.filter((task) => task.status === 'done').length} of {counted.length}<span className="sr-only"> done</span></span>}>TODOs</Head>
         {!todos.length ? <p className="text-muted-foreground">Ask for work in the chat to get a TODO.</p> : <ul>{todos.map((task) => <TodoLine key={task.id} task={task} onOpen={() => setTodo({ id: task.id, open: true })} />)}</ul>}
       </section>
 
       <section aria-label="Context" className={SECTION}>
-        <Head action={<Button variant="outline" size="sm" aria-haspopup="dialog" className="h-7 border-control px-2.5 text-[13px]" onClick={() => setFlow(true)}><WorkflowIcon />Flow</Button>}>Context</Head>
+        <Head action={ofTask && <Button variant="outline" size="sm" aria-haspopup="dialog" className="h-7 border-control px-2.5 text-[13px]" onClick={() => setFlow(true)}><WorkflowIcon />Flow</Button>}>Context</Head>
         <dl>
           <Line name="Changed">{data.added === null ? 'Not known' : <><span className="text-tone-green-fg">+{whole(data.added)}</span><span className="ml-2 text-tone-red-fg">−{whole(data.removed ?? 0)}</span></>}</Line>
           <Line name="Cost" more={data.cost === null ? '' : 'An estimate: what the same tokens would cost at Anthropic’s API prices.'}>{known(data.cost, dollars)}</Line>
@@ -74,7 +78,7 @@ export function ChatSide({ at, stamp, changes }: { at: string; stamp: string; ch
       )}
 
       <TodoDialog task={todos.find((task) => task.id === todo.id)} open={todo.open} onOpenChange={(open) => setTodo((now) => ({ ...now, open }))} />
-      <FlowDialog open={flow} onOpenChange={setFlow} tasks={todos} own={changes} stamp={stamp} />
+      {ofTask && <FlowDialog open={flow} onOpenChange={setFlow} tasks={todos} />}
     </div>
   )
 }
