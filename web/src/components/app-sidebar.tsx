@@ -140,6 +140,7 @@ export function AppSidebar({ path, project: opened, onSwap, width, onWidth }: { 
           <SidebarMenuButton asChild isActive={path.startsWith('/settings')} className={cn(ROW, 'flex-1')}><a href="#/settings"><SettingsIcon />Settings</a></SidebarMenuButton>
           <Button variant="ghost" size="icon-sm" className="text-muted-foreground" title={dark ? 'Light mode' : 'Dark mode'} aria-label={dark ? 'Light mode' : 'Dark mode'} onClick={() => setTheme(dark ? 'light' : 'dark')}>{dark ? <SunIcon /> : <MoonIcon />}</Button>
         </div>
+        <p className="pt-1 text-center text-xs text-muted-foreground tabular-nums">Orkovo {state.version}</p>
       </SidebarFooter>
       <Edge side="right" label="Width of the menu" min={220} max={() => Math.min(440, window.innerWidth - 560)} width={width} onWidth={onWidth} className="hidden md:block" />
     </Sidebar>

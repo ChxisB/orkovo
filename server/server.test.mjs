@@ -5895,7 +5895,7 @@ test('the menu keeps every project, leads back to the chat that was left and say
   const project = (id, name, tags) => ({ id, name, path: `/made-up/${id}`, space: 'work', tags, factory: { steps: [], works: {} } })
   const task = (id, projectId, title) => ({ id, projectId, title, kind: 'task', status: 'failed', runs: [], steps: [], step: '', updatedAt: new Date().toISOString() })
   const side = { ready: true, provider: 'claude', ai: { claude: { signedIn: true, limits: [] }, openai: { signedIn: false }, google: { signedIn: false } } }
-  const state = { projects: [project('shop', 'Shop', ['web']), project('api', 'Payments', [])], standards: [], designs: [], tasks: [task('a', 'shop', 'Fix the basket'), task('b', 'api', 'Fix the refunds')], spaces: { work: side, personal: side } }
+  const state = { version: '1.2.3', projects: [project('shop', 'Shop', ['web']), project('api', 'Payments', [])], standards: [], designs: [], tasks: [task('a', 'shop', 'Fix the basket'), task('b', 'api', 'Fix the refunds')], spaces: { work: side, personal: side } }
   const { SidebarProvider } = await load('components/ui/sidebar')
   const html = (element) => renderToStaticMarkup(createElement(StoreContext.Provider, { value: { state, view: 'work', space: 'work' } }, createElement(SidebarProvider, null, element)))
   const words = (element) => html(element).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
@@ -5905,6 +5905,7 @@ test('the menu keeps every project, leads back to the chat that was left and say
   // A tag saved before the filter went hides nothing. Another project leads back to its chat, the open one to its Overview.
   assert.match(menu, /href="#\/projects\/api\/chat"[^]*?Payments/)
   assert.match(menu, /href="#\/projects\/shop"[^]*?Shop/)
+  assert.match(menu, /Orkovo 1\.2\.3/)
 
   const line = (chat, todo, on = false) => words(createElement(Right, { line: { chat: { id: 'c', state: 'done', ...chat }, todo, at: new Date().toISOString() }, on }))
   assert.equal(line({ state: 'ask' }), 'Answer')
