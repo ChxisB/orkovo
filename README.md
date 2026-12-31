@@ -623,6 +623,17 @@ file** under a sub-task opens that one. Change the file of a sub-task before it 
 built, and the AI builds what you wrote. The files are not in your project, so Git
 does not see them.
 
+The plan also gives each sub-task a few checkboxes: things that must be true when
+it is finished. They are under `## Checklist` in the file of the sub-task. Add,
+change, remove or tick them there before the building starts. Only the boxes in
+that part count.
+
+The AI ticks each box as it gets there, and the ticks show in the file too. A
+sub-task is not done while a box is open, also when the AI says it is. Orkovo then
+sends the AI back to it, as often as the step allows, and after that asks you.
+**Fix these** lets the AI go on with the same boxes. **Carry on anyway** finishes
+the sub-task with boxes open. A sub-task without boxes works as it did before.
+
 ### Plans
 
 A plan is a group of tasks that belong together. A task says which plan it is
