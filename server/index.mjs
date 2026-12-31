@@ -563,6 +563,7 @@ const routes = {
   'PATCH /api/chats/:id': ({ id, body }) => chats.setPermissions(id, body.permissions),
   'POST /api/chats/:id/send': async ({ id, body }) => (await keepApart(), chats.send(id, body)),
   'POST /api/chats/:id/stop': ({ id }) => chats.stop(id),
+  'POST /api/chats/:id/live': ({ id, body }) => chats.live(id, body),
   'POST /api/chats/:id/factory': async ({ id, body }) => (await keepApart(), chats.toFactory(id, body)),
   'POST /api/chats/:id/forget': ({ id }) => chats.forget(id),
   'POST /api/link': ({ body }) => openLink(body.url, port),

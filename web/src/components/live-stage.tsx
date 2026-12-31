@@ -14,7 +14,7 @@ type Input = { type: 'down' | 'up' | 'move' | 'scroll' | 'text' | 'key' | 'choos
 type Choices = { ref: number; options: { text: string; on: boolean }[]; x: number; y: number }
 
 /** Sends what the person does, one after the other. What comes in while one is on its way is put together. */
-function useHands(task: string, view: string) {
+function useHands(at: string, view: string) {
   const line = useRef<Input[]>([])
   const busy = useRef(false)
   const [choices, setChoices] = useState<Choices>()
@@ -28,7 +28,7 @@ function useHands(task: string, view: string) {
     busy.current = true
     for (let next = line.current.shift(); next; next = line.current.shift()) {
       try {
-        const answer = await request<{ list?: Omit<Choices, 'x' | 'y'> }>('POST', `/tasks/${task}/live`, { do: 'input', view, ...next })
+        const answer = await request<{ list?: Omit<Choices, 'x' | 'y'> }>('POST', `${at}/live`, { do: 'input', view, ...next })
         if (answer.list) setChoices({ ...answer.list, x: next.x!, y: next.y! })
       } catch (problem) {
         line.current = []
@@ -41,10 +41,10 @@ function useHands(task: string, view: string) {
 }
 
 /** What is open now, as it moves. With `hands` the person can press, scroll and type in it. */
-export function Screen({ task, window: { key, shape }, hands, name, className }: { task: string; window: LiveWindow; hands: boolean; name: string; className?: string }) {
+export function Screen({ task, at = `/tasks/${task}`, window: { key, shape }, hands, name, className }: { /** The id of a task, or of a chat, which has its own `at`. */ task: string; at?: string; window: LiveWindow; hands: boolean; name: string; className?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [ready, setReady] = useState(false)
-  const { put, choices, setChoices } = useHands(task, key)
+  const { put, choices, setChoices } = useHands(at, key)
   const send = useRef(put)
   useEffect(() => void (send.current = put))
 
@@ -183,7 +183,7 @@ function Frame({ phone, children }: { phone: Phone; children: ReactNode }) {
 }
 
 /** Wide things fill the room, tall ones stop at `--tall`. */
-const fit = ([w, h]: [number, number]) => ({ aspectRatio: `${w} / ${h}`, width: `min(100%, calc(var(--tall) * ${w / h}))` })
+export const fit = ([w, h]: [number, number]) => ({ aspectRatio: `${w} / ${h}`, width: `min(100%, calc(var(--tall) * ${w / h}))` })
 const phoneFit = ([w, h]: [number, number]) => ({ aspectRatio: `${w} / ${h}`, width: `calc((var(--tall) - 60px) * ${w / h})` })
 
 /** A website or an app: live, or as it was at one check. */

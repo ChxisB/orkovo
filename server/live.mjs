@@ -198,7 +198,7 @@ export function createLive({ update, changed }) {
 
   async function show(session, { address, size, phone, app }, folder = session.cwd) {
     const key = phone ?? 'website'
-    const owner = forTask(getTask(session.taskId))
+    const owner = session.chat ?? forTask(getTask(session.taskId))
     if (!session.windows[key]) {
       const window = { waiting: [], seen: Date.now() }
       const options = {
@@ -485,8 +485,9 @@ export function createLive({ update, changed }) {
     },
 
     // ---- what the person does --------------------------------------------------------------
-    async act(taskId, body) {
-      const task = getTask(taskId)
+    // With `chat`, the id is of an ordinary chat, which only a person uses. It stands in for the task.
+    async act(taskId, body, chat) {
+      const task = chat ?? getTask(taskId)
       if (!task) throw new Error('That task no longer exists.')
       const session = sessions.get(taskId)
       const view = viewOf(session, body.view)
@@ -494,6 +495,7 @@ export function createLive({ update, changed }) {
       if (body.do === 'take') return void (session?.ai && hold(session, { taken: Boolean(body.on) }))
       if (body.do === 'open') {
         const mine = sessionFor(taskId)
+        if (chat) mine.chat = chat
         if (mine.ai && !mine.taken) throw new Error('Take over first.')
         const again = tryOf(task, body.try)
         const to = { size: SIZES[body.size] ? body.size : undefined, ...(body.phone ? { phone: ['iphone', 'desktop'].includes(body.phone) ? body.phone : 'android', app: again?.apps?.[body.phone] } : { address: String(body.address ?? again?.address ?? '') }) }

@@ -5709,6 +5709,35 @@ test('a website is opened, used and kept as pictures, while the person can take 
   await until(() => !views.state(id))
 })
 
+test('a website is opened and used in a chat, without an AI', { skip: !browserProgram() && 'there is no browser here' }, async (t) => {
+  const base = await shop(t)
+  const { chats, look } = setupChats()
+  const { id } = chats.start({ project: 'p', text: 'hi' })
+  t.after(() => chats.live(id, { do: 'close' }).catch(() => {}))
+  assert.equal(look(id).live, undefined)
+  assert.throws(() => chats.live('no-such-chat', { do: 'open', address: `${base}/page` }), /could not be found/)
+
+  // Without http, as a person types it.
+  await chats.live(id, { do: 'open', address: `${base.slice('http://'.length)}/page` })
+  assert.deepEqual([look(id).live.open[0].url, look(id).live.open[0].size, look(id).live.ai], [`${base}/page`, 'computer', false])
+  await chats.live(id, { do: 'size', view: 'website', size: 'phone' })
+  assert.deepEqual([look(id).live.open[0].size, look(id).live.open[0].shape], ['phone', [390, 844]])
+  await chats.live(id, { do: 'input', view: 'website', type: 'scroll', x: 0.5, y: 0.5, dy: 200 })
+  await chats.live(id, { do: 'reload', view: 'website' })
+
+  // An address that does not answer stays the address, also once the browser shows its own page for that.
+  const nobody = http.createServer().listen(0, '127.0.0.1')
+  await once(nobody, 'listening')
+  const gone = `http://127.0.0.1:${nobody.address().port}/`
+  await new Promise((done) => nobody.close(done))
+  await assert.rejects(chats.live(id, { do: 'open', address: gone }), /Nothing answers/)
+  await until(() => look(id).live.open[0].url !== `${base}/page`)
+  assert.equal(look(id).live.open[0].url, gone)
+
+  await chats.live(id, { do: 'close', view: 'website' })
+  assert.equal(look(id).live, undefined)
+})
+
 test('pictures of a website come at most ten a second while only the AI is at work, also the last one', { skip: !browserProgram() && 'there is no browser here' }, async (t) => {
   let calm = true
   const taken = []
@@ -6227,7 +6256,8 @@ test('the line of a chat says how many of its TODOs are done, and that something
 
 test('a chat starts with no panel open, its top bar counts the TODOs and changed lines, and an open panel can grow', async (t) => {
   const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem() {}, removeItem() {} } })
+  let remembered = null
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key) => (key === 'orkovo-live chat' ? remembered : null), setItem() {}, removeItem() {} } })
   t.after(() => (before ? Object.defineProperty(globalThis, 'localStorage', before) : delete globalThis.localStorage))
   const { createServer } = await import('../web/node_modules/vite/dist/node/index.js')
   // The lines of the talk are left out: their code view cannot be drawn without a browser.
@@ -6254,10 +6284,10 @@ test('a chat starts with no panel open, its top bar counts the TODOs and changed
 
   assert.doesNotMatch(open(), /<aside/)
   // The dismissed one is not counted.
-  assert.match(bar(), /TODOs 1 \/ of 2 done Flow Changes \+7 −1$/)
+  assert.match(bar(), /TODOs 1 \/ of 2 done Live view Flow Changes \+7 −1$/)
   // A long chat is only partly read, so it shows no number of lines.
-  assert.match(bar({ from: 40 }), /Flow Changes$/)
-  assert.match(bar({ todos: [], items: [] }), /TODOs Flow Changes$/)
+  assert.match(bar({ from: 40 }), /Live view Flow Changes$/)
+  assert.match(bar({ todos: [], items: [] }), /TODOs Live view Flow Changes$/)
   // The chat of a TODO's step leads back to the chat that the TODO was made from.
   state.tasks.push({ ...task('d', 'done'), chat: 'main' })
   assert.match(open({ task: { id: 'd' } }).match(/<header[^]*?<\/header>/)[0], /href="#\/chats\/main"[^]*Back to chat[^]*<h1/)
@@ -6266,6 +6296,16 @@ test('a chat starts with no panel open, its top bar counts the TODOs and changed
   assert.match(panel(false), /<aside aria-label="Flow"[^]*aria-label="Enlarge"[^]*aria-label="Close the panel"[^]*the map[^]*<section aria-label="Chat" class="(?![^"]*\bhidden\b)[^"]*">the talk/)
   // Enlarged, the chat is hidden and not taken away, so what was typed stays.
   assert.match(panel(true), /aria-label="Make smaller"[^]*<section aria-label="Chat" class="[^"]*\bhidden\b[^"]*">the talk/)
+
+  // The address bar of the live view leaves out http only: what is sent without a scheme is opened with http.
+  const { ChatLive } = await load('components/live-view')
+  const address = (kept, open = []) => {
+    remembered = kept
+    return renderToStaticMarkup(createElement(StoreContext.Provider, { value: { state, send() {} } }, createElement(ChatLive, { id: 'chat', live: { open }, again: async () => {} }))).match(/<input[^>]*value="([^"]*)"/)[1]
+  }
+  assert.equal(address('https://localhost:8443/'), 'https://localhost:8443')
+  assert.equal(address('http://localhost:5173/'), 'localhost:5173')
+  assert.equal(address(null, [{ key: 'website', url: 'https://localhost:8443/app', size: 'computer', shape: [1280, 800], hands: true }]), 'https://localhost:8443/app')
 })
 
 test('the menu keeps every project, leads back to the chat that was left and says how each chat is doing, and a project still lists its tasks and says Draft', async (t) => {
