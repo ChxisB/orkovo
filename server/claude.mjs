@@ -125,6 +125,7 @@ function liveActivity(name, input = {}) {
   if (name === 'api') return `Trying out ${line(input.name, 80) || 'the API'}`
   if (name === 'fact') return 'Looked up a fact'
   if (name === 'ask') return 'Asking another AI'
+  if (name === 'tick') return 'Ticking a box'
   // Google runs it as a command, so the address is not known there.
   if (name === 'clone') return input.address ? `Cloning ${line(input.address, 200)}` : 'Cloning a repository'
   return { tap: 'Pressing something', type: 'Typing', key: `Pressing ${line(input.key, 20)}`, scroll: 'Scrolling', back: 'Going back', reload: 'Loading it again', size: `Trying it as a ${line(input.text, 20)}`, large_text: 'Trying large text', offline: 'Trying it without internet' }[input.action] ?? 'Trying it out'

@@ -24,7 +24,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/select'
 import { SheetTitle } from '@/components/ui/sheet'
-import { go, useRead, useStore, withSteps, type ChangedFile, type FullTask, type Task } from '@/lib/api'
+import { go, useRead, useStore, withSteps, type ChangedFile, type FullTask, type Task, type Todo } from '@/lib/api'
 import { aiOf, chatOf, clock, isSnoozed, planAgentsOf, questionsOf, statusOf, stepName } from '@/lib/format'
 import { drafts, keepOpen } from '@/lib/kept'
 import { written } from '@/lib/written'
@@ -59,6 +59,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   // The sub-tasks open from the step line. They open by themselves when one of them needs you or went wrong.
   const [listPicked, setListPicked] = useState<boolean>()
   const listOpen = listPicked ?? Boolean(task.checklist?.some((item) => item.state === 'you' || item.state === 'failed'))
+  const { data: todo } = useRead<Todo>(listOpen && task.checklist?.length ? `/tasks/${id}/todo` : '', task.updatedAt)
   const foot = useRef<HTMLDivElement>(null)
   // A new plan can leave out the sub-task that was open.
   const part = task.checklist?.some((item) => item.title === picked) ? picked : ''
@@ -145,7 +146,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
       {task.kind === 'task' && (task.steps.length > 1 || Boolean(task.checklist?.length)) && (
         <Top>
           <Progress task={task} list={{ open: listOpen, toggle: () => setListPicked(!listOpen) }} />
-          {listOpen && Boolean(task.checklist?.length) && <Checklist task={task} comments={full?.comments ?? []} open={part} onOpen={pick} />}
+          {listOpen && Boolean(task.checklist?.length) && <Checklist task={task} items={todo?.items} comments={full?.comments ?? []} open={part} onOpen={pick} />}
         </Top>
       )}
       <Log end={end} gap={finished ? 'gap-[34px] py-7' : undefined}>

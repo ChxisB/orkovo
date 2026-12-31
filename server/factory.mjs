@@ -23,7 +23,7 @@ import { createLive, liveDir } from './live.mjs'
 import { phonesHere, startFiles } from './phones.mjs'
 import { FILES, firstLine } from './transcript.mjs'
 import { ALWAYS, alwaysOf, permissionOf } from './asks.mjs'
-import { detailsOf, readTodo, removeTodo, tickTodo, todoPath, writeTodo } from './todos.mjs'
+import { cleanChecks, miniOf, readTodo, removeTodo, tickTodo, todoPath, writeTodo } from './todos.mjs'
 import { cloneInto, tmpDir, tmpDirs } from './tmp.mjs'
 
 export const CHOICE = {
@@ -77,8 +77,14 @@ const piecesOf = (list) => (Array.isArray(list) ? list : []).reduce((done, item,
   const name = line(item?.title, 200) || `Part ${at + 1}`
   let title = name
   for (let n = 2; done.some((other) => other.title === title); n++) title = `${name} (${n})`
-  return [...done, { ...item, title }]
+  const { checks, ...piece } = item ?? {}
+  const boxes = cleanChecks(checks)
+  return [...done, { ...piece, title, ...(boxes.length && { checks: boxes }) }]
 }, [])
+
+// The boxes of a run that are still open. Its piece is not done while there is one.
+const unticked = (run) => (run.checks ?? []).filter((item) => !item.done)
+const numbered = (run) => unticked(run).map((item) => `${run.checks.indexOf(item) + 1}. ${item.text}`).join('\n')
 
 /** The agents that Claude Code has in files for a project: its own, and those of the account that does its work. Only their names. */
 export const fileAgents = (config, project) => [...new Set([...agentsIn(path.join(project.path, '.claude/agents')), ...userAgents(accountFor(config, project))])]
@@ -121,7 +127,7 @@ export function checklistOf({ subtasks = [], runs = [], comments = [], steps = [
     // Who did it, or else who would. Nobody is named for one that ran without an agent, or is done in another project.
     const none = state === 'done' || run?.sessionId || (run ? run.projectId : project)
     const by = run?.by ?? (!none && build ? doerOf(build, { agent: pick }, mine, claudes ? files : []) : undefined)
-    return { title, state, comments: comments.filter((item) => item.part === title).length, ...(by && { agent: { id: by.id, name: by.name } }) }
+    return { title, state, comments: comments.filter((item) => item.part === title).length, ...(by && { agent: { id: by.id, name: by.name } }), ...(run?.checks && { checks: run.checks }) }
   })
 }
 
@@ -305,6 +311,18 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     }
   }
 
+  // An AI ticks a box of its piece. Saved at once, so the page moves while it works.
+  function tickBox(taskId, runId, box) {
+    const task = update(taskId, (task) => {
+      const { checks } = task.runs.find((item) => item.id === runId)
+      const one = checks[Number(box) - 1]
+      if (!one) throw new Error(`There is no box ${line(box, 10)}. Yours go from 1 to ${checks.length}.`)
+      one.done = true
+    })
+    const open = numbered(task.runs.find((item) => item.id === runId))
+    return open ? `Ticked. Still open:\n${open}` : 'Ticked. All your boxes are ticked.'
+  }
+
   // ---- one run of one step -----------------------------------------------
   const newRun = (task, step, title, extra) => ({ id: newId(), step: step.id, kind: step.kind, round: task.round, title, status: 'queued', answers: [], worked: 0, waited: 0, ...extra })
   const currentRuns = (task) => task.runs.filter((run) => run.step === task.step && run.round === task.round)
@@ -361,13 +379,14 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       if (again && !planned && task.runs.some((run) => run.step === step.id)) return [newRun(task, step, 'Make fixes', { details: task.found, agent: onlyBuilder(task, project) })]
       const first = task.steps.find((item) => item.kind === 'build') === step
       if (!first) return [newRun(task, step, step.name, { details: step.about })]
-      const list = task.subtasks?.length ? task.subtasks : [{ title: task.title, details: task.details }]
+      // A part that came from another project brings its boxes with it.
+      const list = task.subtasks?.length ? task.subtasks : [{ title: task.title, details: task.details, checks: task.checks }]
       const runs = list.map((item, at) => {
         const name = String(item.project ?? '').trim().toLowerCase()
         const other = name && name !== project.name.toLowerCase() && related.find((one) => one.name.toLowerCase() === name)
         // What the person changed in the file of a mini task counts.
-        const details = task.subtasks?.length ? detailsOf(task.id, item, at) : item.details
-        return newRun(task, step, item.title, { details, agent: item.agent ?? '', ...(task.subtasks?.length && { part: item.title }), ...(other && { projectId: other.id }) })
+        const { details, checks } = task.subtasks?.length ? miniOf(task.id, item, at) : item
+        return newRun(task, step, item.title, { details, agent: item.agent ?? '', ...(checks?.length && { checks }), ...(task.subtasks?.length && { part: item.title }), ...(other && { projectId: other.id }) })
       })
       // A subtask can only wait for one listed before it, so two can never wait for each other.
       runs.forEach((run, index) => {
@@ -405,13 +424,15 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     goBack(task, step.back || task.steps.slice(0, task.steps.indexOf(step)).findLast((item) => item.kind === 'build')?.id || step.id, found)
   }
 
-  // `max` counts the first check too: with a max of 3, the work goes back twice.
+  // `max` counts the first check too: with a max of 3, the work goes back twice. Open boxes are always asked about, as
+  // only the same run has them.
   function problem(task, run, found) {
     const step = stepOf(task, run.step)
     const loops = task.loops[step.id] ?? 0
+    const open = unticked(run).length
     run.found = found
-    if (!step.back || loops >= step.max - 1) {
-      const times = loops ? `After ${loops} ${loops === 1 ? 'loop' : 'loops'}, ${step.name} still finds a problem.` : `${step.name} found a problem.`
+    if (open || !step.back || loops >= step.max - 1) {
+      const times = open ? `${step.name} left ${open} ${open === 1 ? 'box' : 'boxes'} unticked.` : loops ? `After ${loops} ${loops === 1 ? 'loop' : 'loops'}, ${step.name} still finds a problem.` : `${step.name} found a problem.`
       return ask(task, run, 'problem', `${times} What should happen?`, [CHOICE.fix, CHOICE.carryOn])
     }
     rest(run, 'done')
@@ -966,7 +987,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     begin(run)
     // Auto never loosens another project: only Manual goes along, and else the setting over there counts.
     const permissions = task.permissions === 'manual' ? 'manual' : undefined
-    run.childId = add({ projectId: run.projectId, title: run.title, details: `${run.details ?? ''}\n\nThis is part of a bigger task in another project: ${task.title}`, group: task.group, permissions }, { from: { taskId: task.id, runId: run.id } }).id
+    run.childId = add({ projectId: run.projectId, title: run.title, details: `${run.details ?? ''}\n\nThis is part of a bigger task in another project: ${task.title}`, group: task.group, permissions }, { from: { taskId: task.id, runId: run.id }, checks: run.checks }).id
   }
   // Looks at how the task over there is doing. Returns true if this run is finished.
   function lookThere(task, run) {
@@ -978,6 +999,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     } else if (there) {
       rest(run, 'done')
       run.summary = there.runs.filter((item) => item.kind === 'build' && item.summary).map((item) => item.summary).join(' ') || 'Done.'
+      const ticked = there.runs.findLast((item) => item.checks)
+      if (ticked) run.checks = ticked.checks
     } else {
       rest(run, 'failed')
       delete run.childId
@@ -1276,12 +1299,14 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const second = step.ask && { who: NAMES[step.ask], ask: (question) => askSecond(taskId, runId, provider, step.ask, cwd, question) }
       // A step that only reads can't run git, so Orkovo clones for it.
       const clone = readOnly && ((address) => working.run(forTask(task), cloneInto, tmp, address))
-      if (tries || second || clone) service = views.begin({ tries, second, clone, taskId, runId, step: step.id, round: run.round, work: task.work, provider, who: NAMES[provider], projectId: project.id, servers: project.testServers, cwd, ask: (text, detail) => askPerson({ text, detail }) })
+      const tick = run.checks && ((box) => tickBox(taskId, runId, box))
+      if (tries || second || clone || tick) service = views.begin({ tries, second, clone, tick, taskId, runId, step: step.id, round: run.round, work: task.work, provider, who: NAMES[provider], projectId: project.id, servers: project.testServers, cwd, ask: (text, detail) => askPerson({ text, detail }) })
       const prompt = run.next ? [run.next, said].filter(Boolean).join('\n\n') : promptFor(step.kind, {
         task, step, run, project, agents, profile: doer?.id ? { ...doer, skills } : undefined, diff, notes, artifacts, related, comments: comments(task).filter((item) => isFor(task, run, item)), provider,
         standards: standardsText(standardsFor(project)), design: design && designText(design),
         sums: sums(task, step), answers: mayAnswer(task, step), live: tries && { command: provider === 'google' && service.command, phones: phonesHere(), starts: isCode(task) ? startFiles(cwd, liveDir(taskId)) : [] },
         second: second && { who: second.who, command: provider === 'google' && service.command },
+        ticks: provider === 'google' && service?.command,
         tmp: { dir: tmp, clone: Boolean(clone), command: provider === 'google' && service?.command },
       })
       // Lines that name tasks only count when the person said something to this run. A comment can go to several runs, and
@@ -1482,6 +1507,9 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         run.answered = task.answered = true
         return rest(run, 'done')
       }
+      // A piece is not done while one of its boxes is open, whatever the AI says.
+      const open = status === 'done' && unticked(run).length > 0
+      if (open) result.failed = [result.failed, `These boxes are not ticked:\n${numbered(run)}`].filter(Boolean).join('\n\n')
       if (status === 'done') delete task.asked
       if (status === 'done' && step.kind === 'try') run.problems = cleanProblems(result.output.problems)
       if (map) task.map = map
@@ -1508,7 +1536,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         }
         writeNote(config, project, task)
       }
-      if (result.failed && !step.back && (run.tries ?? 0) < step.max - 1) {
+      if (result.failed && (open || !step.back) && (run.tries ?? 0) < step.max - 1) {
         run.tries = (run.tries ?? 0) + 1
         rest(run, 'queued')
         run.next = `${result.failed}\n\nFix it, then return the result again.`
@@ -1530,8 +1558,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
 
   // `from` is the task in another project that this one is a part of, `jira` the issue it was made from, and `scheduled`
   // says that nobody typed it just now. With `approve`, the person did not ask for the Factory in so many words, so nothing
-  // is built before they say OK to the plan.
-  function add({ projectId, title, details, artifacts, related, kind, work, group, tryOut, agents, permissions, start: startNow }, { from, jira, scheduled, approve } = {}) {
+  // is built before they say OK to the plan. `checks` are the boxes of that part, and only ever come from Orkovo.
+  function add({ projectId, title, details, artifacts, related, kind, work, group, tryOut, agents, permissions, start: startNow }, { from, jira, scheduled, approve, checks } = {}) {
     if (!getConfig().projects.some((project) => project.id === projectId)) throw new Error('Choose a project first.')
     const name = String(title ?? '').trim().slice(0, 300)
     if (!name) throw new Error('Say what you want done.')
@@ -1540,7 +1568,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     const task = {
       id: newId(), projectId, kind: kind === 'map' ? 'map' : 'task', work: kind !== 'map' && !tryOut && WORKS.includes(work) ? work : 'code', title: name, details: String(details ?? '').slice(0, 50_000), ...(most && { maxAgents: most }), ...(chosen && { permissions: chosen }),
       artifacts: (Array.isArray(artifacts) ? artifacts : []).slice(0, 20).map(({ slug, title: label, url }) => ({ slug: String(slug), title: String(label), url: String(url) })),
-      ...(Array.isArray(related) && { related: related.map(String) }), ...(tryOut === true && { tryOut }), ...(from && { from }), ...(jira && { jira }), ...(scheduled && { scheduled }), ...(approve && { approve: true }), group: line(group, 80),
+      ...(Array.isArray(related) && { related: related.map(String) }), ...(tryOut === true && { tryOut }), ...(from && { from }), ...(checks && { checks }), ...(jira && { jira }), ...(scheduled && { scheduled }), ...(approve && { approve: true }), group: line(group, 80),
       status: 'upcoming', step: '', steps: [], round: 0, loops: {}, runs: [], createdAt: now(), updatedAt: now(),
     }
     saveTask(task)
@@ -1672,8 +1700,11 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
           if (text === CHOICE.yes) beginThere(task, run)
           else Object.assign(run, { status: 'done', summary: text === CHOICE.skip ? 'Skipped. You said no.' : `Skipped. You said: ${text}` })
         } else {
+          const fix = `${text === CHOICE.fix ? 'Fix this' : text}:\n${run.found}`
+          // A run of fixes would have no boxes, so with open ones the same run goes on.
+          if (text !== CHOICE.carryOn && unticked(run).length) return again(fix)
           run.status = 'done'
-          if (text !== CHOICE.carryOn) sendBack(task, stepOf(task, run.step), `${text === CHOICE.fix ? 'Fix this' : text}:\n${run.found}`)
+          if (text !== CHOICE.carryOn) sendBack(task, stepOf(task, run.step), fix)
         }
       })
       if (reply) {

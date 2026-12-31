@@ -7347,7 +7347,7 @@ test('a plan is written as files, ticked, read back after a change, replaced by 
   assert.match(calls[3].prompt, /# Your piece\nSecond\nChanged by hand\./)
   assert.deepEqual(engine.todo(id), {
     title: 'Shop', plan: 'Do it better.', file: 'plan.md',
-    items: [{ title: '../../escape [me]', details: 'First.', state: 'done', file: '01-escape-me.md' }, { title: 'Second', details: 'Changed by hand.', state: 'now', file: '02-second.md' }],
+    items: [{ title: '../../escape [me]', details: 'First.', state: 'done', checks: [], file: '01-escape-me.md' }, { title: 'Second', details: 'Changed by hand.', state: 'now', checks: [], file: '02-second.md' }],
   })
   assert.equal(engine.todoFile(id, '02-second.md'), path.join(dir, '02-second.md'))
   for (const name of ['../plan.md', path.join(dir, 'plan.md'), '03-third.md', '', undefined]) assert.throws(() => engine.todoFile(id, name), /not part of this TODO/)
@@ -7366,6 +7366,126 @@ test('a plan is written as files, ticked, read back after a change, replaced by 
   await settled()
   await calls[4].reply({ status: 'done', plan: 'Just do it.', subtasks: [] })
   assert.deepEqual(fs.readdirSync(path.join(HOME, 'todos', task().id)), ['plan.md'])
+})
+
+const miniFile = (id, name) => fs.readFileSync(path.join(HOME, 'todos', id, name), 'utf8')
+const boxes = (...list) => list.map(([text, done]) => ({ text, done }))
+
+test('a mini task is done only when its boxes are ticked, and then its file shows them', async (t) => {
+  const { calls, engine, task, ask, use } = await withTools(t, { approvePlan: false, steps: [step('plan'), step('build')] })
+  const { id } = engine.add({ projectId: 'p', title: 'Shop', start: true })
+  await until(() => calls.length === 1)
+  await calls[0].reply({ status: 'done', plan: 'Do it.', subtasks: [{ title: 'Page', details: 'Make it.', checks: ['It opens', ' It says\nhello ', '', 7] }, { title: 'Notes', details: 'Write them.', dependsOn: [0] }] })
+  await until(() => calls.length === 2)
+  const builds = () => task().runs.filter((run) => run.kind === 'build')
+  assert.match(calls[1].prompt, /# Boxes to tick\n1\. \[ \] It opens\n2\. \[ \] It says hello\nTick each one[^\n]*Use the tool "tick" of "live"\./)
+  assert.deepEqual((await ask(calls[1], 'tools/list')).result.tools.map((item) => item.name), ['tick'])
+  for (const box of [0, 3, 'one', undefined]) assert.match(await use(calls[1], 'tick', { box }), /^ERROR There is no box .*Yours go from 1 to 2\./)
+  assert.equal(await use(calls[1], 'tick', { box: 1 }), 'Ticked. Still open:\n2. It says hello')
+  assert.deepEqual(engine.todo(id).items[0].checks, boxes(['It opens', true], ['It says hello', false]), 'at once, while it works')
+  assert.match(miniFile(id, '01-page.md'), /- \[x\] It opens\n- \[ \] It says hello\n/)
+
+  await calls[1].reply({ status: 'done' })
+  await until(() => calls.length === 3)
+  assert.match(calls[2].prompt, /^These boxes are not ticked:\n2\. It says hello\n\nFix it/)
+  assert.deepEqual([calls[2].resume, builds().length, builds()[1].status], ['s', 2, 'queued'], 'the same run goes on, and the next one waits')
+  assert.equal(await use(calls[2], 'tick', { box: '2' }), 'Ticked. All your boxes are ticked.')
+  await calls[2].reply({ status: 'done' })
+  await until(() => calls.length === 4)
+  assert.equal(checklistOf(task())[0].state, 'done')
+  assert.match(miniFile(id, '01-page.md'), /- \[x\] It opens\n- \[x\] It says hello\n/)
+
+  // One without boxes is as before.
+  assert.deepEqual([calls[3].service, builds()[1].checks, checklistOf(task())[1].checks], [undefined, undefined, undefined])
+  assert.doesNotMatch(calls[3].prompt, /Boxes to tick/)
+  assert.equal(miniFile(id, '02-notes.md'), '# Notes\n\nWrite them.\n')
+  await calls[3].reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+})
+
+test('with a box still open after the last try the person is asked, and the same run goes on with its boxes', async (t) => {
+  const { calls, engine, task, waiting, use } = await withTools(t, { approvePlan: false, steps: [step('plan'), step('build', { back: 'build', must: 'exit 1' })] })
+  const { id } = engine.add({ projectId: 'p', title: 'Shop', start: true })
+  await until(() => calls.length === 1)
+  await calls[0].reply({ status: 'done', subtasks: [{ title: 'Page', details: 'Make it.', checks: ['It opens', 'It greets'] }] })
+  await until(() => calls.length === 2)
+  const runs = () => task().runs.filter((run) => run.kind === 'build')
+  const asks = async (text) => {
+    await calls.at(-1).reply({ status: 'done' })
+    await until(() => waiting())
+    assert.deepEqual([waiting().id, waiting().question.text], [runs()[0].id, `${text} What should happen?`])
+  }
+  await calls[1].reply({ status: 'done' })
+  await until(() => calls.length === 3)
+  assert.match(calls[2].prompt, /The command "exit 1" has to work[\s\S]*These boxes are not ticked:\n1\. It opens\n2\. It greets/, 'also with a step to go back to, and the other failure stays')
+  await asks('Build left 2 boxes unticked.')
+
+  engine.answer(id, waiting().id, CHOICE.fix)
+  await until(() => calls.length === 4)
+  assert.match(calls[3].prompt, /^Fix this:\n[\s\S]*These boxes are not ticked/)
+  assert.deepEqual([calls[3].resume, task().round, runs().length], ['s', 0, 1])
+  await use(calls[3], 'tick', { box: 1 })
+  await asks('Build left 1 box unticked.')
+
+  engine.answer(id, waiting().id, 'Look again')
+  await until(() => calls.length === 5)
+  assert.match(calls[4].prompt, /^Look again:\n/)
+  await asks('Build left 1 box unticked.')
+  engine.answer(id, waiting().id, CHOICE.carryOn)
+  await settled()
+  assert.deepEqual([task().status, runs().length, runs()[0].checks], ['done', 1, boxes(['It opens', true], ['It greets', false])])
+})
+
+test('the boxes of a mini task are those in its file when building starts, and only in its Checklist', async (t) => {
+  const { calls, engine, task, waiting, use } = await withTools(t, { steps: [step('plan'), step('build')] })
+  const { id } = engine.add({ projectId: 'p', title: 'Shop', start: true })
+  await until(() => calls.length === 1)
+  await calls[0].reply({ status: 'done', plan: 'Do it.', subtasks: [{ title: 'Page', details: 'Make it.', checks: ['It opens', 'It is blue'] }] })
+  assert.equal(miniFile(id, '01-page.md'), '# Page\n\nMake it.\n\n## Checklist\n\n- [ ] It opens\n- [ ] It is blue\n')
+  assert.deepEqual(engine.todo(id).items[0].checks, boxes(['It opens', false], ['It is blue', false]))
+
+  // A box too many stays as text.
+  fs.writeFileSync(path.join(HOME, 'todos', id, '01-page.md'), `# Page\n\n## Checklist\n\n${Array.from({ length: 21 }, (_, at) => `- [ ] Box ${at + 1}`).join('\n')}\n`)
+  const many = engine.todo(id).items[0]
+  assert.deepEqual([many.details, many.checks.length], ['- [ ] Box 21', 20])
+
+  // One ticked, one removed and one added by hand. Boxes elsewhere are only text, and so is a note among the boxes.
+  const mine = '# Page\r\n\r\nMake it.\r\n- [ ] Only a note\r\n\r\n## Checklist\r\n\r\n- [x] It opens\r\n- [ ] It works offline\r\n\r\nAlso make the button blue.\r\n- It works with the keyboard\r\n\r\n## After\r\n\r\n- [ ] Not one either\r\n'
+  fs.writeFileSync(path.join(HOME, 'todos', id, '01-page.md'), mine)
+  const { details, checks } = engine.todo(id).items[0]
+  assert.deepEqual([details, checks], ['Make it.\n- [ ] Only a note\n\nAlso make the button blue.\n- It works with the keyboard\n\n## After\n\n- [ ] Not one either', boxes(['It opens', true], ['It works offline', false])])
+  engine.answer(id, waiting().id, CHOICE.build)
+  await until(() => calls.length === 2)
+  assert.match(calls[1].prompt, /# Boxes to tick\n1\. \[x\] It opens\n2\. \[ \] It works offline\nTick/)
+  assert.doesNotMatch(calls[1].prompt, /It is blue|## Checklist/)
+  assert.match(calls[1].prompt, /Also make the button blue\.\n- It works with the keyboard/)
+  assert.equal(miniFile(id, '01-page.md'), mine)
+  await use(calls[1], 'tick', { box: 2 })
+  assert.equal(miniFile(id, '01-page.md'), mine.replace('- [ ] It works', '- [x] It works'), 'only the mark changes')
+  await calls[1].reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+})
+
+test('a mini task in a related project gets the boxes there, and the ticks come back', async (t) => {
+  const other = { id: 'q', name: 'Shop API', path: folder(true), tags: [], links: {}, overrides: {} }
+  const { calls, engine, task, use } = await withTools(t, { approvePlan: false, steps: [step('plan'), step('build')] }, { more: [other] })
+  const config = store.getConfig()
+  config.projects[0].links = { q: { level: 'change', ask: false, hand: true, tags: [] } }
+  config.projects[1].overrides = store.overrideFactory(config.spaces.work.factory, {}, { steps: [step('plan'), step('build')] })
+  store.saveConfig(config)
+  const { id } = engine.add({ projectId: 'p', title: 'Both', start: true })
+  await until(() => calls.length === 1)
+  await calls[0].reply({ status: 'done', subtasks: [{ title: 'Add the call', details: 'In the API.', project: 'Shop API', checks: ['It answers'] }] })
+  await until(() => calls.length === 2)
+  assert.match(calls[1].prompt, /# Boxes to tick\n1\. \[ \] It answers\n/)
+  await use(calls[1], 'tick', { box: 1 })
+  await calls[1].reply({ status: 'done' })
+  await until(() => task('Both').status === 'done')
+  assert.deepEqual(task('Both').runs.find((run) => run.childId).checks, boxes(['It answers', true]))
+  assert.match(miniFile(id, '01-add-the-call.md'), /- \[x\] It answers\n/)
+
+  // Boxes are never taken from what is typed or sent in.
+  assert.equal(engine.add({ projectId: 'p', title: 'Typed', checks: boxes(['Sneaked in', false]) }).checks, undefined)
 })
 
 test('for a project on both sides, the sidebar and the skills of an agent follow the Claude plan in use', async (t) => {

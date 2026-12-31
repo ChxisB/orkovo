@@ -187,7 +187,7 @@ export type Side = {
  */
 export type PlanPart = { limits: Record<string, number>; today: { all: number; own: number } | null }
 /** The plan of a task and its mini tasks. `file` is the name of the file to open it with, and empty while there is no plan. */
-export type Todo = { title: string; plan: string; file: string; items: { title: string; details: string; state: Part['state']; file: string }[] }
+export type Todo = { title: string; plan: string; file: string; items: { title: string; details: string; state: Part['state']; file: string; checks: { text: string; done: boolean }[] }[] }
 
 export type Schedule = { id: string; title: string; kind: 'remind' | 'task'; projectId: string; on: boolean; repeat: boolean; days?: number[]; time?: string; at?: string; next: string | null; last?: string | null }
 export type CloudSchedule = { id: string; title: string; days?: number[]; time?: string; next: string | null; on: boolean; account?: string }

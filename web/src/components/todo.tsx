@@ -2,7 +2,7 @@
 import { useRef, useState } from 'react'
 import { ArrowUpRightIcon, ChevronRightIcon, FileTextIcon, WorkflowIcon, XIcon } from 'lucide-react'
 import { StateWord, Word } from '@/components/bits'
-import { Mark, Progress } from '@/components/checklist'
+import { BoxCount, BoxList, Mark, Progress } from '@/components/checklist'
 import { FlowDialog } from '@/components/flow-dialog'
 import { Markdown } from '@/components/markdown'
 import { Main } from '@/components/task-extras'
@@ -85,11 +85,13 @@ function Body({ task, close }: { task: Task; close: () => void }) {
                       <Mark state={state} />
                       <span className={cn('min-w-0 flex-1 wrap-anywhere', state === 'done' && 'text-muted-foreground line-through')}>{item.title}</span>
                       {!['todo', 'done'].includes(state) && <Word tone={PART[state].tone} className="mt-0.5">{PART[state].label}</Word>}
+                      <BoxCount checks={item.checks} />
                       <ChevronRightIcon aria-hidden className={cn('mt-1 size-3.5 shrink-0 text-muted-foreground transition-transform', on && 'rotate-90')} />
                     </button>
                     {on && (
                       <div className="flex flex-col items-start gap-2 pr-3 pb-3 pl-9.5">
                         {item.details ? <Markdown text={item.details} /> : <p className="text-muted-foreground">Nothing more is said about this one.</p>}
+                        <BoxList checks={item.checks} />
                         <Button variant="ghost" size="sm" className="-ml-2.5 text-muted-foreground" onClick={() => openFile(item.file)}><FileTextIcon />Open its file</Button>
                       </div>
                     )}
