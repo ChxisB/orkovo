@@ -71,6 +71,7 @@ a part and do it later.
 | Can I see a change before it is built? | Yes. A [flow map](#flow-maps) shows how it works now and how it will work |
 | Can I see and steer my chats? | Yes. Every Claude Code chat in your projects is [in one list](#chats), with your tasks |
 | Can I see what a chat used? | Yes. The [sidebar](#the-sidebar) shows the lines changed, the cost, the tokens and your limits |
+| How much of my computer does it use? | The bottom left shows the CPU and GPU that Orkovo uses. Press it to see each task and chat |
 | Can I see how my projects are doing? | Yes. The [Dashboard](#dashboard) shows all of them, and each one has an Overview |
 | Can it work through a list by itself? | Yes. Put tasks in [a plan](#plans) and let the plan run |
 | What if my plan runs out? | The work waits, and [carries on by itself](#when-a-plan-runs-out) when your plan starts again |

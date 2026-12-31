@@ -4612,6 +4612,7 @@ test('the first steps set up a side at once: its projects and its factory', asyn
     const call = async (method, url, body) => (await fetch(link.origin + '/api/' + url, { method, headers: { cookie }, body: body && JSON.stringify(body) })).json()
     const { spaces } = await call('GET', 'state')
     assert.deepEqual([spaces.work.ready, spaces.personal.ready, spaces.personal.fromWork], [undefined, undefined, undefined])
+    assert.deepEqual(await call('GET', 'use'), { cpu: null, gpu: null, rows: [] }, 'a first reading has nothing to compare with')
     assert.deepEqual(spaces.work.factory.steps.map((item) => item.name), ['Plan', 'Build', 'Code review', 'Security', 'Test', 'Ship'])
 
     const inside = async () => (await call('POST', 'folders/inside', { path: root })).folders.map(({ name, about, side }) => [name, about.split(', ')[0], side])
@@ -6785,4 +6786,158 @@ test('for a project on both sides, the sidebar and the skills of an agent follow
   const chats = createChats({ factory: engine, notify() {}, runAI() {} })
   assert.equal((await chats.taskSide(task().id)).account, 'personal')
   await calls[0].reply({ status: 'done' })
+})
+
+test('use: what each system tells about its programs is read', async () => {
+  const { parsePs, parseUsage, parseIoreg, parseApps, parseStat, parseDrm, parsePmon, parseWindows, adding } = await import('./use.mjs')
+
+  assert.deepEqual(parsePs('    1     0\n  148     1\n'), [{ pid: 1, ppid: 0 }, { pid: 148, ppid: 1 }])
+  const usage = Buffer.alloc(296)
+  for (const [offset, ticks] of [[16, 100], [24, 20], [80, 5000], [96, 30], [104, 4]]) usage.writeBigUInt64LE(BigInt(ticks), offset)
+  assert.deepEqual(parseUsage(`now 9000\n148 ${usage.toString('base64')}\n`, 0.5), { now: 4500, of: new Map([[148, { start: 2500, cpu: 60, kids: 17 }]]) })
+
+  const client = (pid, ...times) => `+-o AGXDeviceUserClient  <class AGXDeviceUserClient>\n    {\n      "AppUsage" = (${times.map((ns) => `{"API"="Metal","accumulatedGPUTime"=${ns}}`)})\n      "IOUserClientCreator" = "pid ${pid}, An app"\n    }\n`
+  assert.deepEqual(parseIoreg(client(7, 2e6, 3e6) + client(7, 1e6) + client(8)), new Map([[7, 6]]))
+  assert.equal(parseIoreg(''), null, 'a computer whose graphics card tells nothing')
+
+  const app = (number, name, pid) => `${number}) "${name}" ASN:0x0-0x1:\n    bundleID="x"\n    pid = ${pid} token=[pid=${pid}]\n`
+  assert.deepEqual(parseApps(app(1, 'Orkovo', 10) + app(2, 'Orkovo Web Content', 11) + app(3, 'AutoFill (Orkovo)', 12) + app(4, 'Finder', 13)), [10, 11])
+
+  assert.deepEqual(parseStat('42 (a (odd) name) S 7 42 42 0 -1 4194560 100 0 0 0 150 50 30 20 20 0 1 0 12345 0 0'), { pid: 42, ppid: 7, name: 'a (odd) name', start: 123450, cpu: 2000, kids: 500 })
+  const drm = 'pos:\t0\ndrm-driver:\ti915\ndrm-pdev:\t0000:00:02.0\ndrm-client-id:\t7\ndrm-engine-render:\t2000000 ns\ndrm-engine-copy:\t1000000 ns\ndrm-engine-capacity-video:\t2\n'
+  assert.deepEqual(parseDrm(drm), { client: '0000:00:02.0 7', ms: 3 })
+  assert.equal(parseDrm('drm-driver:\txe\ndrm-client-id:\t8\ndrm-cycles-rcs:\t100\n'), null)
+  assert.equal(parseDrm('pos:\t0\nflags:\t02\n'), null)
+  const pmon = '# gpu         pid  type     sm    mem  command\n# Idx           #   C/G      %      %  name\n    0        1234     C     40     10  a\n    1        1234     C      5      1  a\n    0        5678     G      -      -  b\n    1           -     -      -      -  -\n'
+  assert.deepEqual(parsePmon(pmon), new Map([[1234, 45], [5678, 0]]))
+  assert.equal(parsePmon('NVIDIA-SMI has failed'), null)
+
+  const programs = ['now 90000000', '100 4 10000000 10000 20000 node.exe', '200 100 10000000 0 5000 claude.exe', '300 100 500000 1 1 older than "its parent".exe', '400 999 20000000 1 1 orphan.exe']
+  const { now, list, gpu } = parseWindows(programs.join('\n'))
+  assert.equal(now, 9000)
+  assert.deepEqual(list.map(({ pid, ppid, cpu, kids }) => [pid, ppid, cpu, kids]), [[100, 0, 3, null], [200, 100, 0.5, null], [300, 0, 0.0002, null], [400, 0, 0.0002, null]])
+  assert.equal(gpu, null, 'a computer whose graphics card tells nothing')
+  const engine = (percent, pid, number, type) => `gpu ${percent} pid_${pid}_luid_0x00000000_0x0000D6B8_phys_0_eng_${number}_engtype_${type}`
+  assert.deepEqual(parseWindows([...programs, 'gpu', engine(40, 100, 0, '3D'), engine(70, 100, 3, 'VideoDecode'), engine(5, 200, 0, '3D')].join('\n')).gpu, new Map([[100, 70], [200, 5]]))
+  assert.deepEqual(parseWindows([...programs, 'gpu'].join('\n')).gpu, new Map(), 'a card that nothing uses')
+
+  // How busy a card was is added up as time, from the first look on.
+  const add = adding()
+  assert.deepEqual(add(1000, new Map([[1, 50]])), new Map([[1, 0]]))
+  assert.deepEqual(add(5000, new Map([[1, 50]])), new Map([[1, 2000]]))
+  assert.deepEqual(add(9000, new Map([[1, 25], [2, 100]])), new Map([[1, 3000], [2, 4000]]))
+  assert.deepEqual(add(100_000, new Map([[2, 10]])), new Map([[2, 7000]]))
+})
+
+test('use: a program counts for who it was started for, also after its parent ended', async () => {
+  const { family, owned } = await import('./use.mjs')
+  const one = { kind: 'task', id: 'one', title: 'One', projectId: 'p' }
+  const program = (pid, ppid, start = 1000 + pid) => ({ pid, ppid, start, cpu: 0, kids: 0, gpu: 0 })
+  const all = [program(1, 0), program(10, 1), program(20, 10), program(30, 20), program(40, 30), program(50, 10), program(99, 1)]
+  assert.deepEqual(family(all, new Set([10])).map((item) => item.pid), [10, 20, 30, 40, 50])
+  const owners = (list) => Object.fromEntries(list.map((item) => [item.pid, item.owner?.id ?? '']))
+
+  const first = owned(all, new Map([[20, one]]))
+  assert.deepEqual(owners(first), { 1: '', 10: '', 20: 'one', 30: 'one', 40: 'one', 50: '', 99: '' })
+  // The run ended. What it left behind has no parent any more, and still counts for the task.
+  const later = owned([program(10, 1), program(30, 1), program(40, 30)], new Map(), first)
+  assert.deepEqual(owners(later), { 10: '', 30: 'one', 40: 'one' })
+  // A new program with the number of an old one.
+  assert.deepEqual(owners(owned([program(30, 1, 9000), program(40, 30, 9001)], new Map(), later)), { 30: '', 40: '' })
+  // One that is just ending can not be read, and keeps what was known.
+  const [ending] = owned([{ pid: 30, ppid: 1, start: 0, cpu: 0, kids: 0, gpu: 0 }], new Map(), later)
+  assert.deepEqual([ending.start, ending.owner], [1030, one])
+})
+
+test('use: two readings give the percent of the whole computer, for each task and chat', async () => {
+  const { percents, look } = await import('./use.mjs')
+  const one = { kind: 'task', id: 'one', title: 'One', projectId: 'p' }
+  const talk = { kind: 'chat', id: 'talk', title: 'Talk', projectId: 'q' }
+  const program = (pid, ppid, cpu, more) => ({ pid, ppid, start: pid, cpu, kids: 0, gpu: 0, ...more })
+  const at = (now, ...list) => ({ now, gpu: true, list })
+  const server = 1
+  const use = (before, after) => percents(before, after, { server, cores: 4 })
+  assert.deepEqual(use(undefined, at(1000, program(1, 0, 0))), { cpu: null, gpu: null, rows: [] })
+
+  // In 4 seconds on 4 cores, 160 ms is one percent. A short program ran and ended inside the shell of the task.
+  const before = at(1000, program(1, 0, 100, { kids: 5000 }), program(2, 1, 1000, { owner: one, kids: 100 }), program(3, 2, 640, { owner: one }), program(4, 1, 50, { owner: talk }))
+  const after = at(
+    5000,
+    // A whole run of the server ended, which is not the work of "Orkovo itself".
+    program(1, 0, 260, { kids: 65_000 }),
+    program(2, 1, 1000, { owner: one, kids: 100 + 640 + 1600, gpu: 400 }),
+    program(4, 1, 370, { owner: talk }),
+    // Seen for the first time, but running since long ago.
+    program(5, 2, 9999, { owner: one }),
+    // Started since the last reading.
+    program(6, 4, 160, { owner: talk, start: 2000 }),
+  )
+  assert.deepEqual(use(before, after), {
+    cpu: 14,
+    gpu: 10,
+    rows: [
+      { ...one, cpu: 10, gpu: 10 },
+      { ...talk, cpu: 3, gpu: 0 },
+      { kind: '', id: '', title: 'Orkovo itself', projectId: '', cpu: 1, gpu: 0 },
+    ],
+  })
+  // Its parent is gone too, so nobody has its time now, and nothing is taken off another.
+  assert.equal(use(before, at(5000, program(1, 0, 100), program(4, 1, 370, { owner: talk }))).cpu, 2)
+  // Where the time of ended programs is unknown, nothing is taken off either.
+  assert.equal(use(at(1000, program(1, 0, 0), program(2, 1, 0, { kids: null, owner: one }), program(3, 2, 640, { owner: one })), at(5000, program(1, 0, 0), program(2, 1, 160, { kids: null, owner: one }))).cpu, 1)
+
+  const blind = use({ ...before, gpu: false }, after)
+  assert.deepEqual([blind.gpu, blind.rows.map((row) => row.gpu), blind.cpu], [null, [null, null, null], 14])
+
+  // A full computer whose readings came a little unevenly.
+  const full = use(at(1000, program(1, 0, 0), program(2, 1, 0, { owner: one })), at(5000, program(1, 0, 8000), program(2, 1, 9000, { owner: one })))
+  assert.deepEqual([full.cpu, full.rows.reduce((sum, row) => sum + row.cpu, 0)], [100, 100])
+
+  // What was read long ago is not compared with: it starts again.
+  let now = 1000
+  const read = async () => ({ now, gpu: false, own: [], list: [program(process.pid, 0, now / 10, { start: 1 })] })
+  assert.equal((await look(read)).cpu, null)
+  now += 4000
+  assert.ok((await look(read)).cpu > 0)
+  now += 40_000
+  assert.equal((await look(read)).cpu, null)
+})
+
+test('use: a busy program is found under who it works for, on this system', async () => {
+  const { working } = await import('./run.mjs')
+  const { look } = await import('./use.mjs')
+  const owner = { kind: 'task', id: 'busy', title: 'Busy', projectId: 'p' }
+  // It ends by itself after half a minute, whatever happens to this test.
+  const child = working.run(owner, () => spawn(process.execPath, ['-e', 'for (const end = Date.now() + 30_000; Date.now() < end; );'], { stdio: 'ignore' }))
+  try {
+    await look()
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    const { cpu, rows } = await look()
+    const row = rows.find((item) => item.id === 'busy')
+    assert.ok(row?.cpu > 0 && cpu >= row.cpu, JSON.stringify(rows))
+    assert.deepEqual([row.kind, row.title, row.projectId], ['task', 'Busy', 'p'])
+  } finally {
+    child.kill()
+  }
+})
+
+test('use: the menu names only what this view has, and gives the rest as one total for each side', async (t) => {
+  // Loaded by vite, which `npm ci` puts in web, as the file has JSX in it.
+  const { createServer } = await import('../web/node_modules/vite/dist/node/index.js')
+  const vite = await createServer({ root: path.join(import.meta.dirname, '../web'), appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] } })
+  t.after(() => vite.close())
+  const { linesOfUse } = await vite.ssrLoadModule('/src/components/app-sidebar.tsx')
+
+  const projects = [{ id: 'shop', space: 'work' }, { id: 'diary', space: 'personal' }, { id: 'tool', space: 'work', both: true }]
+  const row = (kind, id, projectId, cpu, gpu) => ({ kind, id, title: `Name of ${id}`, projectId, cpu, gpu })
+  const itself = { kind: '', id: '', title: 'Orkovo itself', projectId: '', cpu: 1, gpu: 0 }
+  const rows = [row('task', 'a', 'shop', 8, 1), row('task', 'b', 'diary', 4, 2), row('chat', 'c', 'diary', 2, 3), row('task', 'd', 'tool', 5, 4), itself]
+  const lines = (view, gpu = 10) => linesOfUse({ cpu: 20, gpu, rows }, projects, view).map((line) => [line.name, line.to, line.cpu, line.gpu])
+
+  assert.deepEqual(lines('work'), [['Name of a', '#/tasks/a', 8, 1], ['Personal', '', 6, 5], ['Name of d', '#/tasks/d', 5, 4], ['Orkovo itself', '', 1, 0]])
+  assert.deepEqual(lines('personal'), [['Work', '', 8, 1], ['Name of d', '#/tasks/d', 5, 4], ['Name of b', '#/tasks/b', 4, 2], ['Name of c', '#/projects/diary/chat/c', 2, 3], ['Orkovo itself', '', 1, 0]])
+  // Combined has only the folders that are on both sides.
+  assert.deepEqual(lines('both'), [['Work', '', 8, 1], ['Personal', '', 6, 5], ['Name of d', '#/tasks/d', 5, 4], ['Orkovo itself', '', 1, 0]])
+  // Without a figure for the graphics card, a total of a side has none either.
+  assert.equal(lines('work', null)[1][3], null)
 })
