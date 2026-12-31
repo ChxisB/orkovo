@@ -172,11 +172,22 @@ export function sentBack(task: Task) {
   const now = loopOf(task)
   return task.status === 'active' && now && now.step.id !== task.step ? now.step : undefined
 }
+/** What is being done in a step: by the step itself first, then by what sort of step it is, as for its icon. */
+const STAGE: Record<string, string> = {
+  outline: 'Outlining', write: 'Writing', finish: 'Finishing', research: 'Researching', report: 'Writing the report', do: 'Doing the work',
+  plan: 'Planning', build: 'Building', review: 'Checking', security: 'Checking security', test: 'Testing', docs: 'Writing the docs', ship: 'Shipping', map: 'Drawing the flow', try: 'Testing',
+}
+/** A step that the person made has only its own name. */
+function stageOf(task: Task) {
+  const step = stepNow(task)
+  return step ? (STAGE[step.id] ?? STAGE[step.kind] ?? step.name) : STATUS.working.label
+}
 /** What the task does now, in the words of its page. */
 export function statusNow(task: Task): { label: string; tone: Tone } {
   const status = statusOf(task)
   if (status === 'working' && task.trying) return { label: 'Being tried out', tone: 'blue' }
   if (status === 'working' && sentBack(task)) return { label: 'Fixing a problem', tone: 'amber' }
+  if (status === 'working') return { label: stageOf(task), tone: 'blue' }
   if (status === 'limit') return { label: `Carries on at ${clock(limitOf(task)!)}`, tone: 'plain' }
   return STATUS[status]
 }

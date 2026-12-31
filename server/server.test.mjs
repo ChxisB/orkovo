@@ -555,6 +555,19 @@ test('the page says which loop a task is in, also after more loops than its step
   assert.equal(progressText(task(2)), 'Build, loop 2')
 })
 
+test('a TODO that is worked on says its stage', async () => {
+  const { statusNow } = await import('../web/src/lib/format.ts')
+  const label = (id, more = {}, task = {}) => statusNow({ status: 'active', step: id, steps: [{ id, kind: id, name: id, ...more }], loops: {}, runs: [{ status: 'running' }], ...task }).label
+  assert.deepEqual(['plan', 'build', 'test', 'review'].map((id) => label(id)), ['Planning', 'Building', 'Testing', 'Checking'])
+  assert.equal(label('check', { kind: 'review' }), 'Checking')
+  assert.equal(label('write', { kind: 'build' }), 'Writing')
+  assert.equal(label('own-1', { kind: 'own', name: 'Translate' }), 'Translate')
+  assert.equal(label('build', {}, { steps: [] }), 'Working')
+  assert.equal(label('build', {}, { trying: true }), 'Being tried out')
+  assert.equal(label('build', {}, { loops: { test: 1 }, steps: [{ id: 'build', kind: 'build' }, { id: 'test', kind: 'test', back: 'build', max: 2 }] }), 'Fixing a problem')
+  assert.equal(label('build', {}, { runs: [{ status: 'waiting', question: {} }] }), 'Needs your answer')
+})
+
 test('a step that does not send work back asks at once', async () => {
   const { engine, calls, waiting } = setup({ steps: [step('build'), step('test', { back: '' })] })
   engine.add({ projectId: 'p', title: 'Ask', start: true })

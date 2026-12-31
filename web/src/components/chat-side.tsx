@@ -7,7 +7,7 @@ import { TodoDialog } from '@/components/todo'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { useRead, useStore, withSteps, type PlanPart, type Side, type Task } from '@/lib/api'
-import { aiName, dollars, limitName, limitTitle, short, statusNow, whole, type Tone } from '@/lib/format'
+import { aiName, busyRuns, dollars, limitName, limitTitle, short, statusNow, statusOf, whole, type Tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const SERVER: Record<string, [string, Tone]> = { connected: ['Connected', 'green'], 'needs-auth': ['Needs sign-in', 'amber'], failed: ['Failed', 'red'], used: ['Used', 'plain'], pending: ['Connecting', 'plain'], disabled: ['Turned off', 'plain'] }
@@ -85,6 +85,7 @@ const Head = ({ children, action }: { children: ReactNode; action?: ReactNode })
 function TodoLine({ task, onOpen }: { task: Task; onOpen: () => void }) {
   const { send } = useStore()
   const { label, tone } = statusNow(task)
+  const doing = statusOf(task) === 'working' && busyRuns(task)[0]?.activity
   const list = task.checklist ?? []
   const done = task.status === 'done'
   const Icon = done ? CircleCheckIcon : tone === 'blue' ? LoaderCircleIcon : tone === 'amber' ? CircleAlertIcon : tone === 'red' ? CircleXIcon : CircleIcon
@@ -98,6 +99,7 @@ function TodoLine({ task, onOpen }: { task: Task; onOpen: () => void }) {
             {tone === 'plain' || done ? label : <span className={cn('font-medium', tone === 'blue' ? 'text-tone-blue-fg' : tone === 'amber' ? 'text-tone-amber-fg' : tone === 'red' ? 'text-tone-red-fg' : 'text-tone-green-fg')}>{label}</span>}
             {!done && list.length > 0 && <> · {list.filter((item) => item.state === 'done').length} of {list.length}<span className="sr-only"> done</span></>}
           </span>
+          {doing && <span className="block truncate text-xs text-muted-foreground" title={doing}>{doing}</span>}
         </span>
       </button>
       {task.status === 'upcoming' && <Button variant="outline" size="sm" className="mt-1.5 h-7 border-control px-2.5 text-[13px]" aria-label={`Start: ${task.title}`} onClick={() => send('POST', `/tasks/${task.id}/start`, {})}>Start</Button>}
