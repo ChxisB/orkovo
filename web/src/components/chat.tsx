@@ -1,5 +1,5 @@
 // A chat: reading it, one line about it in a list, the conversation, and how a new one starts. The Chats page and each project use these.
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AppWindowIcon, FileDiffIcon, ListChecksIcon, SquareIcon, WorkflowIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { AiSelect } from '@/components/ai'
@@ -15,10 +15,15 @@ import { Questions, useTaskQuestion, useTomorrow, type Asked } from '@/component
 import { Beside, Foot, keepPlace, Log, Mine, NowLine, useEnd, usePanel, Who } from '@/components/story'
 import { Button } from '@/components/ui/button'
 import { SidebarTrigger } from '@/components/ui/sidebar'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useViewer } from '@/components/viewer'
 import { usePermissionPick } from '@/hooks/use-permission-pick'
 import { aiFor, go, keepSame, request, useStore, withSteps, type Chat, type ChatItem, type ChatPicture, type ChatState, type OpenChat, type Provider, type Task } from '@/lib/api'
 import { aiName, clock, daysAgo, guessWork, isSnoozed, plural, questionsOf, SPACE, todosNow, wordOf, type Tone } from '@/lib/format'
+import { cn } from '@/lib/utils'
+
+// The terminal is large, so a chat that never shows one does not load it.
+const TerminalView = lazy(() => import('@/components/terminal'))
 
 const STATE: Record<ChatState, [string, Tone]> = { ask: ['Needs your answer', 'amber'], work: ['Working', 'blue'], open: ['Nothing running', 'plain'], stop: ['Stopped', 'plain'], done: ['Finished', 'green'] }
 /** In a sentence. */
@@ -164,6 +169,31 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
   const name = aiName(chat.provider)
   const nextRead = chat.provider === 'google' ? 'when it is done with this' : 'at its next step'
 
+  // A chat whose terminal still runs opens in it. Nothing is saved about the view.
+  const { terminal } = chat
+  const [picked, setView] = useState<View>(() => (terminal?.running ? 'terminal' : 'chat'))
+  const view = terminal ? picked : 'chat'
+  // While Claude answers here, the terminal can be picked, and opens when it is done.
+  const off = view === 'chat' && !terminal?.running && !(live && !away) ? terminal?.reason : undefined
+  // While Claude works or asks in the terminal, nothing can be sent from here.
+  const inTerminal = Boolean(terminal?.running) && live
+  useEffect(() => {
+    if (!terminal) return
+    const key = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.altKey || event.metaKey || event.repeat || (event.code !== 'Backquote' && event.key !== '`')) return
+      event.preventDefault()
+      if (off) toast(off)
+      else setView(view === 'chat' ? 'terminal' : 'chat')
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  })
+  // Back from the terminal, the message box takes the cursor: what had it is gone.
+  const talk = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (view === 'chat' && document.activeElement === document.body) talk.current?.querySelector<HTMLElement>(`textarea[aria-label="Message ${name}"]`)?.focus()
+  }, [view, name])
+
   const post = async (what: string, body: object = {}) => {
     const answer = await request<{ id?: string }>('POST', `/chats/${chat.id}/${what}`, body)
     end.atEnd.current = true
@@ -276,6 +306,7 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
             {chat.side && !chat.foreign && <span className="truncate">{SPACE[chat.side].name} plan</span>}
           </p>
         </div>
+        {terminal && <ViewSwitch view={view} off={off} onView={setView} />}
         <div role="group" aria-label="Show beside the chat" className="flex shrink-0 gap-0.5 rounded-[11px] border p-0.5">
           {panels.map(({ id, name, icon: Icon, count }) => (
             <Button key={id} data-panel={id} variant="ghost" size="sm" aria-pressed={side.id === id} title={name} onClick={() => side.flip(id)} className="h-7 rounded-[9px] px-2 text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground">
@@ -286,7 +317,8 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
           ))}
         </div>
         {chat.task && <Quiet asChild><a href={`#/tasks/${chat.task.id}`}>Open task</a></Quiet>}
-        {live && !away && <Quiet disabled={busy} onClick={() => press(() => post('stop'))}><SquareIcon />{chat.task ? 'Stop task' : 'Stop'}</Quiet>}
+        {/* In the terminal, Claude is stopped with Esc. */}
+        {live && !away && !inTerminal && view === 'chat' && <Quiet disabled={busy} onClick={() => press(() => post('stop'))}><SquareIcon />{chat.task ? 'Stop task' : 'Stop'}</Quiet>}
       </header>
       {notice}
     </>
@@ -295,6 +327,8 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
   return (
     <>
       <Beside side={side} top={top} panels={panels}>
+        {/* Only hidden behind the terminal, so what was typed, opened and scrolled stays. */}
+        <div ref={talk} className={view === 'chat' ? 'contents' : 'hidden'}>
         <Log end={end} onClick={onClick}>
           {from > 0 && <Button variant="ghost" size="sm" disabled={busy} className="self-center text-muted-foreground" onClick={() => press(showEarlier)}>Show earlier messages</Button>}
           {/* A step has its own key, so what was opened in it stays open when lines are added. */}
@@ -318,7 +352,11 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
             </div>
           )}
           {chat.problem && <p role="alert" className="rounded-lg border border-tone-red-line bg-tone-red-bg px-3.5 py-2.5 text-sm wrap-anywhere text-tone-red-fg">{chat.problem}</p>}
-          {chat.state === 'ask' && !chat.question && <Card title={`Claude needs you in ${where}`} about="It asks something there. After your answer, this chat goes on." />}
+          {chat.state === 'ask' && !chat.question && (
+            <Card title={`Claude needs you in ${terminal?.running ? 'the terminal' : where}`} about="It asks something there. After your answer, this chat goes on.">
+              {terminal?.running && <Button size="sm" className="mt-3" onClick={() => setView('terminal')}>Open Terminal</Button>}
+            </Card>
+          )}
           {chat.state === 'work' && <NowLine>{chat.doing}</NowLine>}
         </Log>
 
@@ -326,9 +364,10 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
       <Questions items={asked} />
       <MessageBox
         id={chat.id} label={`Message ${name}`} project={chat.projectId ? { id: chat.projectId, name: chat.project } : undefined}
-        placeholder={chat.question ? `Type your own answer, or tell ${name} something else` : `Message ${name}`} modes={modes} start="normal"
-        right={<>{!modes && permission}{chat.provider && <span className="px-1 text-[13px] text-muted-foreground">{name}</span>}</>}
-        hint={chat.state === 'open' && chat.foreign ? `Open in ${where} with an account that this project does not use, so sending from here carries on in a copy.`
+        placeholder={chat.question ? `Type your own answer, or tell ${name} something else` : `Message ${name}`} modes={inTerminal ? undefined : modes} start="normal"
+        off={inTerminal ? 'Claude is working in the terminal. Write there, or wait until it is done.' : undefined}
+        right={<>{!modes && !inTerminal && permission}{chat.provider && <span className="px-1 text-[13px] text-muted-foreground">{name}</span>}</>}
+        hint={inTerminal ? undefined : chat.state === 'open' && chat.foreign ? `Open in ${where} with an account that this project does not use, so sending from here carries on in a copy.`
             : (live || chat.state === 'open') && away && !chat.synced && !state.joinChats
           ? <>{live ? `Claude is working in ${where}. When it is done, you can carry on here in a copy.` : `Open in ${where}, so sending from here carries on in a copy.`} <a href="#/settings/computer" className="underline underline-offset-4 hover:text-foreground">Keep one chat instead</a></>
           : live ? `${away ? `Open in ${where}. ` : ''}${name} reads your message ${nextRead}.` : chat.state === 'open' ? (chat.synced ? `Open in ${where}. Your message goes into the same chat.` : `Open in ${where} since before you let Orkovo write there, so sending from here carries on in a copy. Reopen it there to keep one chat.`) : chat.state === 'stop' ? 'Stopped. Send a message to carry on.' : modes ? undefined : 'Send a message to carry on with this chat.'}
@@ -342,6 +381,12 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
         }}
       />
         </Foot>
+        </div>
+        {view === 'terminal' && (
+          <Suspense fallback={<div className="flex-1 bg-[#282c34]" />}>
+            <TerminalView id={chat.id} at={at} running={Boolean(terminal?.running)} onLeave={() => setView('chat')} />
+          </Suspense>
+        )}
       </Beside>
       {viewer}
     </>
@@ -364,11 +409,33 @@ const Item = memo(function Item({ item, provider, first, onFactory }: { item: Ch
   return <>{first && <Who provider={provider} />}<Said item={item} name={name} /></>
 }, (a, b) => a.item === b.item && a.provider === b.provider && a.first === b.first)
 
-function Card({ title, about }: { title: string; about?: string }) {
+type View = 'chat' | 'terminal'
+/** The same chat as messages, or as the real Claude Code. `off` says why there is no terminal now. */
+function ViewSwitch({ view, off, onView }: { view: View; off?: string; onView: (view: View) => void }) {
+  return (
+    <div role="group" aria-label="View" className="flex gap-0.5 rounded-[10px] bg-sidebar-accent p-0.5">
+      {(['chat', 'terminal'] as const).map((one) => {
+        const why = one === 'terminal' ? off : undefined
+        return (
+          <Tooltip key={one}>
+            <TooltipTrigger asChild>
+              {/* Not disabled, so the keyboard reaches it and reads why. */}
+              <button type="button" aria-pressed={view === one} aria-disabled={why ? true : undefined} onClick={(event) => (why ? event.preventDefault() : onView(one))} className={cn('h-7 rounded-lg px-3 text-[13px] text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-sm', why ? 'opacity-45' : 'hover:text-foreground')}>{one === 'chat' ? 'Chat' : 'Terminal'}</button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{why ?? 'Ctrl+` switches views'}</TooltipContent>
+          </Tooltip>
+        )
+      })}
+    </div>
+  )
+}
+
+function Card({ title, about, children }: { title: string; about?: string; children?: ReactNode }) {
   return (
     <div role="group" aria-label={title} className="rounded-2xl border bg-card px-5 py-4 text-sm">
       <h2 className="text-[17px] leading-6 font-medium wrap-anywhere">{title}</h2>
       {about && <p className="text-muted-foreground wrap-anywhere">{about}</p>}
+      {children}
     </div>
   )
 }

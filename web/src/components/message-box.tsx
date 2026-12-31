@@ -61,8 +61,9 @@ const sizeOf = ({ size }: File) => (size < 1e6 ? `${Math.max(1, Math.round(size 
 /** The box to write in: on Home, in a task and in a chat. Enter sends. `left` and `right` hold the choices for this message. With a `project`, one of its files can be named.
  *  With `modes`, the message goes to Normal, to the Factory or to a test, Tab switches, and `modes` holds the choices that only one of them has.
  *  It starts on the mode chosen last, unless `start` says where this box starts.
+ *  `off` says why nothing can be written now. What was typed is kept for later.
  *  `foot` is a line along the bottom, inside the frame. A button in it needs `type="button"`, or it sends the message. */
-export function MessageBox({ id, label, placeholder, hint, left, right, modes, start, project, foot, focus = true, onSend }: { id: string; label: string; placeholder: string; hint?: ReactNode; left?: ReactNode; right?: ReactNode; modes?: Partial<Record<Mode, ReactNode>>; start?: Mode; project?: { id: string; name: string }; foot?: ReactNode; focus?: boolean; /** Gives false when it was not sent, so the text stays. */ onSend: (message: Message) => Promise<unknown> }) {
+export function MessageBox({ id, label, placeholder, hint, left, right, modes, start, project, foot, off, focus = true, onSend }: { id: string; label: string; placeholder: string; hint?: ReactNode; left?: ReactNode; right?: ReactNode; modes?: Partial<Record<Mode, ReactNode>>; start?: Mode; project?: { id: string; name: string }; foot?: ReactNode; off?: string; focus?: boolean; /** Gives false when it was not sent, so the text stays. */ onSend: (message: Message) => Promise<unknown> }) {
   const [text, setText] = useState(() => drafts.get(id))
   const [chosen, setChosen] = useState<Mode>(() => start ?? lastMode())
   const [picked, setPicked] = useState<Mode>() // by hand, for this message
@@ -117,7 +118,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
   const show = (at: number, from: HTMLElement) => setShown({ at, from, things: files.map((file) => ({ kind: isPicture(file) ? 'picture' : 'document', address: addressOf(file), name: file.name, file })) })
   const send = async (event?: FormEvent) => {
     event?.preventDefault()
-    if (empty || busy) return
+    if (empty || busy || off) return
     voice.drop()
     setBusy(true)
     try {
@@ -134,7 +135,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
   }
   return (
     <form onSubmit={send}>
-      <div className="rounded-[14px] border border-control bg-card shadow-xs focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+      <div className={cn('rounded-[14px] border border-control bg-card shadow-xs focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50', off && 'border-border bg-muted shadow-none')}>
         {files.length > 0 && (
           <ul aria-label="To send" className="flex flex-wrap gap-2.5 px-3.5 pt-3.5">
             {files.map((file, at) => (
@@ -150,9 +151,9 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
           </ul>
         )}
         <textarea
-          ref={box} aria-label={label} autoFocus={focus} rows={2} value={text} placeholder={voice.listening ? 'Speak now' : modes && mode === 'test' ? 'Say what to try, for example: sign up and book a time' : placeholder} readOnly={voice.listening}
+          ref={box} aria-label={label} autoFocus={focus} rows={2} value={off ? '' : text} placeholder={off ?? (voice.listening ? 'Speak now' : modes && mode === 'test' ? 'Say what to try, for example: sign up and book a time' : placeholder)} readOnly={voice.listening || Boolean(off)}
           onChange={(event) => type(event.target.value)}
-          onPaste={(event) => { if (event.clipboardData.files.length) { event.preventDefault(); add([...event.clipboardData.files]) } }}
+          onPaste={(event) => { if (!off && event.clipboardData.files.length) { event.preventDefault(); add([...event.clipboardData.files]) } }}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send() }
             // Tab switches the mode. After Escape it moves on, as it does everywhere else.
@@ -164,7 +165,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
         <div className="flex items-center justify-between gap-2 px-2 pt-1 pb-2">
           <div className="flex min-w-0 flex-wrap items-center gap-1">
             <DropdownMenu>
-              <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon-sm" title="Add something" aria-label="Add something" className="rounded-[9px] text-muted-foreground"><PlusIcon /></Button></DropdownMenuTrigger>
+              <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon-sm" title="Add something" aria-label="Add something" disabled={Boolean(off)} className="rounded-[9px] text-muted-foreground"><PlusIcon /></Button></DropdownMenuTrigger>
               <DropdownMenuContent side="top" align="start" className="w-auto min-w-48">
                 <DropdownMenuItem onSelect={() => pictures.current?.click()}><ImageIcon />Pictures</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => documents.current?.click()}><FileTextIcon />Documents</DropdownMenuItem>
@@ -179,7 +180,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
                 <span role="status">Listening</span>
                 <Button type="button" variant="outline" size="xs" onClick={voice.stop}>Done</Button>
               </span>
-            ) : voice.supported && (
+            ) : voice.supported && !off && (
               <Button type="button" variant="ghost" size="icon-sm" aria-label="Speak your message" title="Speak your message. Your computer turns it into text, and may send the sound to the company that makes it to do that." className="rounded-[9px] text-muted-foreground" onClick={() => { before.current = text.trimEnd(); voice.start() }}><MicIcon /></Button>
             )}
             {modes && (
@@ -193,7 +194,7 @@ export function MessageBox({ id, label, placeholder, hint, left, right, modes, s
           <div className="flex shrink-0 items-center gap-1">
             {modes?.[mode]}
             {right}
-            <Button type="submit" size="icon-sm" aria-label="Send" title="Send (Enter)" className="rounded-full" disabled={empty || busy}>{busy ? <Spinner /> : <ArrowUpIcon />}</Button>
+            <Button type="submit" size="icon-sm" aria-label="Send" title="Send (Enter)" className="rounded-full" disabled={empty || busy || Boolean(off)}>{busy ? <Spinner /> : <ArrowUpIcon />}</Button>
           </div>
         </div>
         {foot}
