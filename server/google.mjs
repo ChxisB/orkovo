@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process'
 import { writer } from './accounts.mjs'
 import { describe } from './claude.mjs'
 import { WINDOWS, behind, endAll, findProgram, remembered, run } from './run.mjs'
-import { effortsOf, nearest } from './store.mjs'
+import { effortsOf, isWhole, nearest, plainError } from './store.mjs'
 
 const program = () => behind(process.env.ORKOVO_AGY || findProgram('agy'))
 // Its own words when the plan has run out. It does not say until when.
@@ -172,9 +172,11 @@ export function runAgy({ cwd, prompt, resume, brief, model, effort, schema, perm
     // What it left out because nobody said yes, it names here.
     if (!denied.length) denied.push(...errors.split('\n').filter((line) => /permission|denied|skipped/i.test(line)).map((line) => line.trim().slice(0, 200)))
     const { status } = final?.result ?? {}
-    if (status !== 'SUCCESS') {
-      const why = String(final?.error?.message ?? final?.error ?? (errors.trim().split('\n').at(-1) || `Google stopped before finishing (code ${code}).`)).slice(0, 1000)
-      throw Object.assign(new Error(why), { limit: LIMIT.test(why) })
+    // An answer that is whole counts, also when the run ends as an error.
+    if (status !== 'SUCCESS' && !(schema && isWhole(final?.structured_output, schema))) {
+      const error = final?.error?.message ?? final?.error
+      const why = String((typeof error === 'object' && error ? JSON.stringify(error) : error) ?? (errors.trim().split('\n').at(-1) || `Google stopped before finishing (code ${code}).`))
+      throw Object.assign(new Error(plainError('Google', why)), { limit: LIMIT.test(why) })
     }
     if (!schema) return { sessionId: session, denied }
     if (!final.structured_output) throw new Error('Google finished without a clear result. Try again.')

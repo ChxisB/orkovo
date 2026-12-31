@@ -52,10 +52,12 @@ lines.on('line', (line) => {
       return say({ type: 'result', session_id: 's', structured_output: { args: process.argv.slice(2), env } })
     }
     if (process.env.FAKE_RESULT) {
-      // One result and nothing after it. As the real one, it can be told not to flag an answer over an unchecked action.
-      const result = JSON.parse(process.env.FAKE_RESULT)
-      const unchecked = result.permission_denials?.some((denial) => denial.auto_mode_unchecked)
-      return say(unchecked && process.env.CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR === '1' ? { ...result, is_error: false } : result)
+      // These results and nothing after them. As the real one, it can be told not to flag an answer over an unchecked action.
+      for (const result of [JSON.parse(process.env.FAKE_RESULT)].flat()) {
+        const unchecked = result.permission_denials?.some((denial) => denial.auto_mode_unchecked)
+        say(unchecked && process.env.CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR === '1' ? { ...result, is_error: false } : result)
+      }
+      return
     }
     if (process.env.FAKE_HELPER) {
       const text = (words, parent) => say({ type: 'assistant', parent_tool_use_id: parent, message: { content: [{ type: 'text', text: words }] } })
@@ -135,6 +137,8 @@ test.after(() => {
   }
 })
 
+// An answer as a step has to give it.
+const SHAPE = { type: 'object', properties: { status: { type: 'string', enum: ['done', 'question'] }, summary: { type: 'string' }, files: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' } }, required: [] } } }, required: ['status', 'summary'] }
 const settled = () => new Promise((resolve) => setTimeout(resolve, 25))
 
 // Waits for something the engine does by itself, such as opening a worktree or running a command.
@@ -2325,11 +2329,69 @@ test('Claude runs on the plan of the person, and a yes or no reaches it', async 
 })
 
 test('a finished answer is kept when auto mode could not check one action, and a real error still fails', async () => {
-  const run = (result) => runClaude({ cwd: folder(), prompt: 'x', schema: {}, permissionMode: 'auto', env: { FAKE_RESULT: JSON.stringify({ type: 'result', subtype: 'success', is_error: true, session_id: 's', ...result }) } }).done
+  const flagged = (result) => ({ type: 'result', subtype: 'success', is_error: true, session_id: 's', ...result })
+  const run = (results, schema = {}) => runClaude({ cwd: folder(), prompt: 'x', schema, permissionMode: 'auto', env: { FAKE_RESULT: JSON.stringify([results].flat().map(flagged)) } }).done
   const answer = { status: 'done', summary: 'Wrote the page.\nTASK: Add a search box\nTASK: Add a dark theme' }
   const { output, denied } = await run({ result: JSON.stringify(answer), structured_output: answer, permission_denials: [{ tool_name: 'Bash', tool_use_id: '1', tool_input: { command: 'git push' }, auto_mode_unchecked: 'no_verdict' }] })
   assert.deepEqual([output, denied], [answer, ['Running git push']])
   await assert.rejects(run({ result: 'API Error: 500' }), /API Error: 500/)
+
+  // Whatever the reason for the flag, a whole answer counts.
+  const whole = await run({ result: JSON.stringify(answer), structured_output: answer, permission_denials: [{ tool_name: 'Bash', tool_use_id: '1', tool_input: { command: 'git push' } }] }, SHAPE)
+  assert.deepEqual([whole.output, whole.denied], [answer, ['Running git push']])
+  const why = (results, schema) => run(results, schema).then(() => assert.fail('it was kept'), (error) => error)
+  const generic = 'Claude stopped with an error. Try again.'
+  assert.equal((await why({ result: '{"status":"done"}', structured_output: { status: 'done' } }, SHAPE)).message, generic)
+  // An answer from before does not save a later error.
+  assert.equal((await why([{ is_error: false, structured_output: answer }, { result: 'API Error: 529', terminal_reason: 'api_error', api_error_status: 529 }], SHAPE)).message, 'API Error: 529')
+  assert.equal((await why({ result: 'API Error: 500 {"type":"error","error":{"type":"api_error","message":"Overloaded"}}' })).message, 'Overloaded')
+  const out = await why({ result: '{"error":{"type":"usage limit","message":"Try later"}}' })
+  assert.deepEqual([out.message, out.limit], ['Try later', true])
+  assert.equal((await why({ subtype: 'error_during_execution', errors: ['The connection broke', 'more'] })).message, 'The connection broke')
+  assert.equal((await why({ subtype: 'error_during_execution' })).message, generic)
+  // A chat has no schema.
+  await run({ result: 'Here you go', terminal_reason: 'completed', api_error_status: null }, null)
+  await assert.rejects(run({ result: 'API Error: 400', terminal_reason: 'api_error', api_error_status: 400 }, null), /API Error: 400/)
+})
+
+test('an error is told in one plain line, and a normal message stays as it is', () => {
+  for (const text of ['API Error: 500', 'Monthly spend limit', 'Your plan has no more use left.', 'Claude stopped before finishing (code 1).']) assert.equal(store.plainError('Claude', text), text)
+  const raw = ['{"status":"done","summary":"x","error":1,"message":"no"}', '["a"]', '{"type":"result","subtype":"succ', 'It said {\n  "a": 1', 'API Error: 502 <!DOCTYPE html><html>', '[object Object]', 'error_during_execution', '{}', '', undefined]
+  for (const text of raw) assert.equal(store.plainError('Claude', text), 'Claude stopped with an error. Try again.', String(text))
+  assert.equal(store.plainError('Claude', 'unexpected status 400: {"error":{"message":"The \\"model\\" is not there"}}'), 'The "model" is not there')
+  assert.equal(store.plainError('Claude', '\n\nIt broke\n  at x()'), 'It broke')
+  assert.equal(store.plainError('Claude', 'x'.repeat(500)).length, 300)
+  assert.deepEqual([{ status: 'done', summary: 'x' }, { status: 'other', summary: 'x' }, { status: 'done', summary: null }, undefined, 'done'].map((output) => store.isWhole(output, SHAPE)), [true, false, false, false, false])
+  assert.equal(store.isWhole({}, {}), true)
+})
+
+test('after a restart, an error saved as raw data is told in plain words', async () => {
+  const { engine, calls, task } = setup({ steps: [step('build', { provider: 'openai' })] })
+  engine.add({ projectId: 'p', title: 'Raw', start: true })
+  await until(() => calls.length === 1)
+  await calls[0].fail('{"status":"done","summary":"x"}')
+  engine.add({ projectId: 'p', title: 'Plain', start: true })
+  await until(() => calls.length === 2)
+  await calls[1].fail('API Error: 500')
+  // Git says why on a later line, and can name files that look like data.
+  const git = "Command failed: git worktree add app/[[...slug]]\nfatal: 'app' already exists"
+  engine.add({ projectId: 'p', title: 'Git', start: true })
+  await until(() => calls.length === 3)
+  await calls[2].fail(git)
+  engine.recover()
+  assert.deepEqual(['Raw', 'Plain', 'Git'].map((title) => task(title).runs[0].error), ['OpenAI stopped with an error. Try again.', 'API Error: 500', git])
+})
+
+test('a chat tells a saved error line in plain words, and reading it writes nothing to the log', (t) => {
+  const log = t.mock.method(console, 'error', () => {})
+  const wrong = (text, model) => ({ type: 'assistant', timestamp: minute(0), isApiErrorMessage: true, message: { model, content: [{ type: 'text', text }] } })
+  const target = saveChat('/shop', IDS[0], [
+    wrong('API Error: 500 {"type":"error","error":{"type":"api_error","message":"Overloaded"}}', '<synthetic>'),
+    wrong('API Error: 500 {"type":"err', '<synthetic>'),
+    wrong('{"status":"done"}'),
+  ])
+  assert.deepEqual(itemsIn(target).map((item) => item.text), ['Overloaded', 'Claude stopped with an error. Try again.', 'The AI stopped with an error. Try again.'])
+  assert.equal(log.mock.callCount(), 0)
 })
 
 test('rules too long for a command line go to Claude in a file', async () => {
@@ -5207,7 +5269,6 @@ test('issues of a Jira project become tasks, and stay up to date', async () => {
 })
 
 // ---- OpenAI and Google ---------------------------------------------------------
-const SHAPE = { type: 'object', properties: { status: { type: 'string' }, summary: { type: 'string' }, files: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' } }, required: [] } } }, required: ['status', 'summary'] }
 const signIn = (yes) => (yes ? fs.writeFileSync(path.join(process.env.FAKE_AI, 'signed-in'), '') : fs.rmSync(path.join(process.env.FAKE_AI, 'signed-in'), { force: true }))
 
 test('OpenAI does a step within the fences of the factory, and gives a clean result', async () => {
@@ -5231,6 +5292,13 @@ test('OpenAI does a step within the fences of the factory, and gives a clean res
   assert.deepEqual([given.sandboxPolicy.writableRoots, await writableRoots('auto'), await writableRoots('dontAsk')], [[], [cwd], undefined], 'the temporary folder, and only where it may write')
   assert.equal(JSON.parse((await go({ permissionMode: 'manual' })).output.summary).approvalPolicy, 'untrusted')
   await assert.rejects(go({ prompt: 'no plan left' }), /no more use left/)
+  // A turn that ends badly keeps a whole answer, when nothing came after it.
+  assert.equal((await go({ prompt: 'answer, then fail' })).output.status, 'done')
+  await assert.rejects(go({ prompt: 'answer, work more, then fail' }), /no more use left/)
+  await assert.rejects(go({ prompt: 'stop by yourself' }), /^Error: OpenAI was stopped before it gave its result\. Try again\.$/)
+  await go({ prompt: 'stop by yourself', schema: undefined })
+  await go({ prompt: 'last words, then fail', schema: undefined })
+  await assert.rejects(go({ prompt: 'a remark, then fail', schema: undefined }), /no more use left/)
 
   assert.deepEqual(strict(SHAPE).required, ['status', 'summary', 'files'])
   assert.deepEqual(strict(SHAPE).properties.files.anyOf[1], { type: 'null' })
@@ -5264,6 +5332,12 @@ test('Google does a step, and tells what it had to skip', async () => {
   await settled()
   waits.stop()
   await waits.done
+
+  const go = (prompt, options) => runAI({ provider: 'google', cwd, prompt, schema: SHAPE, permissionMode: 'auto', ...options }).done
+  assert.equal((await go('end in error')).output.status, 'done', 'the answer is whole')
+  await assert.rejects(go('end in error with half an answer'), /^Error: Google stopped before finishing \(code 0\)\.$/)
+  await assert.rejects(go('end in error', { schema: undefined }), /^Error: Google stopped before finishing \(code 0\)\.$/)
+  await assert.rejects(go('end with an error object', { schema: undefined }), (error) => error.message === 'Google stopped with an error. Try again.' && error.limit)
 })
 
 test('a step can be done by OpenAI, and answers a comment', async () => {

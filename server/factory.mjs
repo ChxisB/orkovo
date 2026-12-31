@@ -9,7 +9,7 @@ import { HOME, SPACES, accountEnv, claudeDir, holds } from './home.mjs'
 import { LOOK } from './claude.mjs'
 import { chatFile } from './accounts.mjs'
 import { WINDOWS, endAll, forTask, working } from './run.mjs'
-import { NAMES, SIDES, accountFor, accountOf, activeTasks, addLog, agentCount, factoryFor, getConfig, WORKS, getTask, know, line, listTasks, load, newId, payerOf, permissionsOf, planAgents, removeTask, save, savedChanges, saveChanges, saveTask, sidesOf, stepsFor } from './store.mjs'
+import { NAMES, RAW, SIDES, accountFor, accountOf, activeTasks, addLog, agentCount, factoryFor, getConfig, WORKS, getTask, know, line, listTasks, load, newId, payerOf, permissionsOf, plainError, planAgents, removeTask, save, savedChanges, saveChanges, saveTask, sidesOf, stepsFor } from './store.mjs'
 import { agentsIn, bringChat, bringMemory, git, hasChat, isRepo, passChat, repoRoot, sessionsFolder, skillsIn, userAgents } from './project.mjs'
 import { agentsOf } from './agents.mjs'
 import { changedFiles, snapshot } from './changes.mjs'
@@ -1873,7 +1873,15 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         const still = ['stopped', 'failed'].includes(task.status)
         const finishedAt = !still && finished(task) && (task.doneAt ?? currentRuns(task).find((run) => run.question?.kind === 'ship')?.askedAt)
         const left = still ? leaveUnread(task) : finishedAt ? leaveUnread(task, (item) => item.at >= finishedAt) : 0
-        if (cut.length || left) saveTask(task)
+        // Errors that were saved before can be raw data. Others stay whole: one from Git gives its reason further down.
+        let cleaned = false
+        for (const run of task.runs) {
+          // Git names files like [[...slug]], which looks like data.
+          if (!run.error || run.error.startsWith('Command failed:') || !RAW.test(run.error)) continue
+          run.error = plainError(NAMES[providerOf(task, run.step)], run.error)
+          cleaned = true
+        }
+        if (cut.length || left || cleaned) saveTask(task)
       }
       tick()
     },
