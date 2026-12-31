@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { CheckIcon, CircleCheckIcon, LayersIcon, PlusIcon, SearchIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Chip, Choice, Label, Nothing, Pick, Row, Rows, Section } from '@/components/bits'
@@ -7,7 +7,8 @@ import { Page } from '@/components/page'
 import { ConfirmShare } from '@/components/sides'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { go, otherSide, payerOf, SIDES, useRead, useStore, viewsOf, type Context, type Project, type SpaceId, type View } from '@/lib/api'
+import { Spinner } from '@/components/ui/spinner'
+import { go, otherSide, payerOf, request, SIDES, useRead, useStore, viewsOf, type Context, type Project, type SpaceId, type View } from '@/lib/api'
 import { aiName, folderName, plural, SPACE } from '@/lib/format'
 
 export default function AddProjectPage() {
@@ -24,6 +25,7 @@ export default function AddProjectPage() {
   const [mine, setMine] = useState<string[]>([])
   const [extra, setExtra] = useState<string[]>([])
   const [added, setAdded] = useState<Project>()
+  const [source, setSource] = useState<'folder' | 'clone'>('folder')
 
   const look = async (path: string) => {
     const context = await send<Context>('POST', '/folders/look', { path })
@@ -46,7 +48,7 @@ export default function AddProjectPage() {
   const rest = state.projects.filter((project) => !project.both && !viewsOf(project).includes(view))
 
   return (
-    <Page title="Add a project" about="Choose its folder. Orkovo reads the rest from there." className="max-w-[720px]">
+    <Page title="Add a project" about="Use a folder you already have, or clone one from Git." className="max-w-[720px]">
       {chosen ? (
         <Section aria-label="Chosen folder">
           <div className="flex flex-col gap-5 p-5">
@@ -84,29 +86,97 @@ export default function AddProjectPage() {
         </Section>
       ) : (
         <>
-          <FolderPick text="Choose a folder…" onPick={look} />
-          <Section title="Or pick one you know" about="Folders where you already use Claude." action={<div className="relative w-56"><SearchIcon aria-hidden className="absolute top-2 left-3 size-4 text-muted-foreground" /><Input type="search" aria-label="Search folders" placeholder="Search folders" value={search} onChange={(event) => setSearch(event.target.value)} className="h-8 pl-9 text-[13px]" /></div>}>
-            {shown?.length ? (
-              <Rows className="max-h-[440px] overflow-y-auto">
-                {shown.map((folder) => <Row key={folder.path} className="py-2.5"><span className="min-w-0 flex-1"><span className="block truncate font-medium">{folder.name}</span><span className="block truncate font-mono text-xs text-muted-foreground">{folder.path}</span></span><Button variant="ghost" size="sm" aria-label={`Choose ${folder.name}`} onClick={() => look(folder.path)}>Choose</Button></Row>)}
-              </Rows>
-            ) : <Nothing>{!shown ? 'Looking for folders' : folders?.length ? 'No folder with that name.' : 'No other folders where you use Claude.'}</Nothing>}
-          </Section>
-          {rest.length > 0 && (
-            <Section title={view === 'both' ? 'On one side only' : `Projects on ${SPACE[otherSide(view)].name}`} about="Use one of these on both sides.">
-              <Rows className="max-h-[320px] overflow-y-auto">
-                {rest.map((project) => (
-                  <Row key={project.id} className="py-2.5">
-                    <span className="min-w-0 flex-1"><span className="block truncate font-medium">{project.name}</span><span className="block truncate font-mono text-xs text-muted-foreground">{project.path}</span></span>
-                    <ConfirmShare name={project.name} onYes={async () => { if (await send('PATCH', `/projects/${project.id}`, { both: true })) go(`/projects/${project.id}`) }}><Button variant="ghost" size="sm" aria-label={`Use ${project.name} on both sides`}>Use on both sides</Button></ConfirmShare>
-                  </Row>
-                ))}
-              </Rows>
+          <Choice label="Where the project is" value={source} onChange={setSource} options={[['folder', 'From a folder'], ['clone', 'Clone from Git']]} />
+          {/* Hidden and not removed, so that what was typed stays, and so does a clone that runs. */}
+          <div hidden={source !== 'clone'}><Clone onDone={look} /></div>
+          {source === 'folder' && (<>
+            <FolderPick text="Choose a folder…" onPick={look} />
+            <Section title="Or pick one you know" about="Folders where you already use Claude." action={<div className="relative w-56"><SearchIcon aria-hidden className="absolute top-2 left-3 size-4 text-muted-foreground" /><Input type="search" aria-label="Search folders" placeholder="Search folders" value={search} onChange={(event) => setSearch(event.target.value)} className="h-8 pl-9 text-[13px]" /></div>}>
+              {shown?.length ? (
+                <Rows className="max-h-[440px] overflow-y-auto">
+                  {shown.map((folder) => <Row key={folder.path} className="py-2.5"><span className="min-w-0 flex-1"><span className="block truncate font-medium">{folder.name}</span><span className="block truncate font-mono text-xs text-muted-foreground">{folder.path}</span></span><Button variant="ghost" size="sm" aria-label={`Choose ${folder.name}`} onClick={() => look(folder.path)}>Choose</Button></Row>)}
+                </Rows>
+              ) : <Nothing>{!shown ? 'Looking for folders' : folders?.length ? 'No folder with that name.' : 'No other folders where you use Claude.'}</Nothing>}
             </Section>
-          )}
+            {rest.length > 0 && (
+              <Section title={view === 'both' ? 'On one side only' : `Projects on ${SPACE[otherSide(view)].name}`} about="Use one of these on both sides.">
+                <Rows className="max-h-[320px] overflow-y-auto">
+                  {rest.map((project) => (
+                    <Row key={project.id} className="py-2.5">
+                      <span className="min-w-0 flex-1"><span className="block truncate font-medium">{project.name}</span><span className="block truncate font-mono text-xs text-muted-foreground">{project.path}</span></span>
+                      <ConfirmShare name={project.name} onYes={async () => { if (await send('PATCH', `/projects/${project.id}`, { both: true })) go(`/projects/${project.id}`) }}><Button variant="ghost" size="sm" aria-label={`Use ${project.name} on both sides`}>Use on both sides</Button></ConfirmShare>
+                    </Row>
+                  ))}
+                </Rows>
+              </Section>
+            )}
+          </>)}
         </>
       )}
     </Page>
+  )
+}
+
+/** Clones a repository into a new folder, which is then chosen like any other. */
+function Clone({ onDone }: { onDone: (path: string) => Promise<unknown> }) {
+  const { projects, send } = useStore()
+  const [address, setAddress] = useState('')
+  // Beside the last project, where the next one likely goes too.
+  const [parent, setParent] = useState(() => projects.at(-1)?.path.replace(/[\\/][^\\/]*$/, '') ?? '')
+  const [cloning, setCloning] = useState(false)
+  const [problem, setProblem] = useState('')
+  const field = useRef<HTMLInputElement>(null)
+  // The field is off while it clones, so the keyboard only gets it back now.
+  useEffect(() => { if (problem) field.current?.focus() }, [problem])
+  const name = address.trim().replace(/\/+$/, '').split(/[/:]/).at(-1)!.replace(/\.git$/, '')
+  const base = parent.trim()
+  const target = base && `${base.replace(/[\\/]+$/, '')}${base.includes('\\') ? '\\' : '/'}${name}`
+  const choose = async () => {
+    const picked = await send<{ path: string }>('POST', '/folders/pick')
+    if (picked?.path) { setParent(picked.path); setProblem('') }
+  }
+  const clone = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = event.currentTarget
+    setCloning(true)
+    setProblem('')
+    try {
+      const { path } = await request<{ path: string }>('POST', '/folders/clone', { address, path: target })
+      // Not when another folder was chosen or the page was left in the meantime.
+      if (form.isConnected) await onDone(path)
+    } catch (error) {
+      setProblem((error as Error).message)
+    }
+    setCloning(false)
+  }
+  const plain = { autoComplete: 'off', autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false, className: 'font-mono' }
+  return (
+    <Section aria-label="Clone from Git">
+      <form onSubmit={clone}>
+        <fieldset disabled={cloning} className="min-w-0">
+          <div className="flex flex-col gap-5 p-5">
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="clone-address">Repository address</Label>
+              <Input {...plain} ref={field} id="clone-address" value={address} onChange={(event) => { setAddress(event.target.value); setProblem('') }} placeholder="https://github.com/name/project.git" aria-invalid={Boolean(problem)} aria-describedby={problem ? 'clone-problem' : undefined} />
+              {problem && <p id="clone-problem" role="alert" className="text-[13px] text-tone-red-fg wrap-anywhere">{problem}</p>}
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="clone-parent">Clone into</Label>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input {...plain} id="clone-parent" required value={parent} onChange={(event) => { setParent(event.target.value); setProblem('') }} className="min-w-0 flex-1 basis-60 font-mono" />
+                <Button type="button" variant="outline" onClick={choose}>Choose a folder…</Button>
+              </div>
+              {base && <p className="text-[13px] text-muted-foreground">Makes a new folder: <span className="font-mono wrap-anywhere">{name ? target : `${target}…`}</span></p>}
+            </div>
+            <p className="text-[13px] text-muted-foreground">Uses the Git sign-in already on this computer. Orkovo does not ask for your password.</p>
+          </div>
+          <div className="flex items-center justify-end gap-3 border-t bg-muted/55 px-5 py-3.5">
+            <span role="status" className="flex flex-1 items-center gap-2 text-[13px] text-muted-foreground">{cloning && <><Spinner aria-hidden />Cloning… this can take a minute for a large project.</>}</span>
+            <Button type="submit">Clone</Button>
+          </div>
+        </fieldset>
+      </form>
+    </Section>
   )
 }
 

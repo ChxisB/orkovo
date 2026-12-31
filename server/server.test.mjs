@@ -4686,6 +4686,76 @@ test('a folder of one side can be added to the other, and the person chooses its
   }
 })
 
+test('a project is cloned from a Git address into a new folder, and a failed one leaves nothing', async () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(HOME, 'clone-')))
+  const [origin, code, ssh] = ['origin', 'code', 'ssh.cjs'].map((name) => path.join(home, name))
+  for (const dir of [origin, code]) fs.mkdirSync(dir)
+  const git = (...args) => execFileSync('git', ['-C', origin, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { stdio: 'ignore' })
+  fs.writeFileSync(path.join(origin, 'README.md'), 'A shop.\n')
+  git('init', '-q')
+  git('add', '.')
+  git('commit', '-q', '-m', 'start')
+  // Stands in for ssh, so no internet is needed: it gives the repository above, whatever the site.
+  fs.writeFileSync(ssh, `
+if (process.argv.at(-1).includes('gone')) {
+  console.error('ERROR: Repository not found.')
+  process.exit(1)
+}
+// The warnings SSH writes before the reason.
+if (process.argv.at(-1).includes('locked')) {
+  console.error("Warning: Permanently added 'example.com' (ED25519) to the list of known hosts.")
+  console.error('** WARNING: connection is not using a post-quantum key exchange algorithm.')
+  console.error('** This session may be vulnerable to "store now, decrypt later" attacks.')
+  console.error('git@example.com: Permission denied (publickey).')
+  process.exit(255)
+}
+// GitLab puts a frame of empty "remote:" lines and rows of = before the reason.
+if (process.argv.at(-1).includes('hidden')) {
+  for (const text of ['', '='.repeat(72), '', 'The project you were looking for could not be found.']) console.error('remote: ' + text)
+  process.exit(1)
+}
+process.exit(require('node:child_process').spawnSync('git', ['upload-pack', ${JSON.stringify(origin)}], { stdio: 'inherit' }).status)
+`)
+  const slashed = (file) => file.replaceAll('\\', '/')
+  const env = { ORKOVO_HOME: home, ORKOVO_PORT: '47924', ORKOVO_NO_SCAN: '1', ORKOVO_APP: home, CLAUDE_CONFIG_DIR: path.join(home, 'computer-claude'), GIT_SSH_COMMAND: `"${slashed(process.execPath)}" "${slashed(ssh)}"`, GIT_SSH_VARIANT: 'simple' }
+  const link = new URL((await runStart(['--app'], env)).split('\n').find((text) => text.startsWith('orkovo-app ')).slice('orkovo-app '.length))
+  const { pid } = JSON.parse(fs.readFileSync(path.join(home, 'server.json')))
+  try {
+    const cookie = (await fetch(link)).headers.get('set-cookie').split(';')[0]
+    const call = async (method, url, body) => (await fetch(link.origin + '/api/' + url, { method, headers: { cookie }, body: body && JSON.stringify(body) })).json()
+    const clone = (address, ...at) => call('POST', 'folders/clone', { address, path: path.join(code, ...at) })
+
+    const shop = path.join(code, 'shop')
+    assert.deepEqual(await clone('git@example.com:team/shop.git', 'shop'), { path: shop })
+    assert.ok(fs.existsSync(path.join(shop, 'README.md')))
+    assert.equal((await call('POST', 'projects', { path: shop, space: 'work' })).path, shop)
+
+    fs.writeFileSync(path.join(shop, 'mine.txt'), 'mine')
+    assert.match((await clone('git@example.com:team/shop.git', 'shop')).error, /already there/)
+    assert.equal(fs.readFileSync(path.join(shop, 'mine.txt'), 'utf8'), 'mine')
+
+    assert.match((await clone('git@example.com:team/gone.git', 'gone')).error, /Git says: ERROR: Repository not found\./)
+    assert.ok(!fs.existsSync(path.join(code, 'gone')))
+    assert.match((await clone('git@example.com:team/locked.git', 'locked')).error, /Git says: git@example\.com: Permission denied \(publickey\)\./)
+    assert.match((await clone('git@example.com:team/hidden.git', 'hidden')).error, /Git says: The project you were looking for could not be found\./)
+    // A plain user name gets as far as Git, even one as long as Azure allows.
+    for (const user of ['My_Name', 'x-token-auth', 'a'.repeat(50), `${'a'.repeat(30)}%40${'b'.repeat(30)}.com`])
+      assert.match((await clone(`ssh://${user}@example.com/team/gone.git`, 'gone')).error, /Repository not found/, user)
+
+    assert.match((await clone('git@example.com:team/shop.git', 'nowhere', 'shop')).error, /could not be found/)
+    assert.match((await call('POST', 'folders/clone', { address: 'git@example.com:team/shop.git', path: 'short' })).error, /Choose a folder to clone into/)
+    // Made up here, so that no scanner takes one for a real token.
+    const tokens = ['ghp_', 'gho_', 'ghu_', 'ghs_', 'ghr_', 'github_pat_', 'glpat-', 'gldt-', 'glcbt-', 'gloas-', 'ATBB'].map((start) => start + 'x'.repeat(30))
+    // Gitea's and older GitHub tokens are 40 letters and digits, Azure's are longer than any name.
+    tokens.push('0123456789'.repeat(4), 'a'.repeat(52))
+    for (const address of ['', 'ext::sh -c id', 'file:///tmp/a', 'http://example.com/a/b', 'https://me:secret@example.com/a/b', '--upload-pack=x', 'ssh://-oProxyCommand=x/a', ...tokens.map((token) => `https://${token}@example.com/a/b.git`)])
+      assert.match((await clone(address, 'bad')).error, /Type a Git address/, address)
+    assert.deepEqual(fs.readdirSync(code), ['shop'])
+  } finally {
+    process.kill(pid)
+  }
+})
+
 test('each side can sign in to its own account, and out again', async () => {
   const home = fs.mkdtempSync(path.join(HOME, 'accounts-'))
   const link = new URL((await runStart(['--app'], { ORKOVO_HOME: home, ORKOVO_PORT: '47915', ORKOVO_NO_SCAN: '1', ORKOVO_APP: home })).split('\n').find((text) => text.startsWith('orkovo-app ')).slice('orkovo-app '.length))

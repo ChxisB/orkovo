@@ -387,6 +387,17 @@ It also shows your code and your AI use, for all projects and for each one:
 The cost is an estimate, not a bill: a Claude plan does not report credits.
 Tokens and cost count Claude only, not OpenAI or Google.
 
+### Add a project
+
+On the **Add a project** page, choose **From a folder** to use one that is on your
+computer. Or choose **Clone from Git**, paste an address such as
+`https://github.com/name/project.git` or `git@github.com:name/project.git`, and
+pick the folder it goes into. Orkovo makes a new folder there.
+
+Cloning needs Git installed. It uses the sign-in that is already on your computer,
+so Orkovo does not ask for your password. It stops after 10 minutes. For a larger
+project, clone it in a terminal and add the folder.
+
 ### A project in the menu
 
 Press a project in the menu on the left, and its chats open below it: the ones
