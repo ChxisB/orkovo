@@ -47,6 +47,16 @@ function ownPlan() {
   return { ...env, ...accountEnv(), ORKOVO_CHILD: '1', CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR: '1' }
 }
 
+/** Claude Code as the person would use it in a terminal, to go on in one chat: the program with its words, and its
+ *  environment. There is no -p, so all of this must be given again each time. */
+export function inTerminal({ resume, permissionMode, notes, allow = [], deny, addDirs = [], env }) {
+  const args = ['--resume', resume, '--permission-mode', permissionMode, '--append-system-prompt-file', notes, '--allowedTools', allow.join(','), '--settings', settingsArg(JSON.stringify({ permissions: { deny } }))]
+  for (const dir of addDirs) args.push('--add-dir', dir)
+  // A terminal takes "undefined" as a word, so what has no value is left out.
+  const full = Object.entries({ ...ownPlan(), ...env }).filter(([, value]) => value !== undefined)
+  return { command: [...program(), ...args], env: Object.fromEntries(full) }
+}
+
 /** Whether Claude is installed and signed in, on which plan, and as whom. The email tells two accounts apart. It is never saved. */
 export const claudeAccount = remembered(async (account) => {
   const [bin, ...first] = program()
