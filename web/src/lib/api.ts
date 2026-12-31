@@ -14,6 +14,8 @@ export type Step = { id: string; kind: string; name: string; about: string; agen
 /** What a task is about. Each has steps of its own. */
 export type Work = 'code' | 'document' | 'research' | 'other'
 export type Permissions = 'manual' | 'acceptEdits' | 'auto'
+/** How the folder of a chat stands with Git. `main` is the default branch of the remote, and `more` is how many files are not in `files`. */
+export type GitState = { branch: string; main: string; remote: boolean; ahead: number; behind: number; files: { path: string; how: 'new' | 'changed' | 'deleted' | 'conflict' }[]; more: number; commits: { subject: string; at: string }[] }
 export type Factory = { /** For code. */ steps: Step[]; works: Record<Exclude<Work, 'code'>, Step[]>; maxSubagents: number; worktrees: boolean; approvePlan: boolean; permissions: Permissions }
 export type Level = 'none' | 'look' | 'change'
 export type Link = { level: Level; ask: boolean; hand: boolean; tags: string[] }
