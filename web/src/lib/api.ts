@@ -32,8 +32,6 @@ export type Space = {
   /** A mistake in a settings file of Claude Code, or empty. */ setupProblem: string
   claudeAi: boolean; obsidian: { on: boolean; vault: string; savePlans: boolean }
   ai: Record<Provider, AiAccount>; /** The default: for new chats, and for every step where nobody else was chosen. */ provider: Provider
-  /** Asks before it starts one of the waiting tasks by itself. */ askToStart: boolean
-  /** The task it asks about now, or empty. */ asking: string
   /** Who is signed in to Jira. `ended`: they have to sign in again. */ jira: { email: string; name: string; ended: boolean } | null
 }
 /** A Jira project whose issues come in as tasks. `mine`: only the ones assigned to the person. */

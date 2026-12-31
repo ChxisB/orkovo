@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowUpRightIcon, CheckIcon, LayersIcon, PlayIcon, PlusIcon, SquareIcon, XIcon } from 'lucide-react'
+import { ArrowUpRightIcon, CheckIcon, LayersIcon, PlusIcon, SquareIcon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { AgentsAtOnce, Chip, Quiet } from '@/components/bits'
 import { Button } from '@/components/ui/button'
@@ -7,9 +7,8 @@ import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { otherSide, useStore, type Project, type Task } from '@/lib/api'
-import { planAgentsOf, questionsOf, SPACE, WORK } from '@/lib/format'
-import { peek } from '@/lib/peek'
+import { useStore, type Project, type Task } from '@/lib/api'
+import { planAgentsOf, questionsOf, WORK } from '@/lib/format'
 
 /** The names of the plans that these tasks are part of. */
 export const plansOf = (tasks: Task[]) => [...new Set(tasks.filter((task) => task.status !== 'dismissed').map((task) => task.group).filter(Boolean))].sort((a, b) => a.localeCompare(b))
@@ -117,37 +116,5 @@ export function PlanBar({ project, tasks, value, onChange }: { project: Project;
         </>
       )}
     </div>
-  )
-}
-
-/** A task that waits: may it start? In the corner, so you can go on with what you do. */
-export function AskToStart({ path }: { path: string }) {
-  const { state, space, projects, send, projectName } = useStore()
-  const dismiss = useDismiss()
-  const [busy, setBusy] = useState('')
-  // Each side asks about one task of its own. Either one counts when its project is in this view.
-  const task = [space, otherSide(space)].map((side) => state.tasks.find((item) => item.id === state.spaces[side].asking && item.status === 'upcoming')).find((item) => item && projects.some((project) => project.id === item.projectId))
-  if (!task || busy === task.id || path.startsWith(`/tasks/${task.id}`)) return null
-  const asks = projects.find((project) => project.id === task.projectId)!.space
-  const answer = async (act: () => Promise<unknown>) => { setBusy(task.id); await act(); setBusy('') }
-  const notNow = () => answer(() => send('POST', `/tasks/${task.id}/later`, {}))
-  return (
-    <section aria-label="Can I start this task?" className="fixed right-4 bottom-4 z-40 flex w-[352px] flex-col gap-3 rounded-2xl border bg-popover p-4 text-popover-foreground shadow-lg">
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-[13px] font-medium text-muted-foreground">Can I start this task?</h2>
-          <a href={`#/tasks/${task.id}`} onClick={peek(task.id)} className="mt-1 line-clamp-3 text-[15px] leading-[1.4] font-medium wrap-anywhere hover:underline">{task.title}</a>
-          <p className="mt-0.5 text-[13px] text-muted-foreground">{projectName(task.projectId)}</p>
-        </div>
-        <Button variant="ghost" size="icon-sm" aria-label="Close" title="Close, and ask again in an hour or so" className="-mt-1 -mr-2 rounded-[9px] text-muted-foreground" onClick={notNow}><XIcon /></Button>
-      </div>
-      <TaskTags task={task} />
-      <div className="flex flex-wrap gap-1.5">
-        <Button size="sm" onClick={() => answer(() => send('POST', `/tasks/${task.id}/start`, {}))}><PlayIcon />Start</Button>
-        <Button size="sm" variant="outline" title="Ask again in an hour or so" onClick={notNow}>Not now</Button>
-        <Button size="sm" variant="ghost" onClick={() => answer(() => dismiss(task))}>No longer needed</Button>
-      </div>
-      <a href={`${SPACE[asks].settings}/factory`} className="text-xs text-muted-foreground underline-offset-4 hover:underline">Stop asking me this</a>
-    </section>
   )
 }

@@ -22,7 +22,6 @@ import { STANDARD_KINDS, addStandards, changeStandard, getStandards, readStandar
 import { cleanDesign, getDesigns, readDesign, removeDesign, saveDesign, syncDesigns } from './designs.mjs'
 import { clearRows, lookForSpace, openTrash, storage, trashName } from './storage.mjs'
 import { chooseJira, finishJira, jiraAccount, jiraProjects, jiraSites, jiraSync, signInToJira, signOutOfJira, syncJira } from './jira.mjs'
-import { toAsk } from './next.mjs'
 import { taskStats } from './stats.mjs'
 import { activity } from './activity.mjs'
 import { use } from './use.mjs'
@@ -165,7 +164,7 @@ async function spaceOf(config, id) {
   const accounts = Object.fromEntries(await Promise.all(ai))
   const { work, [id]: side } = config.spaces
   const fromWork = id === 'personal' && !side.ready && work.ready && copyFactory(work, side, accounts, agents)
-  return { ...side, ...(fromWork && { fromWork }), account: accountOf(config, id), folder: claudeDir(id), ...claudeCode(accountOf(config, id)), agents, ai: accounts, jira: jiraAccount(id), asking: toAsk(config, id)?.id ?? '' }
+  return { ...side, ...(fromWork && { fromWork }), account: accountOf(config, id), folder: claudeDir(id), ...claudeCode(accountOf(config, id)), agents, ai: accounts, jira: jiraAccount(id) }
 }
 // How much of each plan is used. Only looked up while someone has Orkovo open.
 const plans = new Map() // provider and account -> its limits
@@ -244,7 +243,6 @@ const routes = {
       Object.assign(space.factory, factory)
       Object.assign(space.factory.works, works)
       if (['none', 'look'].includes(body.relatedStart)) space.relatedStart = body.relatedStart
-      if (body.askToStart !== undefined) space.askToStart = Boolean(body.askToStart)
       if (PROVIDERS.includes(body.provider)) space.provider = body.provider
       if (body.claudeAi !== undefined) space.claudeAi = Boolean(body.claudeAi)
       // Kept in the settings of Claude Code, not by Orkovo.
@@ -530,7 +528,6 @@ const routes = {
   'PATCH /api/tasks/:id': ({ id, body }) => factory.setPlan(id, body.group, body.agents, body.permissions),
   'POST /api/tasks/:id/dismiss': ({ id }) => factory.dismiss(id),
   'POST /api/tasks/:id/restore': ({ id }) => factory.restore(id),
-  'POST /api/tasks/:id/later': ({ id }) => factory.later(id),
   'POST /api/tasks/:id/checked': ({ id, body }) => factory.checked(id, body.on),
   'POST /api/tasks/:id/ticked': ({ id, body }) => factory.ticked(id, Number(body.at), body.on),
   'POST /api/tasks/:id/snooze': ({ id, body }) => factory.snooze(id, body.runId, body.on),
@@ -791,25 +788,11 @@ server.on('listening', () => {
       console.error(new Date().toISOString(), error.message)
     }
   }
-  // "Can I start this task?" shows up in the page by itself, and once as a message on the computer.
-  const told = new Set()
-  const asks = () => {
-    try {
-      const config = getConfig()
-      const next = SPACES.map((space) => toAsk(config, space)).filter((task) => task && !told.has(task.id))
-      for (const { id, title } of next) (told.add(id), notify('Can I start this task?', title))
-      if (next.length) changed()
-    } catch (error) {
-      console.error(new Date().toISOString(), error.message)
-    }
-  }
-
   // All that is looked at now and then, at the start of each minute, so the computer wakes once for all of it. A schedule
   // is set to a minute, so it starts on time. After sleep a beat comes late, and then they go on at full minutes.
   const nextBeat = () => setTimeout(beat, 60_000 - (Date.now() % 60_000))
   function beat() {
     due()
-    asks()
     readPlans().catch((error) => console.error(new Date().toISOString(), error.message))
     lookElsewhere()
     nextBeat()

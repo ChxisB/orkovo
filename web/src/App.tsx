@@ -4,7 +4,6 @@ import { Find } from '@/components/find'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { useWidth } from '@/components/resize'
 import { TaskDrawer } from '@/components/task-drawer'
-import { AskToStart } from '@/components/task-extras'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { Spinner } from '@/components/ui/spinner'
 import { go, request, SIDES, StoreContext, viewsOf, type Project, type SpaceId, type State, type View } from '@/lib/api'
@@ -173,7 +172,6 @@ export default function App() {
           {banner}
           {settingUp ? <Setup key={space} side={space} onSaved={() => setSetup('saved')} onClose={leave} /> : <Page path={path} view={view} space={space} />}
         </SidebarInset>
-        <AskToStart path={path} />
         <Find />
         {/* Going to another page closes it. */}
         <TaskDrawer key={path} />

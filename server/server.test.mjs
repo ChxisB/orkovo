@@ -98,7 +98,6 @@ const { taskStats } = await import('./stats.mjs')
 const { createFactory, CHOICE, checklistOf, planKept, fences, forOthers, rulePath } = await import('./factory.mjs')
 const { alwaysOf } = await import('./asks.mjs')
 const { CHECKED, TALK } = await import('./prompts.mjs')
-const { toAsk } = await import('./next.mjs')
 const { fakeJira } = await import('./fake-jira.mjs')
 const { fromCron, nextRun } = await import('./schedules.mjs')
 const { artifactsFrom, listArtifacts, remember } = await import('./artifacts.mjs')
@@ -243,7 +242,7 @@ test('the one factory of before becomes that of both sides', () => {
   const factory = store.cleanFactory({ steps: [step('build')], maxSubagents: 4 })
   store.save('config', { factory, relatedStart: 'none', projects: [{ id: 'a', tags: ['personal', 'Shop'] }, { id: 'b', tags: ['Work'] }] })
   const config = store.getConfig()
-  assert.deepEqual(config.spaces, Object.fromEntries(['work', 'personal'].map((space) => [space, { factory: { ...factory, works: store.WORK_STEPS }, relatedStart: 'none', askToStart: true, provider: 'claude', claudeAi: true, obsidian: { on: false, vault: '', savePlans: true }, ready: true }])), 'a side with projects needs no setup')
+  assert.deepEqual(config.spaces, Object.fromEntries(['work', 'personal'].map((space) => [space, { factory: { ...factory, works: store.WORK_STEPS }, relatedStart: 'none', provider: 'claude', claudeAi: true, obsidian: { on: false, vault: '', savePlans: true }, ready: true }])), 'a side with projects needs no setup')
   assert.deepEqual(config.projects.map((project) => project.space), ['personal', 'work'])
   assert.ok(!('factory' in config) && !('relatedStart' in config))
   config.spaces.work.factory.maxSubagents = 9
@@ -4888,10 +4887,6 @@ const automatic = (names) => {
   config.projects[0].autoPlans = names
   store.saveConfig(config)
 }
-const older = (title, minutes) => {
-  const task = store.listTasks().find((item) => item.title === title)
-  store.saveTask({ ...task, createdAt: new Date(Date.now() - minutes * 60_000).toISOString() })
-}
 
 test('a plan that runs by itself starts one task after the other', async () => {
   const { engine, calls, task } = setup({ approvePlan: false, steps: [step('build')] })
@@ -4913,55 +4908,6 @@ test('a plan that runs by itself starts one task after the other', async () => {
   engine.setPlan(task('Alone').id, 'Launch')
   await settled()
   assert.deepEqual([task('Alone').group, task('Alone').status], ['Launch', 'upcoming'])
-})
-
-test('Orkovo asks about one waiting task at a time, and leaves the side alone after "Not now"', async () => {
-  const { engine, calls } = setup({ approvePlan: false, steps: [step('build')] })
-  const asked = (space = 'work') => toAsk(store.getConfig(), space)?.title
-  for (const title of ['Old', 'Older', 'New']) engine.add({ projectId: 'p', title })
-  assert.equal(asked(), undefined, 'not right after it was added')
-  older('Old', 10)
-  older('Older', 20)
-  assert.deepEqual([asked(), asked('personal')], ['Older', undefined])
-  engine.later(store.listTasks().find((task) => task.title === 'Older').id)
-  assert.equal(asked(), undefined)
-  const task = store.listTasks().find((item) => item.title === 'Older')
-  store.save('notNow', { work: new Date(Date.now() - 61 * 60_000).toISOString() })
-  older('Old', 90)
-  assert.equal(asked(), 'Old', 'the others get their turn first')
-  engine.start(store.listTasks().find((item) => item.title === 'Old').id)
-  await settled()
-  assert.equal(asked(), undefined, 'not while Claude works there')
-  await calls[0].reply({ status: 'done' })
-  assert.equal(asked(), 'Older')
-  engine.setPlan(task.id, 'Launch')
-  automatic(['Launch'])
-  assert.equal(asked(), undefined, 'a plan that runs by itself does not ask')
-  automatic([])
-  const config = store.getConfig()
-  config.spaces.work.askToStart = false
-  store.saveConfig(config)
-  assert.equal(asked(), undefined)
-  config.spaces.work.askToStart = true
-  store.saveConfig(config)
-})
-
-test('"Not now" counts for every project on its side, and not for the other side', () => {
-  store.save('notNow', {})
-  const more = [['q', 'work'], ['r', 'personal']].map(([id, space]) => ({ id, name: id, space, path: folder(), tags: [], links: {}, overrides: {} }))
-  const { engine, task } = setup({}, { more })
-  const asked = (space = 'work') => toAsk(store.getConfig(), space)?.title
-  for (const [projectId, title, minutes] of [['p', 'First', 20], ['q', 'Second', 10], ['r', 'Home', 10]]) {
-    engine.add({ projectId, title })
-    older(title, minutes)
-  }
-  assert.deepEqual([asked(), asked('personal')], ['First', 'Home'])
-  engine.later(task('First').id)
-  assert.deepEqual([asked(), asked('personal')], [undefined, 'Home'])
-  engine.dismiss(task('First').id)
-  assert.equal(asked(), undefined, 'also when that task is gone')
-  store.save('notNow', { work: new Date(Date.now() - 61 * 60_000).toISOString() })
-  assert.equal(asked(), 'Second')
 })
 
 test('a task that is no longer needed stops, and can be brought back', async () => {
