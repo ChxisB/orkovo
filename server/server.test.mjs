@@ -7274,9 +7274,3 @@ test('use: the menu names only what this view has, and gives the rest as one tot
   // Without a figure for the graphics card, a total of a side has none either.
   assert.equal(lines('work', null)[1][3], null)
 })
-
-test('TEMPORARY a real clone works on this system', async () => {
-  const dir = fs.mkdtempSync(path.join(process.env.ORKOVO_HOME, 'real-'))
-  const target = await cloneInto(dir, 'https://github.com/octocat/Hello-World')
-  assert.ok(fs.existsSync(path.join(target, 'README')), target)
-})
