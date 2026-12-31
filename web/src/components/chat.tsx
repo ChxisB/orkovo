@@ -1,12 +1,13 @@
 // A chat: reading it, one line about it in a list, the conversation, and how a new one starts. The Chats page and each project use these.
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AppWindowIcon, FileDiffIcon, ListChecksIcon, SquareIcon, WorkflowIcon } from 'lucide-react'
+import { AppWindowIcon, FileDiffIcon, GitBranchIcon, ListChecksIcon, SquareIcon, WorkflowIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { AiSelect } from '@/components/ai'
 import { LineRow, Quiet, Word } from '@/components/bits'
 import { ChatSide } from '@/components/chat-side'
 import { Added, changesOf, Diff } from '@/components/code'
 import { Flow } from '@/components/flow-dialog'
+import { GitPanel, useGit } from '@/components/git-panel'
 import { Said } from '@/components/lines'
 import { ChatLive } from '@/components/live-view'
 import { begin, MessageBox, PermissionSelect, Unsent } from '@/components/message-box'
@@ -153,6 +154,7 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
   const [older, setOlder] = useState<{ from: number; items: ChatItem[] }>()
   const [busy, setBusy] = useState(false)
   const side = usePanel()
+  const git = useGit(chat, side.id === 'git')
   const end = useEnd()
   // The server does not know the pictures of a message that still waits.
   const { onClick, viewer } = useViewer(() => request<{ pictures: ChatPicture[] }>('GET', `/chats/${chat.id}/pictures`).then(({ pictures }) => [...pictures, ...chat.waiting.flatMap((message) => message.pictures ?? [])]))
@@ -260,6 +262,12 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
         ? <p className="px-5 py-6 text-sm text-muted-foreground">No changes in the messages shown. Show earlier messages to see older ones.</p>
         : <Diff files={changes} />,
     },
+    // Only for a folder with Git.
+    ...(git.state ? [{
+      id: 'git', name: 'Git', icon: GitBranchIcon, width: 420,
+      count: (git.state.ahead > 0 || git.state.behind > 0) && <><span aria-hidden>{[git.state.ahead && `↑${git.state.ahead}`, git.state.behind && `↓${git.state.behind}`].filter(Boolean).join(' ')}</span><span className="sr-only">{[git.state.ahead && `${git.state.ahead} ahead`, git.state.behind && `${git.state.behind} behind`].filter(Boolean).join(', ')}</span></>,
+      view: <GitPanel git={git.state} tools={git} live={live} />,
+    }] : []),
   ]
 
   const top = (

@@ -8,6 +8,7 @@ import { joinsChats } from './hooks.mjs'
 import { listArtifacts } from './artifacts.mjs'
 import { LOOK } from './claude.mjs'
 import { numbersOf, partsOf } from './activity.mjs'
+import { gitDo, gitState } from './git.mjs'
 import { CHOICE, REPLY, fences, forOthers, providerOf, relatedTo, shareAfter, shareBefore } from './factory.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
 import { CHATS, chatFile } from './accounts.mjs'
@@ -843,6 +844,15 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       // Only opening looks the chat up: that reads all saved chats, and mouse moves come many times a second.
       const { title, projectId } = body.do === 'open' ? must(id) : {}
       return factory.views.act(id, body, { kind: 'chat', id, title, projectId })
+    },
+    /** What the Git panel of a chat shows, and what it does there. */
+    git: async (id) => ({ git: await gitState(must(id).inner.cwd) }),
+    async gitDo(id, what, body) {
+      const chat = must(id)
+      // The AI works in these files.
+      // shortcut: only this chat is waited for, look at every chat and task of the folder when they get in each other's way
+      if (what !== 'fetch' && ['work', 'ask'].includes(chat.state)) throw new Error('Wait until the answer is finished.')
+      return gitDo(chat.inner.cwd, what, body)
     },
     /** What the sidebar shows beside a chat. Its TODOs are the tasks it made, and their work counts with it. */
     side: (id) => sideOf(chatWork(id)),

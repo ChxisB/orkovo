@@ -71,6 +71,7 @@ a part and do it later.
 | Can I see a change before it is built? | Yes. A [flow map](#flow-maps) shows how it works now and how it will work |
 | Can I see and steer my chats? | Yes. Every Claude Code chat in your projects is [in one list](#chats), with your tasks |
 | Can I see what a chat used? | Yes. **TODOs** in the [top bar](#the-top-bar-and-the-sidebar) of a chat shows the lines changed, the cost, the tokens and your limits |
+| Can I commit and push from a chat? | Yes. **Git** in the [top bar](#the-top-bar-and-the-sidebar) of a chat commits, pulls, pushes and opens a pull request |
 | How much of my computer does it use? | The bottom left shows the CPU and GPU that Orkovo uses. Press it to see each task and chat |
 | Can I see how my projects are doing? | Yes. The [Dashboard](#dashboard) shows all of them, and each one has an Overview |
 | Can it work through a list by itself? | Yes. Put tasks in [a plan](#plans) and let the plan run |
@@ -520,15 +521,30 @@ wait, press **Ask me tomorrow**.
 ### The top bar and the sidebar
 
 A chat has one bar over its full width, with its title, its project and how it is
-doing. On the right are **TODOs**, **Live view**, **Flow** and **Changes**. Each
-opens a panel on the right, and the same button closes it. **TODOs** says how many
-are done, and **Changes** how many lines were added and removed. In **Live view**
-you open a website next to the chat, and click, scroll and type in it.
+doing. On the right are **TODOs**, **Live view**, **Flow**, **Changes** and
+**Git**. Each opens a panel on the right, and the same button closes it. **TODOs**
+says how many are done, **Changes** how many lines were added and removed, and
+**Git** how many commits you are ahead and behind. In **Live view** you open a
+website next to the chat, and click, scroll and type in it.
 
 - **A panel of a chat starts closed**, in every chat you open.
 - **Enlarge** in the head of a panel gives it all the room under the bar.
 - **In a narrow window** the buttons show only icons and numbers, and a panel lies
   over the chat. Close it with the cross, **Esc** or a press beside it.
+
+**Git** is only there when the folder of the chat has Git. Its panel shows the
+branch, the files that are not committed and the last commits.
+
+- **Commit** takes every file in the list, with your message.
+- **Pull** brings in what is new on your branch and on the main branch. If that
+  ends in a conflict, it undoes itself and nothing changes.
+- **Push** sends your commits. It never forces.
+- **Open pull request** pushes your branch and uses `gh`. If `gh` does not work,
+  a project on GitHub opens in your browser, with the title and text filled in
+  from your commits.
+
+It uses the Git sign-in of your computer and the remote called `origin`. While the
+AI works in the chat, the buttons are off.
 
 A task has a sidebar on the right, on the **Overview** tab. The button at the top
 right closes and opens it, and Orkovo remembers which. In a narrow window it

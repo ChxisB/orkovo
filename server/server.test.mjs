@@ -107,6 +107,7 @@ const { describe, findClaude, runClaude } = await import('./claude.mjs')
 const LOOKS = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch']
 const { CLAUDE_AI } = await import('./designs.mjs')
 const { parseDiff } = await import('./changes.mjs')
+const { gitDo, gitState } = await import('./git.mjs')
 const { machine, notesFolder } = await import('./machine.mjs')
 const { keepLogin, loginFiles, setStartAtLogin, startsAtLogin } = await import('./login.mjs')
 const { joinsChats, setJoinChats } = await import('./hooks.mjs')
@@ -4813,6 +4814,8 @@ test('each side can sign in to its own account, and out again', async () => {
     const { projects } = await call('GET', 'state')
     const level = (from, to) => projects.find((project) => project.id === from).links[to].level
     assert.deepEqual([level(a, b), level(b, a), level(b, c)], ['none', 'none', 'change'])
+    // The Git panel of a chat has its two addresses.
+    for (const [method, at] of [['GET', 'chats/nope/git'], ['POST', 'chats/nope/git/fetch']]) assert.match((await call(method, at)).error, /could not be found/)
   } finally {
     process.kill(pid)
   }
@@ -7372,4 +7375,244 @@ test('use: the menu names only what this view has, and gives the rest as one tot
   assert.deepEqual(lines('both'), [['Work', '', 8, 1], ['Personal', '', 6, 5], ['Name of d', '#/tasks/d', 5, 4], ['Orkovo itself', '', 1, 0]])
   // Without a figure for the graphics card, a total of a side has none either.
   assert.equal(lines('work', null)[1][3], null)
+})
+
+// ---- the Git panel of a chat ----------------------------------------------
+// Git in one folder, with the name to commit with that the computers that test do not have.
+function gitIn(place) {
+  const git = (...args) => execFileSync('git', ['-C', place, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  for (const [name, value] of [['user.name', 't'], ['user.email', 't@example.com'], ['core.autocrlf', 'false'], ['commit.gpgsign', 'false']]) git('config', name, value)
+  git.write = (name, text) => (fs.mkdirSync(path.dirname(path.join(place, name)), { recursive: true }), fs.writeFileSync(path.join(place, name), text))
+  git.read = (name) => fs.readFileSync(path.join(place, name), 'utf8')
+  git.commit = (name, text, message = name) => (git.write(name, text), git('add', '.'), git('commit', '-q', '-m', message))
+  return git
+}
+// A project whose origin is a bare repository, with a second clone for what somebody else pushes.
+function withOrigin() {
+  const dir = folder(true)
+  const [bare, other] = ['origin-', 'other-'].map((name) => fs.realpathSync(fs.mkdtempSync(path.join(process.env.ORKOVO_HOME, name))))
+  execFileSync('git', ['init', '-q', '--bare', bare])
+  execFileSync('git', ['-C', bare, 'symbolic-ref', 'HEAD', 'refs/heads/main'])
+  const here = gitIn(dir)
+  here('branch', '-M', 'main')
+  here('remote', 'add', 'origin', bare)
+  here('push', '-q', '-u', 'origin', 'main')
+  execFileSync('git', ['clone', '-q', '-c', 'core.autocrlf=false', bare, other], { stdio: 'ignore' })
+  const there = gitIn(other)
+  const theirs = (name, text, branch = 'main') => {
+    there('fetch', '-q')
+    there('checkout', '-q', branch)
+    there.commit(name, text)
+    there('push', '-q', 'origin', branch)
+  }
+  return { dir, bare, here, theirs, inBare: (...args) => execFileSync('git', ['-C', bare, ...args], { encoding: 'utf8' }).trim() }
+}
+const hows = (state) => Object.fromEntries(state.files.map((file) => [file.path, file.how]))
+
+test('the Git panel reads how a folder stands, also without Git, a commit or a remote', async () => {
+  assert.equal(await gitState(folder()), null)
+  assert.equal(await gitState(path.join(folder(true), 'gone')), null, 'although the folder above it has Git')
+
+  const empty = folder()
+  execFileSync('git', ['init', '-q', empty])
+  gitIn(empty).write('x', '')
+  const none = await gitState(empty)
+  assert.deepEqual([none.main, none.remote, none.ahead, none.behind, none.more, none.commits, hows(none)], ['', false, 0, 0, 0, [], { x: 'new' }])
+  assert.equal((await gitDo(empty, 'fetch')).said, '')
+  await assert.rejects(gitDo(empty, 'push'), /no remote/)
+
+  const { dir, here, theirs } = withOrigin()
+  theirs('theirs.txt', '1')
+  here.commit('mine.txt', '1')
+  here.commit('gone.txt', '1')
+  here.write('a.txt', 'changed')
+  here.write('new folder/a file.txt', 'new')
+  fs.rmSync(path.join(dir, 'mine.txt'))
+  assert.equal((await gitState(dir)).behind, 0, 'nothing was fetched yet')
+  const { git: state } = await gitDo(dir, 'fetch')
+  assert.deepEqual([state.branch, state.main, state.remote, state.ahead, state.behind], ['main', 'main', true, 2, 1])
+  assert.deepEqual(hows(state), { 'a.txt': 'changed', 'mine.txt': 'deleted', 'new folder/a file.txt': 'new' })
+  assert.deepEqual(state.commits.map(({ subject }) => subject), ['gone.txt', 'mine.txt', 'start'])
+  assert.ok(Date.parse(state.commits[0].at))
+
+  for (let at = 0; at < 200; at++) here.write(`many/${at}`, '')
+  const full = await gitState(dir)
+  assert.deepEqual([full.files.length, full.more], [200, 3])
+
+  // What the remote says is its default branch counts before the usual names.
+  here('push', '-q', 'origin', 'HEAD:trunk')
+  here('remote', 'set-head', 'origin', 'trunk')
+  assert.deepEqual([(await gitState(dir)).main, (await gitState(dir)).ahead], ['trunk', 0])
+
+  here('checkout', '-q', '--detach')
+  assert.equal((await gitState(dir)).branch, '')
+  for (const what of ['commit', 'pull', 'push', 'pr']) await assert.rejects(gitDo(dir, what, { message: 'm' }), /on no branch/)
+})
+
+test('a commit from the Git panel holds only the files of the project folder', async () => {
+  const root = folder(true)
+  const git = gitIn(root)
+  const dir = path.join(root, 'app')
+  git.write('app/b.txt', 'b')
+  git.write('a.txt', 'changed')
+  assert.deepEqual(hows(await gitState(dir)), { 'b.txt': 'new' })
+  await assert.rejects(gitDo(dir, 'commit', { message: ' \n ' }), /message/)
+  await assert.rejects(gitDo(dir, 'commit', { message: 'x'.repeat(5001) }), /too long/)
+  const done = await gitDo(dir, 'commit', { message: ' Add b\n' })
+  assert.deepEqual([done.said, done.git.files, done.git.commits[0].subject], ['Committed.', [], 'Add b'])
+  assert.equal(git('status', '--porcelain'), 'M a.txt', 'the file outside the project stays as it was')
+  await assert.rejects(gitDo(dir, 'commit', { message: 'again' }), /nothing to commit/i)
+  for (const what of ['rebase', 'toString']) await assert.rejects(gitDo(dir, what), /does not know/)
+})
+
+test('the Git panel never commits a file that is still in conflict', async () => {
+  const dir = folder(true)
+  const git = gitIn(dir)
+  // Set aside work that no longer fits leaves a conflict, without a merge that is under way.
+  git.write('a.txt', 'mine')
+  git('stash')
+  git.commit('a.txt', 'theirs')
+  assert.throws(() => git('stash', 'pop'))
+  await assert.rejects(gitDo(dir, 'commit', { message: 'm' }), /in conflict/)
+  assert.equal(hows(await gitState(dir))['a.txt'], 'conflict')
+  assert.equal(git('log', '-1', '--format=%s'), 'a.txt')
+})
+
+test('a push from the Git panel only goes on top of what the remote has', async () => {
+  const { dir, here, theirs, inBare } = withOrigin()
+  here('checkout', '-q', '-b', 'work/one')
+  here.commit('b.txt', 'b')
+  assert.equal((await gitDo(dir, 'push')).said, 'Pushed.')
+  assert.equal(inBare('rev-parse', 'work/one'), here('rev-parse', 'HEAD'))
+  assert.equal(here('rev-parse', '--abbrev-ref', '@{u}'), 'origin/work/one')
+  assert.equal((await gitDo(dir, 'push')).said, 'Nothing to push.')
+  theirs('c.txt', 'c', 'work/one')
+  here.commit('d.txt', 'd')
+  await assert.rejects(gitDo(dir, 'push'), /Pull first/)
+
+  // What a hook or a server says can hold the address with its password.
+  here('config', 'core.hooksPath', '.git/hooks')
+  here('checkout', '-q', '-b', 'work/hook')
+  fs.writeFileSync(path.join(dir, '.git/hooks/pre-push'), '#!/bin/sh\necho "fatal: unable to access https://user:sekret@github.com/acme/shop.git" >&2\nexit 1\n', { mode: 0o755 })
+  await assert.rejects(gitDo(dir, 'push'), ({ message }) => message.includes('https://github.com/acme') && !message.includes('sekret'))
+})
+
+test('a pull from the Git panel brings in the branch and main, and changes nothing when it cannot', async () => {
+  const { dir, here, theirs } = withOrigin()
+  const pull = async () => (await gitDo(dir, 'pull')).said
+  const head = () => here('rev-parse', 'HEAD')
+  here('checkout', '-q', '-b', 'work/two')
+  assert.equal(await pull(), 'Already up to date.')
+  theirs('b.txt', 'b')
+  assert.equal(await pull(), 'Pulled 1 commit from main.')
+  assert.equal(here.read('b.txt'), 'b')
+  // With commits of its own it takes a merge.
+  here.commit('c.txt', 'c')
+  theirs('d.txt', 'd')
+  theirs('e.txt', 'e')
+  assert.equal(await pull(), 'Pulled 2 commits from main.')
+  // What came to the branch itself counts too.
+  here('push', '-q', '-u', 'origin', 'work/two')
+  theirs('f.txt', 'f', 'work/two')
+  assert.equal(await pull(), 'Pulled 1 commit.')
+
+  // Unsaved work in a file that comes in.
+  theirs('a.txt', 'theirs')
+  theirs('g.txt', 'g', 'work/two')
+  here.write('a.txt', 'mine')
+  let before = head()
+  await assert.rejects(pull(), /Commit your changes first/)
+  assert.deepEqual([head(), here.read('a.txt')], [before, 'mine'], 'also without what the branch itself could bring')
+
+  // A conflict.
+  here('commit', '-q', '-am', 'mine')
+  before = head()
+  await assert.rejects(pull(), /conflicts in a\.txt\. Nothing was changed/)
+  assert.deepEqual([head(), here.read('a.txt'), here('status', '--porcelain')], [before, 'mine', ''])
+
+  // A merge of the person's own, half done, stays.
+  assert.throws(() => here('merge', 'origin/main'))
+  const half = here.read('a.txt')
+  await assert.rejects(pull(), /merge is not finished/)
+  await assert.rejects(gitDo(dir, 'commit', { message: 'm' }), /merge is not finished/)
+  assert.equal(here.read('a.txt'), half)
+  assert.ok(here('rev-parse', '-q', '--verify', 'MERGE_HEAD'))
+  assert.equal(hows(await gitState(dir))['a.txt'], 'conflict')
+})
+
+test('a pull request from the Git panel is made with gh, or else in the browser', async (t) => {
+  const { dir, bare, here, inBare } = withOrigin()
+  // An address on the internet that Git takes for the folder, so nothing goes out.
+  const at = (address) => (here('config', '--add', `url.${bare}.insteadOf`, address), here('config', 'remote.origin.url', address))
+  const gh = pretend('gh', `
+require('node:fs').writeFileSync(process.env.ORKOVO_HOME + '/gh.json', JSON.stringify(process.argv.slice(2)))
+if (process.env.FAKE_GH) { console.error(process.env.FAKE_GH); process.exit(1) }
+console.log('https://github.com/acme/shop/pull/8')
+`)
+  t.after(() => delete process.env.FAKE_GH)
+  const opened = []
+  const request = (program = gh) => gitDo(dir, 'pr', {}, { gh: program, open: (url) => opened.push(url) })
+
+  at('https://user:sekret@github.com/acme/shop.git')
+  await assert.rejects(request(), /branch of its own/)
+  here('checkout', '-q', '-b', 'work/pr#1')
+  await assert.rejects(request(), /no commit here/)
+  here.commit('b.txt', 'b', 'first')
+  here.commit('c.txt', 'c', 'second')
+  const made = await request()
+  assert.deepEqual([made.said, made.url, made.git.ahead], ['Pull request opened.', 'https://github.com/acme/shop/pull/8', 2])
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(process.env.ORKOVO_HOME, 'gh.json'), 'utf8')), ['pr', 'create', '--base', 'main', '--head', 'work/pr#1', '--title', 'first', '--body', '- first\n- second'])
+  assert.equal(inBare('rev-parse', 'work/pr#1'), here('rev-parse', 'HEAD'), 'it was pushed first')
+
+  process.env.FAKE_GH = 'a pull request for branch "work/pr#1" into branch "main" already exists:\nhttps://github.com/acme/shop/pull/7'
+  const known = await request()
+  assert.deepEqual([known.said, known.url], ['There is a pull request already.', 'https://github.com/acme/shop/pull/7'])
+  assert.deepEqual(opened, [])
+
+  process.env.FAKE_GH = 'To get started with GitHub CLI, please run: gh auth login'
+  const compare = 'https://github.com/acme/shop/compare/main...work/pr%231?quick_pull=1&title=first&body=-+first%0A-+second'
+  const byHand = await request()
+  assert.deepEqual([byHand.said, byHand.url, opened], ['Finish the pull request in your browser.', compare, [compare]])
+  assert.ok(!JSON.stringify(byHand).includes('sekret'))
+  // Without gh at all, and with the other form of the address.
+  at('git@github.com:acme/shop.git')
+  assert.equal((await request(path.join(dir, 'no-gh'))).url, compare)
+
+  at('https://user:sekret@example.com/acme/shop.git')
+  await assert.rejects(request(), ({ message }) => /website of your remote/.test(message) && !message.includes('sekret'))
+  assert.equal(opened.length, 2)
+
+  // Windows opens no very long address, so the list of commits is cut to fit.
+  at('git@github.com:acme/shop.git')
+  for (let at = 0; at < 40; at++) here('commit', '-q', '--allow-empty', '-m', `${at} ${'é'.repeat(60)}`)
+  const long = new URL((await request()).url)
+  assert.ok(long.href.length <= 2000)
+  assert.ok(long.searchParams.get('body').startsWith('- first\n- second\n- 0 é'))
+})
+
+test('only opening the Git panel gives up on a slow remote early', async () => {
+  const { dir, here, theirs } = withOrigin()
+  theirs('b.txt', 'b')
+  here('config', 'remote.origin.uploadpack', 'sleep 1; git upload-pack')
+  await assert.rejects(gitDo(dir, 'fetch', {}, { quick: 200 }), /took too long/)
+  assert.equal((await gitDo(dir, 'pull', {}, { quick: 200 })).said, 'Pulled 1 commit.')
+})
+
+test('the Git panel of a chat only fetches while the AI works in it', async () => {
+  const { chats, dir } = setupChats({ repo: true })
+  gitIn(dir).write('new.txt', 'new')
+  saveChat(dir, IDS[0], [me('Hi')])
+  assert.deepEqual(hows((await chats.git(IDS[0])).git), { 'new.txt': 'new' })
+  for (const status of ['busy', 'waiting']) {
+    openChat(IDS[0], status)
+    for (const what of ['commit', 'pull', 'push', 'pr']) await assert.rejects(chats.gitDo(IDS[0], what, { message: 'm' }), /Wait until the answer is finished/)
+    assert.equal((await chats.gitDo(IDS[0], 'fetch')).said, '')
+  }
+  openChat()
+  assert.equal((await chats.gitDo(IDS[0], 'commit', { message: 'Add it' })).said, 'Committed.')
+
+  const plain = setupChats()
+  saveChat(plain.dir, IDS[1], [me('Hi')])
+  assert.deepEqual(await plain.chats.git(IDS[1]), { git: null })
+  await assert.rejects(plain.chats.gitDo(IDS[1], 'fetch'), /no Git/)
 })
