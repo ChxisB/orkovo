@@ -4703,7 +4703,7 @@ test('a plan that runs by itself starts one task after the other', async () => {
   assert.deepEqual([task('Alone').group, task('Alone').status], ['Launch', 'upcoming'])
 })
 
-test('Orkovo asks about one waiting task at a time, and leaves the project alone after "Not now"', async () => {
+test('Orkovo asks about one waiting task at a time, and leaves the side alone after "Not now"', async () => {
   const { engine, calls } = setup({ approvePlan: false, steps: [step('build')] })
   const asked = (space = 'work') => toAsk(store.getConfig(), space)?.title
   for (const title of ['Old', 'Older', 'New']) engine.add({ projectId: 'p', title })
@@ -4714,7 +4714,7 @@ test('Orkovo asks about one waiting task at a time, and leaves the project alone
   engine.later(store.listTasks().find((task) => task.title === 'Older').id)
   assert.equal(asked(), undefined)
   const task = store.listTasks().find((item) => item.title === 'Older')
-  store.saveTask({ ...task, later: new Date(Date.now() - 61 * 60_000).toISOString() })
+  store.save('notNow', { work: new Date(Date.now() - 61 * 60_000).toISOString() })
   older('Old', 90)
   assert.equal(asked(), 'Old', 'the others get their turn first')
   engine.start(store.listTasks().find((item) => item.title === 'Old').id)
@@ -4732,6 +4732,24 @@ test('Orkovo asks about one waiting task at a time, and leaves the project alone
   assert.equal(asked(), undefined)
   config.spaces.work.askToStart = true
   store.saveConfig(config)
+})
+
+test('"Not now" counts for every project on its side, and not for the other side', () => {
+  store.save('notNow', {})
+  const more = [['q', 'work'], ['r', 'personal']].map(([id, space]) => ({ id, name: id, space, path: folder(), tags: [], links: {}, overrides: {} }))
+  const { engine, task } = setup({}, { more })
+  const asked = (space = 'work') => toAsk(store.getConfig(), space)?.title
+  for (const [projectId, title, minutes] of [['p', 'First', 20], ['q', 'Second', 10], ['r', 'Home', 10]]) {
+    engine.add({ projectId, title })
+    older(title, minutes)
+  }
+  assert.deepEqual([asked(), asked('personal')], ['First', 'Home'])
+  engine.later(task('First').id)
+  assert.deepEqual([asked(), asked('personal')], [undefined, 'Home'])
+  engine.dismiss(task('First').id)
+  assert.equal(asked(), undefined, 'also when that task is gone')
+  store.save('notNow', { work: new Date(Date.now() - 61 * 60_000).toISOString() })
+  assert.equal(asked(), 'Second')
 })
 
 test('a task that is no longer needed stops, and can be brought back', async () => {

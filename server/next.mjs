@@ -1,7 +1,7 @@
 // Which task comes next. In a plan that runs by itself, one task starts after the other.
 // About any other task that waits, Orkovo asks first: "Can I start this?"
 import fs from 'node:fs'
-import { openTasks } from './store.mjs'
+import { load, openTasks } from './store.mjs'
 
 const MINUTE = 60_000
 const waits = (task) => task.status === 'upcoming'
@@ -21,13 +21,13 @@ export function dueInPlans(config) {
 
 /** The one task to ask about on this side, or undefined. Never while its project is busy, and not right after it was added. */
 export function toAsk(config, space, open = openTasks()) {
-  if (!config.spaces[space].askToStart) return
+  // After "Not now" the whole side is left alone for an hour.
+  if (!config.spaces[space].askToStart || age(load('notNow', {})[space] ?? 0) < 60 * MINUTE) return
   return config.projects
     .filter((project) => project.space === space && fs.existsSync(project.path))
     .flatMap((project) => {
       const tasks = open.filter((task) => task.projectId === project.id)
-      // After "Not now" this project is left alone for an hour.
-      if (tasks.some((task) => task.status === 'active' || (task.later && age(task.later) < 60 * MINUTE))) return []
+      if (tasks.some((task) => task.status === 'active')) return []
       return tasks.filter((task) => waits(task) && !runsItself(project, task) && age(task.createdAt) > 2 * MINUTE)
     })
     .sort((a, b) => (a.later ?? a.createdAt).localeCompare(b.later ?? b.createdAt))[0]

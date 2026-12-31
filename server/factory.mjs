@@ -1644,9 +1644,10 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       })
       tick()
     },
-    // "Not now": the others get their turn first, and this project is not asked about for a while.
+    // "Not now": nothing is asked on this side for an hour, and then the others get their turn first.
     later(taskId) {
-      mustFind(taskId)
+      const { space } = projectOf(getConfig(), mustFind(taskId))
+      save('notNow', { ...load('notNow', {}), [space]: now() })
       update(taskId, (task) => (task.later = now()))
     },
 
