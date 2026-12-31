@@ -481,10 +481,8 @@ only a change goes back to Build. The answer comes under the summary. When
 Orkovo asks what to do with the changes, you still press the button yourself.
 **How it was made** has every step, line by line.
 
-When a task waits and its project is free, Orkovo asks **Can I start this
-task?** Say yes, not now, or that it is no longer needed. **Not now** and the
-close button keep the question away for an hour, for all projects on that side
-(Work or Personal). You can switch the question off in Settings.
+A task that waits starts when you press **Start** beside it under **Up next**, or
+**Start now** on the task itself. A [plan can also run by itself](#plans).
 
 ### Questions
 

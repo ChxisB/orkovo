@@ -92,7 +92,7 @@ function Connections({ space }: { space: SpaceId }) {
 /** And their own steps, limits and safety. */
 export function FactoryPage({ space }: { space: SpaceId }) {
   const { state, send } = useStore()
-  const { factory, relatedStart, agents, askToStart } = state.spaces[space]
+  const { factory, relatedStart, agents } = state.spaces[space]
   const save = (change: object) => send('PATCH', `/spaces/${space}`, { factory: change })
   const own = state.projects.filter((project) => project.space === space && (project.overrides.steps || project.overrides.order || project.overrides.works))
 
@@ -110,7 +110,6 @@ export function FactoryPage({ space }: { space: SpaceId }) {
           <Setting title="Agents at once" about="The most that may work on one task together. A task or a plan can have its own number."><Stepper label="Agents at once" value={factory.maxSubagents} min={1} max={20} onChange={(maxSubagents) => save({ maxSubagents })} /></Setting>
           <Setting title="Worktrees" htmlFor="worktrees" about="Every task gets its own copy of the code. When this is off, a task only gets one if another task is working in the folder."><Switch id="worktrees" checked={factory.worktrees} onCheckedChange={(worktrees) => save({ worktrees })} /></Setting>
           <Setting title="Wait for my OK after the plan" htmlFor="approve" about="Nothing is built until you agree with the plan."><Switch id="approve" checked={factory.approvePlan} onCheckedChange={(approvePlan) => save({ approvePlan })} /></Setting>
-          <Setting title="Ask me to start waiting tasks" htmlFor="ask-to-start" about="When a project has nothing to do, Orkovo asks if it can start the next task. Without your yes it only goes on with plans that you let run by themselves."><Switch id="ask-to-start" checked={askToStart} onCheckedChange={(next) => send('PATCH', `/spaces/${space}`, { askToStart: next })} /></Setting>
           <Setting title="Permissions" about="What may happen without asking you, where a chat or a task has no choice of its own. Claude never asks to look at files or web pages, but private places stay closed to it. What you already allow in your own Claude settings stays allowed for Claude.">
             <Select value={factory.permissions} onValueChange={(permissions) => save({ permissions })}>
               <SelectTrigger aria-label="Permissions" className="w-[230px]"><SelectValue>{PERMISSIONS[factory.permissions].name}</SelectValue></SelectTrigger>

@@ -171,7 +171,6 @@ export function getConfig() {
     // The vault of before was for both. It goes to Work only.
     side.claudeAi ??= claudeAi
     side.obsidian ??= space === 'work' && obsidian ? obsidian : sideStart().obsidian
-    config.spaces[space].askToStart ??= true
     config.spaces[space].provider ??= 'claude'
     config.spaces[space].factory.works = { ...structuredClone(WORK_STEPS), ...config.spaces[space].factory.works }
   }
