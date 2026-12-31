@@ -186,8 +186,9 @@ These are the steps for code you start with:
 - **A second opinion.** A step can
   [ask the AI of another company](#ask-another-ai-while-it-works) in the middle
   of its work.
-- **Rounds have a limit.** A step checks the work in up to 3 rounds, or any
-  number from 2 to 9. After that the task stops and asks you.
+- **Loops have a limit.** A step that checks sends the work back once. For each
+  step, choose any number from 0 (no loop) to 8. After that the task stops and
+  asks you.
 - **Work and Personal each have a factory.** A project follows the one of
   [its side](#work-and-personal), or of **Settings from** for a folder on both
   sides, until you change a step for that project.

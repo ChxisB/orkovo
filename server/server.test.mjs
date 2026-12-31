@@ -262,6 +262,27 @@ test('a side starts with 1 subagent at once, and the 3 of before becomes 1, once
   }
 })
 
+test('a step starts with one loop, and the 3 rounds of before become that, once', () => {
+  const now = store.load('config', null)
+  try {
+    const steps = (max, other) => [step('build', { max }), step('review', { max: other })]
+    const factory = () => ({ steps: steps(3, 5), maxSubagents: 1, works: { document: steps(3, 2) } })
+    store.save('config', { spaces: { work: { factory: factory() }, personal: { factory: factory() } }, projects: [{ id: 'a', space: 'work', tags: [], overrides: { steps: { review: step('review', { max: 3 }) } } }] })
+    const config = store.getConfig()
+    const max = (list) => list.map((item) => item.max)
+    for (const space of ['work', 'personal']) {
+      assert.deepEqual(max(config.spaces[space].factory.steps), [2, 5], 'another number stays')
+      assert.deepEqual(max(config.spaces[space].factory.works.document), [2, 2])
+    }
+    assert.equal(config.projects[0].overrides.steps.review.max, 2, 'also the step of one project')
+    config.spaces.work.factory.steps[0].max = 3
+    store.saveConfig(config)
+    assert.equal(store.getConfig().spaces.work.factory.steps[0].max, 3, 'a 3 that is chosen later stays')
+  } finally {
+    store.save('config', now)
+  }
+})
+
 test('settings from the browser are checked', () => {
   const clean = (change) => store.cleanFactory({ steps: [step('build'), step('review', change)] }).steps[1]
   assert.throws(() => clean({ effort: 'silly' }))
@@ -272,6 +293,7 @@ test('settings from the browser are checked', () => {
   assert.equal(clean({ agent: '--dangerously-skip-permissions' }).agent, '')
   assert.equal(clean({ back: 'ship' }).back, '', 'work can only go back')
   assert.equal(clean({ max: 99 }).max, 9)
+  assert.equal(clean({ max: 0 }).max, 1)
   assert.equal(store.cleanFactory({ maxSubagents: 999 }).maxSubagents, 20)
 })
 
@@ -469,7 +491,7 @@ test('work from Jira or a schedule is never only answered', async () => {
   assert.equal(waiting().question.kind, 'plan')
 })
 
-test('a step sends the work back until its rounds are used up, then the person decides', async () => {
+test('a step sends the work back until its loops are used up, then the person decides', async () => {
   const { engine, calls, task, waiting } = setup({ approvePlan: false, steps: [step('build'), step('review', { max: 3 })] })
   engine.add({ projectId: 'p', title: 'Fix', start: true })
   await settled()
@@ -481,13 +503,56 @@ test('a step sends the work back until its rounds are used up, then the person d
   }
   await calls[5].reply({ status: 'problem', summary: 'still' })
   assert.equal(calls.length, 6)
-  assert.match(waiting().question.text, /After 3 rounds/)
+  assert.match(waiting().question.text, /After 2 loops/)
   engine.answer(task().id, waiting().id, CHOICE.fix)
   await settled()
   await calls[6].reply({ status: 'done' })
   await calls[7].reply({ status: 'problem', summary: 'again' })
   engine.answer(task().id, waiting().id, CHOICE.carryOn)
   assert.equal(task().status, 'done')
+})
+
+test('a step starts with one loop: it sends the work back once, and asks at the second problem', async () => {
+  const { engine, calls, waiting } = setup({ approvePlan: false, steps: [step('build'), step('review')] })
+  engine.add({ projectId: 'p', title: 'Fix', start: true })
+  await settled()
+  await calls[0].reply({ status: 'done' })
+  await calls[1].reply({ status: 'problem', summary: 'bug in a.js' })
+  await calls[2].reply({ status: 'done' })
+  await calls[3].reply({ status: 'problem', summary: 'still' })
+  assert.equal(calls.length, 4)
+  assert.match(waiting().question.text, /After 1 loop,/)
+})
+
+test('a step with no loop asks at once when its command fails, and does not try again', async () => {
+  const { engine, calls, waiting } = setup({ steps: [step('build', { back: '', max: 1, must: `"${process.execPath}" -e "process.exit(1)"` })] })
+  engine.add({ projectId: 'p', title: 'Once', start: true })
+  await settled()
+  await calls[0].reply({ status: 'done' })
+  await until(() => waiting())
+  assert.equal(calls.length, 1)
+  assert.match(waiting().question.text, /Build found a problem\./)
+})
+
+test('a command that fails is tried again once for each loop, also without a step to go back to', async () => {
+  const { engine, calls, waiting } = setup({ steps: [step('build', { back: '', max: 3, must: `"${process.execPath}" -e "process.exit(1)"` })] })
+  engine.add({ projectId: 'p', title: 'Twice', start: true })
+  await settled()
+  for (const at of [0, 1]) {
+    await calls[at].reply({ status: 'done' })
+    await until(() => calls.length === at + 2)
+    assert.match(calls[at + 1].prompt, /Fix it, then return the result again/)
+  }
+  await calls[2].reply({ status: 'done' })
+  await until(() => waiting())
+  assert.equal(calls.length, 3)
+})
+
+test('the page says which loop a task is in, also after more loops than its step makes by itself', async () => {
+  const { progressText } = await import('../web/src/lib/format.ts')
+  const task = (made) => ({ status: 'active', step: 'build', loops: { test: made }, steps: [{ id: 'build', name: 'Build' }, { id: 'test', name: 'Test', back: 'build', max: 2 }] })
+  assert.equal(progressText(task(1)), 'Build, loop 1 of 1')
+  assert.equal(progressText(task(2)), 'Build, loop 2')
 })
 
 test('a step that does not send work back asks at once', async () => {

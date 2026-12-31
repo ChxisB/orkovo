@@ -7,10 +7,9 @@ import { loopTarget, StepFlow } from '@/components/step-flow'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { asRun, effortsOf, MOST_ASKS, stepsOf, useStore, type Agent, type Factory, type Provider, type SpaceId, type Step, type Work } from '@/lib/api'
-import { AI, aiName, EFFORT, modelName, PROVIDERS, SPACE, stepSetup, WORK, WORKS } from '@/lib/format'
+import { AI, aiName, EFFORT, modelName, plural, PROVIDERS, SPACE, stepSetup, WORK, WORKS } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const ORDER = ['plan', 'build', 'review', 'second', 'security', 'test', 'docs', 'ship']
@@ -40,7 +39,7 @@ export function AddStep({ steps, listed, order = ORDER, onAdd }: { steps: Step[]
     const at = steps.findIndex((item) => rank(order, item.id) > rank(order, step.id))
     onAdd(steps.toSpliced(at < 0 ? steps.length : at, 0, step), step)
   }
-  const own = (): Step => ({ id: `own-${Date.now().toString(36)}`, kind: 'own', name: 'My step', about: '', agent: '', who: '', model: '', effort: 'high', back: '', max: 3, must: '' })
+  const own = (): Step => ({ id: `own-${Date.now().toString(36)}`, kind: 'own', name: 'My step', about: '', agent: '', who: '', model: '', effort: 'high', back: '', max: 2, must: '' })
   return (
     <div className="flex flex-wrap items-center gap-2 border-t bg-muted/55 px-5 py-3.5">
       <span className="mr-1.5 font-medium">Add a step</span>
@@ -71,7 +70,7 @@ export function FactoryEditor({ title, about, action, factory, follows, pays, ag
     <Section title={title} about={about} action={action}>
       <div className="px-3 py-2.5"><PageTabs label="Steps for" value={work} onChange={(next) => (setWork(next as Work), setOpen(''))} tabs={WORKS.map((id) => ({ id, name: WORK[id].name }))} /></div>
       <div aria-hidden className="flow-pic border-t px-5 pt-3.5 pb-[18px] max-md:hidden">
-        <StepFlow steps={steps.map((step) => asRun(state, space, step))} loop={(step) => ({ text: `up to ${step.max} rounds` })}>
+        <StepFlow steps={steps.map((step) => asRun(state, space, step))} loop={(step) => ({ text: `up to ${plural(step.max - 1, 'loop')}` })}>
           {(step) => {
             const agent = agentOf(step, team)
             return <><span className="block leading-tight font-medium wrap-anywhere">{step.name}</span><span className="mt-1.5 flex items-center gap-1.5 text-[13px] leading-5 text-muted-foreground">{agent ? <AgentFace agent={agent} /> : <AiTile provider={step.provider} />}<span className="min-w-0 truncate">{agent?.name ?? (step.model ? modelName(step.model) : aiName(step.provider))}</span></span></>
@@ -97,7 +96,7 @@ export function FactoryEditor({ title, about, action, factory, follows, pays, ag
                 {agent ? <AgentFace agent={agent} /> : <AiTile provider={run.provider} />}
                 <div className="min-w-0 flex-[1.2] basis-60">
                   <p>{stepSetup(run, agent?.name)}</p>
-                  {back && <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground"><RepeatIcon aria-hidden className="size-3.5 shrink-0" />Back to {back.name} if it finds problems, up to {step.max} rounds</p>}
+                  {step.max > 1 && (back || step.must) && <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground"><RepeatIcon aria-hidden className="size-3.5 shrink-0" />{back ? `Back to ${back.name} if it finds problems` : 'Tries again if its command fails'}, up to {plural(step.max - 1, 'loop')}</p>}
                   {ask && <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground"><MessagesSquareIcon aria-hidden className="size-3.5 shrink-0" />Can ask {aiName(ask)} while it works</p>}
                 </div>
                 {follows && mine && <Word tone="blue">Only here</Word>}
@@ -164,6 +163,12 @@ function StepForm({ step, before, agents, code, space, pays, options, onChange, 
     if (ai[next].signedIn && next !== now) by(next, '', '')
   }
   const back = before.find((item) => item.id === step.back)
+  // `max` counts the first check too. Without a step to go back to, only a command that failed is tried again.
+  const loops = back || step.must ? step.max - 1 : 0
+  const setLoops = (next: number) => {
+    const to = back ?? before.find((item) => item.kind === 'build') ?? (step.must ? undefined : before.at(-1))
+    onChange({ max: next + 1, back: !next ? '' : loops ? step.back : (to?.id ?? '') })
+  }
   const text = (key: 'name' | 'about' | 'must') => ({
     id: `${id}${key}`, defaultValue: step[key], className: 'bg-card',
     onBlur: (event: { target: { value: string } }) => event.target.value.trim() !== step[key] && onChange({ [key]: event.target.value.trim() }),
@@ -221,25 +226,22 @@ function StepForm({ step, before, agents, code, space, pays, options, onChange, 
               : `${aiName(now)} can ask ${aiName(ask)} up to ${MOST_ASKS} questions in this step. ${aiName(ask)} can read this project but cannot change it. The answers count towards your ${aiName(ask)} plan.`}
           </p>
         </div>
-        {before.length > 0 && (
+        {(before.length > 0 || step.must) && (
           <div className="flex flex-col gap-3.5 rounded-xl border bg-card px-4 py-3.5">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <RepeatIcon aria-hidden className="size-[18px] shrink-0" />
-              <div className="min-w-0 flex-1">
-                <Label htmlFor={`${id}loop`}>Send it back when there are problems</Label>
-                <p className="text-[13px] text-muted-foreground">They get fixed, then this step checks again.</p>
+              <div className="min-w-0 flex-1 basis-52">
+                <h4 className="text-[13px] font-medium">Loops</h4>
+                <p className="text-[13px] text-muted-foreground">{loops ? `Problems get fixed and checked again, up to ${plural(loops, 'time')}. Then the task stops and asks you.` : 'No loop. If there is a problem, the task stops and asks you.'}</p>
               </div>
-              <Switch id={`${id}loop`} checked={Boolean(back)} onCheckedChange={(on) => onChange({ back: on ? (before.find((item) => item.kind === 'build') ?? before.at(-1)!).id : '' })} />
+              <Stepper label="Loops" value={loops} min={0} max={8} onChange={setLoops} />
             </div>
-            {back && (
-              <div className="flex flex-wrap gap-x-8 gap-y-3.5">
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-[13px] text-muted-foreground">Go back to</span>
-                  <div role="group" aria-label="Go back to" className="flex flex-wrap gap-2">{before.map((item) => <Pick key={item.id} on={item === back} onClick={() => onChange({ back: item.id })}>{item.name}</Pick>)}</div>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-[13px] text-muted-foreground">Rounds at most</span>
-                  <span className="flex flex-wrap items-center gap-3"><Stepper label="Rounds at most" value={step.max} min={2} max={9} onChange={(max) => onChange({ max })} /><span className="text-[13px] text-muted-foreground">Then the task stops and asks you.</span></span>
+            {loops > 0 && (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[13px] text-muted-foreground">Go back to</span>
+                <div role="group" aria-label="Go back to" className="flex flex-wrap gap-2">
+                  {before.map((item) => <Pick key={item.id} on={item === back} onClick={() => onChange({ back: item.id })}>{item.name}</Pick>)}
+                  {step.must && <Pick on={!back} onClick={() => onChange({ back: '' })}>This step, if its command fails</Pick>}
                 </div>
               </div>
             )}
