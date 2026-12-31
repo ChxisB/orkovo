@@ -24,6 +24,7 @@ import { phonesHere, startFiles } from './phones.mjs'
 import { FILES, firstLine } from './transcript.mjs'
 import { ALWAYS, alwaysOf, permissionOf } from './asks.mjs'
 import { detailsOf, readTodo, removeTodo, tickTodo, todoPath, writeTodo } from './todos.mjs'
+import { cloneInto, tmpDir, tmpDirs } from './tmp.mjs'
 
 export const CHOICE = {
   build: 'Build it', leave: 'Leave the changes as they are', carryOn: 'Carry on anyway', fix: 'Fix these',
@@ -154,7 +155,7 @@ export function fences(config, project, related) {
   // Another project is more than its folder: Orkovo and Claude Code keep copies, chats and saved changes of it elsewhere.
   const others = closedTo(config, project, related).flatMap(({ id, path: dir, look, nested }) => {
     if (look) return nested ? [] : [`Edit(/${rulePath(dir)}/**)`]
-    const folders = [...(nested ? [] : [dir]), ...['worktrees', 'chats', 'runs'].map((name) => path.join(HOME, name, id)), sessionsFolder(dir, account)]
+    const folders = [...(nested ? [] : [dir]), ...['worktrees', 'chats', 'runs', 'tmp'].map((name) => path.join(HOME, name, id)), sessionsFolder(dir, account)]
     // Each copy that a task made has its chats in a folder of its own.
     return [...folders.flatMap((folder) => shut(folder, '/**')), ...shut(sessionsFolder(path.join(HOME, 'worktrees', id), account), '*/**')]
   })
@@ -226,6 +227,8 @@ const foldersFor = (task, related, notes, diff) => [
   ...related.map((item) => item.path), ...(diff ? [path.dirname(diff)] : []), ...(notes ? [notes] : []),
   ...[task.artifacts?.some((item) => artifactPath(item.slug)) && 'artifacts', 'files', `live/${task.id}`].filter(Boolean).map((name) => path.join(HOME, name)).filter((dir) => fs.existsSync(dir)),
 ]
+// So that another AI can read a clone that it is asked about. Claude reads there without it.
+const tmpFor = (task, provider) => (provider !== 'claude' && fs.existsSync(tmpDir(task)) ? [tmpDir(task)] : [])
 
 function inside(folder, name) {
   const root = fs.realpathSync(folder)
@@ -287,6 +290,20 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   }
   const projectOf = (config, task) => config.projects.find((item) => item.id === task.projectId)
   const views = createLive({ update, changed })
+
+  const clearing = new Map() // task id -> the delete of its temporary folder that is going on
+  // Deletes the temporary folder of each task that is over. One that can't be deleted now is tried again next time.
+  function clearTmp() {
+    const dirs = tmpDirs()
+    if (!dirs.length) return
+    const config = getConfig()
+    for (const dir of dirs) {
+      const id = path.basename(dir)
+      const task = getTask(id)
+      if (clearing.has(id) || (task && projectOf(config, task) && !['done', 'dismissed'].includes(task.status))) continue
+      clearing.set(id, fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch(() => {}).finally(() => clearing.delete(id)))
+    }
+  }
 
   // ---- one run of one step -----------------------------------------------
   const newRun = (task, step, title, extra) => ({ id: newId(), step: step.id, kind: step.kind, round: task.round, title, status: 'queued', answers: [], worked: 0, waited: 0, ...extra })
@@ -713,7 +730,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
           permissionMode: 'dontAsk',
           ...(claudes ? { tools: LOOK.join(), allow: LOOK, quick: true } : { ...forOthers(config, project, related), account, record: () => chatFile(project.id, run.chat) }),
           deny: [...NO_CHANGES, ...fences(config, project, related)],
-          addDirs: foldersFor(task, related, notesFolder(config.spaces[project.space].obsidian, project)),
+          addDirs: [...foldersFor(task, related, notesFolder(config.spaces[project.space].obsidian, project)), ...tmpFor(task, provider)],
           env: accountEnv(account),
           onSession: keep,
           onActivity() {},
@@ -980,6 +997,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   }
 
   function tick() {
+    clearTmp()
     const config = getConfig()
     let again = false
     for (const task of dueInPlans(config)) prepare(task.id)
@@ -1147,7 +1165,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         permissionMode: 'dontAsk',
         ...(to === 'claude' ? { tools: LOOK.join(), allow: LOOK, quick: true } : { ...forOthers(config, project, related), account }),
         deny: [...NO_CHANGES, ...fences(config, project, related)],
-        addDirs: related.map((item) => item.path),
+        addDirs: [...related.map((item) => item.path), ...tmpFor(task, to)],
         env: accountEnv(account),
         onSession() {},
         // Only what it does, such as "Searching for pay", and not what it says.
@@ -1201,6 +1219,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     let chat // where Claude writes it
     try {
       await check()
+      // A task that is opened again must not get its folder while the old one is still being deleted.
+      await clearing.get(taskId)
       config = getConfig()
       let task = mustFind(taskId)
       // As it is now: whose plan does the work can have changed since this run was lined up.
@@ -1219,6 +1239,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       if (halted()) throw new Error('Paused')
       task = mustFind(taskId)
       run = task.runs.find((item) => item.id === runId)
+      const tmp = tmpDir(task)
+      fs.mkdirSync(tmp, { recursive: true, mode: 0o700 })
       const related = relatedTo(config, project, task)
       const provider = providerOf(task, step.id)
       const claudes = provider === 'claude'
@@ -1252,12 +1274,15 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const said = open.length ? commentsText([...missed, ...open], step.kind, provider, taskId) : missed.length && toldText(missed, taskId)
       const tries = triesOut(task, step)
       const second = step.ask && { who: NAMES[step.ask], ask: (question) => askSecond(taskId, runId, provider, step.ask, cwd, question) }
-      if (tries || second) service = views.begin({ tries, second, taskId, runId, step: step.id, round: run.round, work: task.work, provider, who: NAMES[provider], projectId: project.id, servers: project.testServers, cwd, ask: (text, detail) => askPerson({ text, detail }) })
+      // A step that only reads can't run git, so Orkovo clones for it.
+      const clone = readOnly && ((address) => working.run(forTask(task), cloneInto, tmp, address))
+      if (tries || second || clone) service = views.begin({ tries, second, clone, taskId, runId, step: step.id, round: run.round, work: task.work, provider, who: NAMES[provider], projectId: project.id, servers: project.testServers, cwd, ask: (text, detail) => askPerson({ text, detail }) })
       const prompt = run.next ? [run.next, said].filter(Boolean).join('\n\n') : promptFor(step.kind, {
         task, step, run, project, agents, profile: doer?.id ? { ...doer, skills } : undefined, diff, notes, artifacts, related, comments: comments(task).filter((item) => isFor(task, run, item)), provider,
         standards: standardsText(standardsFor(project)), design: design && designText(design),
         sums: sums(task, step), answers: mayAnswer(task, step), live: tries && { command: provider === 'google' && service.command, phones: phonesHere(), starts: isCode(task) ? startFiles(cwd, liveDir(taskId)) : [] },
         second: second && { who: second.who, command: provider === 'google' && service.command },
+        tmp: { dir: tmp, clone: Boolean(clone), command: provider === 'google' && service?.command },
       })
       // Lines that name tasks only count when the person said something to this run. A comment can go to several runs, and
       // only the one whose answer is kept adds its tasks, so a run with one waits for that.
@@ -1313,7 +1338,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         // Without its own subagents, one run is one subagent, and the limit on them is exact.
         deny: ['Agent', 'Task', 'Workflow', 'AskUserQuestion', ...(readOnly || step.kind === 'try' ? ['Edit', 'Write', 'NotebookEdit'] : []), ...fences(config, project, related)],
         // Claude finds skills by itself. The others read their files.
-        addDirs: [...foldersFor(task, related, notes, diff), ...(claudes ? [] : skills.map((skill) => path.dirname(skill.file)))],
+        // Claude can read the temporary folder anyway, and would load skills and settings from a clone in an added folder.
+        addDirs: [...foldersFor(task, related, notes, diff), ...(claudes ? [] : [tmp, ...skills.map((skill) => path.dirname(skill.file))])],
         onSession: (sessionId) => {
           if (chat) chat.id = sessionId
           const item = update(taskId, (item) => {
@@ -1342,7 +1368,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         },
         // Codex keeps a fence around the folder in every mode, and asks before it goes over it, as it must for a commit.
         ...(!readOnly && (permissions !== 'auto' || !claudes) && { onAsk }),
-        ...(!claudes && { ...forOthers(config, project, related), account, record: () => chatFile(project.id, run.chat) }),
+        // Codex may write there too, in a step that writes at all.
+        ...(!claudes && { ...forOthers(config, project, related), writable: tmp, account, record: () => chatFile(project.id, run.chat) }),
       })
       Object.assign(entry, { stop, say })
       const result = await done
@@ -1370,6 +1397,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       if (chat) shareAfter(project.id, chat.id, chat.cwd, chat.account)
       stopAsked(runId)
       service?.end()
+      // A run that was stopped can still have written there after the task was dismissed or removed.
+      clearTmp()
       if (diff) fs.rmSync(diff, { force: true })
       if (entry.made) working.exit(drawArtifacts) // that is Orkovo's own work, not the task's
     }

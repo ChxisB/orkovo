@@ -205,10 +205,13 @@ function toolsOf(item, cwd) {
 // shortcut: these fences stop it from writing outside the project folder, but not from reading there. Codex has no rule for that.
 const LIMITS = { dontAsk: ['read-only', 'never'], manual: ['read-only', 'untrusted'], acceptEdits: ['workspace-write', 'on-request'], auto: ['workspace-write', 'on-request'] }
 
-/** Takes and gives the same as runClaude. `record` tells where to write the chat down, `brief` is what it knows from the start. */
-export function runCodex({ account, cwd, prompt, resume, brief, model, effort, schema, permissionMode, service, record, onText, onSession, onActivity, onToolResult, onAsk }) {
+/**
+ * Takes and gives the same as runClaude. `record` tells where to write the chat down, `brief` is what it knows from the start,
+ * and `writable` is one more folder that it may write in when it may write at all.
+ */
+export function runCodex({ account, cwd, prompt, resume, brief, model, effort, schema, permissionMode, service, record, writable, onText, onSession, onActivity, onToolResult, onAsk }) {
   const [sandbox, approvalPolicy] = LIMITS[permissionMode]
-  const sandboxPolicy = sandbox === 'read-only' ? { type: 'readOnly', networkAccess: false } : { type: 'workspaceWrite', writableRoots: [], networkAccess: permissionMode === 'auto', excludeTmpdirEnvVar: false, excludeSlashTmp: false }
+  const sandboxPolicy = sandbox === 'read-only' ? { type: 'readOnly', networkAccess: false } : { type: 'workspaceWrite', writableRoots: writable ? [writable] : [], networkAccess: permissionMode === 'auto', excludeTmpdirEnvVar: false, excludeSlashTmp: false }
   const chat = writer({ cwd, onActivity, onToolResult })
   const open = new Map() // what it is doing now
   const denied = []
