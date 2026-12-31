@@ -9,7 +9,7 @@ import { HOME, SPACES, accountEnv, claudeDir, holds } from './home.mjs'
 import { LOOK } from './claude.mjs'
 import { chatFile } from './accounts.mjs'
 import { WINDOWS, endAll, forTask, working } from './run.mjs'
-import { NAMES, RAW, SIDES, accountFor, accountOf, activeTasks, addLog, agentCount, cameFrom, factoryFor, getConfig, WORKS, getTask, know, line, listTasks, load, newId, payerOf, permissionsOf, plainError, planAgents, removeTask, save, savedChanges, saveChanges, saveTask, sidesOf, stepsFor } from './store.mjs'
+import { NAMES, RAW, SIDES, accountFor, accountOf, activeTasks, addLog, agentCount, cameFrom, factoryFor, getConfig, WORKS, getTask, know, line, listTasks, load, newId, payerOf, permissionsOf, plainError, planAgents, refOf, removeTask, save, savedChanges, saveChanges, saveTask, sidesOf, stepsFor } from './store.mjs'
 import { agentsIn, bringChat, bringMemory, git, hasChat, isRepo, passChat, repoRoot, sessionsFolder, skillsIn, userAgents } from './project.mjs'
 import { agentsOf } from './agents.mjs'
 import { changedFiles, snapshot } from './changes.mjs'
@@ -250,7 +250,7 @@ function inside(folder, name) {
 
 // `pause` is how long a comment waits, so that a few in a row are answered together.
 // `check` runs before a step, so that no step uses an account that the other side signed in to meanwhile.
-export function createFactory({ runAI, changed, notify, drawArtifacts, usage = async () => [], pause = 1500, check = async () => {} }) {
+export function createFactory({ runAI, changed, notify, drawArtifacts, usage = async () => [], pause = 1500, check = async () => {}, aboutRefs = () => '' }) {
   // run id -> { taskId, projectId, activity, stop, say, answer, asked, heard, adds }. One that is stopped for a comment also has:
   // `paused` (to answer the person), `takes` (the comments it answers), `goOn` (the person said "continue" meanwhile),
   // `hold` (another one answers, and this one waits with it) or `aside` (its task is not running).
@@ -295,6 +295,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     return task
   }
   const projectOf = (config, task) => config.projects.find((item) => item.id === task.projectId)
+  // A prompt, with what the references in these texts mean. Only the AI gets that: it is never kept on the task.
+  const withRefs = (prompt, texts, task, project) => [prompt, aboutRefs(texts, project, refOf(task.id))].filter(Boolean).join('\n\n')
   const views = createLive({ update, changed })
 
   const clearing = new Map() // task id -> the delete of its temporary folder that is going on
@@ -744,7 +746,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
         const shipping = currentRuns(task).some((one) => one.question?.kind === 'ship')
         const { done, stop } = working.run(forTask(task), runAI, {
           provider, cwd, schema: entry.over ? CHECKED : TALK,
-          prompt: entry.over ? checkedText(mine, taskId, shipping) : talkText(mine, step.kind, taskId),
+          prompt: withRefs(entry.over ? checkedText(mine, taskId, shipping) : talkText(mine, step.kind, taskId), mine.map((item) => item.text), task, project),
           resume: run.sessionId,
           model: step.model,
           effort: 'low',
@@ -895,7 +897,8 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       for (const run of currentRuns(item))
         if (run.id !== runId && run.sessionId && run.status !== 'done' && (!live.has(run.id) || live.get(run.id).paused)) run.toldFrom ??= from
     })
-    const words = said && toldText(said.filter((item) => !item.part), taskId)
+    const whole = said?.filter((item) => !item.part)
+    const words = whole && withRefs(toldText(whole, taskId), whole.map((item) => item.text), task, projectOf(getConfig(), task))
     for (const run of currentRuns(task)) {
       const entry = live.get(run.id)
       if (run.id === runId || !entry || entry.paused || entry.hold || entry.stopped) continue
@@ -1301,14 +1304,18 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
       const clone = readOnly && ((address) => working.run(forTask(task), cloneInto, tmp, address))
       const tick = run.checks && ((box) => tickBox(taskId, runId, box))
       if (tries || second || clone || tick) service = views.begin({ tries, second, clone, tick, taskId, runId, step: step.id, round: run.round, work: task.work, provider, who: NAMES[provider], projectId: project.id, servers: project.testServers, cwd, ask: (text, detail) => askPerson({ text, detail }) })
-      const prompt = run.next ? [run.next, said].filter(Boolean).join('\n\n') : promptFor(step.kind, {
-        task, step, run, project, agents, profile: doer?.id ? { ...doer, skills } : undefined, diff, notes, artifacts, related, comments: comments(task).filter((item) => isFor(task, run, item)), provider,
+      const forRun = comments(task).filter((item) => isFor(task, run, item))
+      const body = run.next ? [run.next, said].filter(Boolean).join('\n\n') : promptFor(step.kind, {
+        task, step, run, project, agents, profile: doer?.id ? { ...doer, skills } : undefined, diff, notes, artifacts, related, comments: forRun, provider,
         standards: standardsText(standardsFor(project)), design: design && designText(design),
         sums: sums(task, step), answers: mayAnswer(task, step), live: tries && { command: provider === 'google' && service.command, phones: phonesHere(), starts: isCode(task) ? startFiles(cwd, liveDir(taskId)) : [] },
         second: second && { who: second.who, command: provider === 'google' && service.command },
         ticks: provider === 'google' && service?.command,
         tmp: { dir: tmp, clone: Boolean(clone), command: provider === 'google' && service?.command },
       })
+      // One that goes on in its chat was told what the task names already: only what it has not heard counts.
+      const named = run.next ? [...missed, ...open].map((item) => item.text) : [task.title, task.details, ...forRun.map((item) => item.text)]
+      const prompt = withRefs(body, named, task, project)
       // Lines that name tasks only count when the person said something to this run. A comment can go to several runs, and
       // only the one whose answer is kept adds its tasks, so a run with one waits for that.
       entry.heard ||= open.length > 0 || run.answers.length > 0 || comments(task).some((item) => item.talk && item.tasks && item.step === step.id)

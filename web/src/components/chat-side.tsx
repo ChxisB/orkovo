@@ -100,6 +100,8 @@ function TodoLine({ task, onOpen }: { task: Task; onOpen: () => void }) {
         <span className="min-w-0 flex-1">
           <span className={cn('line-clamp-2 wrap-anywhere', done && 'text-muted-foreground line-through', tone === 'blue' && 'font-medium')}>{task.title}</span>
           <span className="block text-xs text-muted-foreground tabular-nums">
+            {/* Only words: the whole line is one button. */}
+            {task.ref && `${task.ref} · `}
             {tone === 'plain' || done ? label : <span className={cn('font-medium', tone === 'blue' ? 'text-tone-blue-fg' : tone === 'amber' ? 'text-tone-amber-fg' : tone === 'red' ? 'text-tone-red-fg' : 'text-tone-green-fg')}>{label}</span>}
             {!done && list.length > 0 && <> · {list.filter((item) => item.state === 'done').length} of {list.length}<span className="sr-only"> done</span></>}
           </span>

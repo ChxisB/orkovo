@@ -70,7 +70,7 @@ export type MapNode = { id: string; lane: string; label: string; detail?: string
 export type FlowMap = { lanes: string[]; nodes: MapNode[]; edges: { from: string; to: string; label?: string; change?: string }[] }
 export type Task = {
   /** Its own choice of Auto or Manual. Without one, the setting of its project counts. */ permissions?: Permissions
-  id: string; projectId: string; kind: 'task' | 'map'; title: string; artifacts: { slug: string; title: string; url: string }[]; related?: string[]
+  id: string; /** Its short name, such as T-42. An older server sends none. */ ref?: string; projectId: string; kind: 'task' | 'map'; title: string; artifacts: { slug: string; title: string; url: string }[]; related?: string[]
   status: 'upcoming' | 'active' | 'stopped' | 'failed' | 'done' | 'dismissed'; step: string; steps: Step[]; round: number; loops: Record<string, number>
   heldBy: string; worktree?: { root: string; path: string; branch: string } | null; branch: string; note?: string
   createdAt: string; updatedAt: string; startedAt: string | null; doneAt: string | null; hasMap: boolean; hasPlan: boolean; runs: Run[]
@@ -132,7 +132,7 @@ export type FullTask = Omit<Task, 'comments'> & { details: string; plan: string;
 
 /** A chat with Claude, wherever it was started. `open`: open in another program, where Claude does nothing now. `synced`: messages from here reach it there. */
 export type ChatState = 'ask' | 'work' | 'open' | 'done' | 'stop'
-export type Chat = { id: string; title: string; projectId: string; project: string; where: string; state: ChatState; at: string; synced?: boolean; /** Open elsewhere with an account that this project does not use. */ foreign?: boolean; /** For a folder on both sides: whose plan it last worked with. */ side?: SpaceId; /** When that is not Claude. */ provider?: Provider; task?: { id: string; title: string }; /** A chat that answers straight away and changes nothing. */ mode?: 'normal'; /** Its own choice of Auto or Manual. */ permissions?: Permissions }
+export type Chat = { id: string; /** Its short name, such as C-17. The chat of a task's step has that of the task. */ ref?: string; title: string; projectId: string; project: string; where: string; state: ChatState; at: string; synced?: boolean; /** Open elsewhere with an account that this project does not use. */ foreign?: boolean; /** For a folder on both sides: whose plan it last worked with. */ side?: SpaceId; /** When that is not Claude. */ provider?: Provider; task?: { id: string; title: string }; /** A chat that answers straight away and changes nothing. */ mode?: 'normal'; /** Its own choice of Auto or Manual. */ permissions?: Permissions }
 export type ChatPicture = { src: string; name: string }
 export type ChatFile = ChatPicture
 export type ChatLink = { url: string; title?: string }
@@ -208,7 +208,7 @@ export type State = {
   version: string; home: string; startAtLogin: boolean | null; joinChats: boolean
   options: { steps: Step[]; works: Factory['works']; models: string[]; efforts: string[]; /** The built-in faces an agent can have. */ faces: string[] }
   spaces: Record<SpaceId, Space>; /** The Obsidian vaults on this computer. */ vaults: { name: string; path: string }[]
-  projects: Project[]; tasks: Task[]; schedules: Schedule[]; /** Of both sides. */ agents: Agent[]
+  projects: Project[]; tasks: Task[]; /** The highest numbers of the references given out, for tasks and chats. */ refs?: { T: number; C: number }; schedules: Schedule[]; /** Of both sides. */ agents: Agent[]
   standards: Standard[]; standardKinds: string[]; designs: Design[]; designsSynced: string | null
   cloud: { syncedAt: string | null; items: CloudSchedule[] }
   artifacts: { scannedAt: string | null; items: Artifact[]; syncing: { done: number; total: number } | null }

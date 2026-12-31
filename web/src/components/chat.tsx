@@ -13,6 +13,7 @@ import { ChatLive } from '@/components/live-view'
 import { begin, MessageBox, PermissionSelect, Unsent } from '@/components/message-box'
 import { Back } from '@/components/page'
 import { Questions, useTaskQuestion, useTomorrow, type Asked } from '@/components/question'
+import { Ref } from '@/components/ref'
 import { Beside, Foot, keepPlace, Log, Mine, NowLine, useEnd, usePanel, Who } from '@/components/story'
 import { Button } from '@/components/ui/button'
 import { SidebarTrigger } from '@/components/ui/sidebar'
@@ -21,6 +22,7 @@ import { useViewer } from '@/components/viewer'
 import { usePermissionPick } from '@/hooks/use-permission-pick'
 import { aiFor, go, keepSame, request, useStore, withSteps, type Chat, type ChatItem, type ChatPicture, type ChatState, type OpenChat, type Provider, type Task } from '@/lib/api'
 import { aiName, clock, daysAgo, guessWork, isSnoozed, plural, questionsOf, SPACE, todosNow, wordOf, type Tone } from '@/lib/format'
+import { isGiven } from '@/lib/refs'
 import { cn } from '@/lib/utils'
 
 // The terminal is large, so a chat that never shows one does not load it.
@@ -84,6 +86,12 @@ export function useChats(id: string, project = '') {
     document.addEventListener('visibilitychange', seen)
     return () => ((on = false), clearTimeout(timer), removeEventListener('orkovo-chats', news), document.removeEventListener('visibilitychange', seen))
   }, [id, project])
+  // A chat is numbered when it is first listed, which no news of the state tells. A link to it would stay plain text.
+  const { state, refresh } = useStore()
+  const behind = page?.chats.some((item) => item.ref?.startsWith('C-') && !isGiven(item.ref, state.refs))
+  useEffect(() => {
+    if (behind) refresh()
+  }, [behind, refresh])
   // Just after a switch, what was read last is still of the project before.
   return { chats: page?.project === project ? page.chats : undefined, chat: page?.id === id ? page.chat : undefined, again }
 }
@@ -116,6 +124,8 @@ export function ChatRow({ chat, todo }: { chat: Chat; /** A TODO of it that the 
       <a href={`#/chats/${chat.id}`} title={chat.title} className='min-w-0 truncate font-medium outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-3 focus-visible:after:ring-ring/50'>{chat.title}</a>
       <span className="mr-auto min-w-24 shrink-0 truncate text-[13px] text-muted-foreground">{chat.project}{chat.provider && `, ${aiName(chat.provider)}`}</span>
       <span className="flex shrink-0 items-center gap-3">
+        {/* Above the link of the row, which covers all of it. */}
+        <Ref value={chat.ref} className="relative z-10" />
         {/* A folder on both sides: whose plan it last worked with. */}
         {chat.side && !chat.foreign && <span className="shrink-0 text-xs text-muted-foreground"><span className="sr-only">Plan: </span>{SPACE[chat.side].name}</span>}
         <Unsent id={chat.id} />
@@ -314,6 +324,8 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
         <div className="mr-auto min-w-0">
           <h1 title={chat.title} className="truncate text-sm font-semibold">{chat.title}</h1>
           <p className="flex items-center gap-2 overflow-hidden text-xs whitespace-nowrap text-muted-foreground">
+            {/* First, so that a narrow window does not cut it off. */}
+            <Ref value={chat.ref} className="-mx-1" />
             <a href={`#/projects/${chat.projectId}`} className="truncate rounded outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset">{chat.project}</a>
             <Word tone={tone} live={tone === 'blue'}>{status}</Word>
             {away && <span className="truncate">{chat.state === 'done' || chat.state === 'stop' ? 'Was' : live ? 'Also' : ''} {live || chat.state === 'done' || chat.state === 'stop' ? 'open' : 'Open'} in {where}</span>}

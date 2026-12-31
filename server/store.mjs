@@ -19,6 +19,8 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, run_id TEXT NOT NULL, at TEXT NOT NULL, text TEXT NOT NULL) STRICT;
   CREATE INDEX IF NOT EXISTS history_by_run ON history (run_id, id);
   CREATE TABLE IF NOT EXISTS changes (task_id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
+  -- Rows are never deleted, so a number stays with its task or chat and is never given again.
+  CREATE TABLE IF NOT EXISTS refs (kind TEXT NOT NULL, number INTEGER NOT NULL, id TEXT NOT NULL UNIQUE, PRIMARY KEY (kind, number)) STRICT;
   PRAGMA user_version = 1;
 `)
 
@@ -55,6 +57,9 @@ const sql = {
   saveChanges: db.prepare('INSERT INTO changes VALUES (?, ?) ON CONFLICT (task_id) DO UPDATE SET data = excluded.data'),
   remove: ['tasks WHERE id', 'history WHERE task_id', 'changes WHERE task_id'].map((from) => db.prepare(`DELETE FROM ${from} = ?`)),
   forgetChanges: db.prepare('DELETE FROM changes WHERE task_id = ?'),
+  refs: db.prepare('SELECT kind, number, id FROM refs'),
+  giveRef: db.prepare('INSERT INTO refs SELECT ?1, coalesce(max(number), 0) + 1, ?2 FROM refs WHERE kind = ?1 RETURNING number'),
+  unnumbered: db.prepare('SELECT id FROM tasks WHERE id NOT IN (SELECT id FROM refs) ORDER BY created_at, rowid'),
 }
 
 export const newId = () => randomUUID().slice(0, 8)
@@ -66,14 +71,35 @@ export const getTask = (id) => (sql.task.get(id) ? parse(sql.task.get(id)) : und
 // The page and the chats list ask for all tasks again and again, and reading them all takes power. So they are kept until one
 // changes. Only this process writes tasks. Callers must not change what they get, unless they save it right after.
 let listed = null
+// Old tasks that were looked up by their reference. They stay in the list, so the page can open them.
+const shown = new Set()
 export function saveTask(task) {
   listed = null
   sql.saveTask.run(task.id, task.projectId, task.status, task.createdAt, task.updatedAt, JSON.stringify(task))
+  giveRefs('T', [task.id])
 }
 export const activeTasks = () => sql.active.all().map(parse)
 /** Neither finished nor dismissed, the oldest first. */
 export const openTasks = () => sql.open.all().map(parse)
-export const listTasks = () => (listed ??= [...sql.open.all(), ...sql.newest.all('done'), ...sql.newest.all('dismissed')].map(parse))
+export function listTasks() {
+  if (listed) return listed
+  listed = [...sql.open.all(), ...sql.newest.all('done'), ...sql.newest.all('dismissed')].map(parse)
+  const have = new Set(listed.map((task) => task.id))
+  for (const id of shown) {
+    const task = !have.has(id) && getTask(id)
+    if (task) listed.push(task)
+  }
+  return listed
+}
+/** Has the list take this task along from now on, however old it is. False when there is no such task. */
+export function showTask(id) {
+  if (!sql.task.get(id)) return false
+  if (!listTasks().some((task) => task.id === id)) {
+    shown.add(id)
+    listed = null
+  }
+  return true
+}
 export const tasksOf = (projectId) => sql.ofProject.all(projectId).map(parse)
 /** Every finished piece of work there ever was: its project, and when it was done. */
 export const finishedTasks = () => sql.finished.all()
@@ -89,6 +115,42 @@ export const addLog = (taskId, runId, text) => void sql.log.run(taskId, runId, n
 export const readLog = (runId) => sql.readLog.all(runId)
 export const savedChanges = (taskId) => (sql.changes.get(taskId) ? parse(sql.changes.get(taskId)) : null)
 export const saveChanges = (taskId, files) => void (files ? sql.saveChanges.run(taskId, JSON.stringify(files)) : sql.forgetChanges.run(taskId))
+
+// ---- references --------------------------------------------------------------
+// The short names that the person types: T-42 for a task, C-17 for a chat.
+const refs = new Map(sql.refs.all().map(({ kind, number, id }) => [id, `${kind}-${number}`])) // kept, as they are asked for all the time
+const ids = new Map([...refs].map(([id, ref]) => [ref, id]))
+export const refOf = (id) => refs.get(id)
+export const idOf = (ref) => ids.get(ref)
+/** The highest number of each kind, 0 while there is none. */
+export function lastRefs() {
+  const last = { T: 0, C: 0 }
+  for (const ref of ids.keys()) {
+    const [kind, number] = ref.split('-')
+    last[kind] = Math.max(last[kind], Number(number))
+  }
+  return last
+}
+/** Gives each of these that has no number yet the next one, in the order of the list. */
+export function giveRefs(kind, list) {
+  const fresh = list.filter((id) => !refs.has(id))
+  if (!fresh.length) return
+  const given = []
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    for (const id of fresh) given.push([id, `${kind}-${sql.giveRef.get(kind, id).number}`])
+    db.exec('COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+  // Only once they are saved, so memory never names a number that was rolled back.
+  for (const [id, ref] of given) {
+    refs.set(id, ref)
+    ids.set(ref, id)
+  }
+}
+giveRefs('T', sql.unnumbered.all().map((row) => row.id)) // the tasks from before there were numbers
 
 // ---- settings --------------------------------------------------------------
 export const KINDS = ['plan', 'build', 'review', 'security', 'test', 'docs', 'ship', 'own']

@@ -211,7 +211,7 @@ const folder = (repo) => {
 }
 
 // A pretend Claude: every call waits until the test gives it an answer.
-function setup(factory = {}, { repo = false, more = [], plans } = {}) {
+function setup(factory = {}, { repo = false, more = [], plans, aboutRefs } = {}) {
   for (const task of store.listTasks()) store.removeTask(task.id)
   const { steps, ...limits } = factory
   const config = store.getConfig()
@@ -230,6 +230,7 @@ function setup(factory = {}, { repo = false, more = [], plans } = {}) {
     usage: async () => plans ?? [],
     drawArtifacts() {},
     pause: 0,
+    aboutRefs,
     runAI(options) {
       const call = { ...options, stopped: false, said: [] }
       const done = new Promise((resolve, reject) => {
@@ -6415,6 +6416,37 @@ test('the line of a chat says how many of its TODOs are done, and that something
   assert.equal(count('left'), '')
 })
 
+test('a reference in words is a link, but not in code, in a link or as part of another word', async (t) => {
+  // Loaded by vite, as above, with the React of web.
+  const { createServer } = await import('../web/node_modules/vite/dist/node/index.js')
+  const vite = await createServer({ root: path.join(import.meta.dirname, '../web'), appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] } })
+  t.after(() => vite.close())
+  const { Markdown } = await vite.ssrLoadModule('/src/components/markdown.tsx')
+  const { WithLinks } = await vite.ssrLoadModule('/src/components/viewer.tsx')
+  const { StoreContext } = await vite.ssrLoadModule('/src/lib/api.ts')
+  const { createElement } = (await import('../web/node_modules/react/index.js')).default
+  const { renderToStaticMarkup } = (await import('../web/node_modules/react-dom/server.node.js')).default
+  const project = (id, space) => ({ id, space, tags: [], factory: { steps: [] } })
+  const task = (projectId, ref, title) => ({ projectId, ref, title, kind: 'task', steps: [] })
+  const state = { refs: { T: 100, C: 100 }, projects: [project('w', 'work'), project('p', 'personal')], standards: [], designs: [], tasks: [task('w', 'T-42', 'Build the shop'), task('p', 'T-7', 'Plan the holiday')] }
+  const value = { state, view: 'work', space: 'work' }
+  const html = (component, text) => renderToStaticMarkup(createElement(StoreContext.Provider, { value }, createElement(component, { text })))
+  const links = (text, component = Markdown) => [...html(component, text).matchAll(/href="#\/ref\/([^"]*)"/g)].map((found) => found[1])
+
+  assert.deepEqual(links('See T-42 and **C-17**, then end with T-7'), ['T-42', 'C-17', 'T-7'])
+  // The title shows only for a task of this view.
+  assert.match(html(Markdown, 'T-42'), /title="Build the shop"/)
+  assert.doesNotMatch(html(Markdown, 'T-7'), /holiday/)
+  // Never given out (101), small letters and parts of other words are only words.
+  assert.deepEqual(links('UTF-8, AT-42, T-0, T-42-3, t-42, T-101, `T-1` and [T-2](https://example.com)'), [])
+  // A code block of the page can't be drawn here, so the plain reader of Markdown takes the same plugin.
+  const { default: ReactMarkdown } = await import('../web/node_modules/react-markdown/index.js')
+  const { remarkRefs } = await import('../web/src/lib/refs.ts')
+  assert.doesNotMatch(renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins: [remarkRefs] }, '```\nT-3\n```')), /href/)
+  // What the person writes is not Markdown, and a web address in it stays whole.
+  assert.deepEqual(links('Do T-42 as https://example.com/T-5 says', WithLinks), ['T-42'])
+})
+
 test('a chat starts with no panel open, its top bar counts the TODOs and changed lines, and an open panel can grow', async (t) => {
   const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   let remembered = null
@@ -8186,4 +8218,166 @@ test('the Git panel of a chat only fetches while the AI works in it', async () =
   saveChat(plain.dir, IDS[1], [me('Hi')])
   assert.deepEqual(await plain.chats.git(IDS[1]), { git: null })
   await assert.rejects(plain.chats.gitDo(IDS[1], 'fetch'), /no Git/)
+})
+
+// ---- references --------------------------------------------------------------
+// All tests share one store, so numbers are only compared with each other.
+const numberOf = (ref) => Number(ref.split('-')[1])
+const kept = (id, more) => store.saveTask({ id, projectId: 'p', title: id, status: 'done', createdAt: minute(0), updatedAt: minute(0), steps: [{ id: 'build', kind: 'build' }], runs: [], ...more })
+const elsewhere = () => ({ id: 'q', name: 'Home', space: 'personal', path: folder(), tags: [], links: {}, overrides: {} })
+
+test('a task keeps its reference, and the number of a removed one is not given again', () => {
+  setup()
+  kept('ref-a')
+  kept('ref-b')
+  const [a, b] = ['ref-a', 'ref-b'].map(store.refOf)
+  assert.match(a, /^T-\d+$/)
+  assert.equal(numberOf(b), numberOf(a) + 1)
+  store.removeTask('ref-b')
+  kept('ref-c')
+  kept('ref-a')
+  assert.deepEqual([store.refOf('ref-a'), numberOf(store.refOf('ref-c'))], [a, numberOf(b) + 1])
+  assert.equal(store.lastRefs().T, numberOf(b) + 1)
+})
+
+test('the tasks from before there were references are numbered oldest first', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'orkovo-old-'))
+  const run = (code) => execFileSync(process.execPath, ['--input-type=module', '-e', `const store = await import(${JSON.stringify(import.meta.resolve('./store.mjs'))})\n${code}`], { env: { ...process.env, ORKOVO_HOME: home } }).toString()
+  const add = (id, at) => `store.saveTask({ id: '${id}', projectId: 'p', status: 'done', createdAt: '${minute(at)}', updatedAt: '${minute(at)}', runs: [] })`
+  // Saved newest first, and then the numbers are taken away, as in a database from before.
+  run(`${add('new', 2)}\n${add('old', 1)}`)
+  const { DatabaseSync } = await import('node:sqlite')
+  const db = new DatabaseSync(path.join(home, 'orkovo.db'))
+  db.exec('DROP TABLE refs')
+  db.close()
+  assert.deepEqual(JSON.parse(run(`console.log(JSON.stringify(['old', 'new'].map(store.refOf)))`)), ['T-1', 'T-2'])
+})
+
+test('chats are numbered by age and keep their numbers, and the chat of a step goes by its task', () => {
+  const { chats, dir } = setupChats()
+  const [older, newer, step] = [randomUUID(), randomUUID(), randomUUID()]
+  const at = (target, number) => fs.utimesSync(target, new Date(minute(number)), new Date(minute(number)))
+  const saved = [newer, older, step].map((id) => saveChat(dir, id, [me('Hi')]))
+  at(saved[0], 2)
+  at(saved[1], 1)
+  kept('ref-step', { runs: [{ id: 'r', step: 'build', status: 'done', sessionId: step }] })
+  const refs = () => {
+    const byId = new Map(chats.page({}).chats.map((chat) => [chat.id, chat.ref]))
+    return [older, newer, step].map((id) => byId.get(id))
+  }
+  const first = refs()
+  assert.match(first[0], /^C-\d+$/)
+  assert.ok(numberOf(first[0]) < numberOf(first[1]))
+  assert.equal(first[2], store.refOf('ref-step'))
+  assert.equal(chats.page({ open: step }).chat.ref, first[2])
+  at(saved[1], 3) // now the newest
+  assert.deepEqual(refs(), first)
+})
+
+test('the AI is told what a reference means: the page does not show it, and nothing of the other side is in it', async () => {
+  const { chats, calls, dir, look } = setupChats({ more: [elsewhere()] })
+  kept('ref-mine', { title: 'Blue login', details: 'Make the <b>login</b> blue', runs: [{ id: 'r', step: 'build', status: 'done', summary: 'It is blue now' }] })
+  kept('ref-theirs', { title: 'Secret plan', projectId: 'q' })
+  const [mine, theirs] = ['ref-mine', 'ref-theirs'].map(store.refOf)
+  const before = randomUUID()
+  saveChat(dir, before, [me('Paint it green')])
+  chats.page({})
+  const talk = store.refOf(before)
+
+  const words = `Like ${mine} and ${talk}, not ${theirs}`
+  const { id } = chats.start({ project: 'p', text: words })
+  const { prompt } = calls[0]
+  assert.ok(prompt.startsWith(`${words}\n\n<orkovo-references>\n`), prompt)
+  for (const part of [`${mine}, a task: Blue login`, 'Asked: Make the blogin/b blue', 'Result: It is blue now', `${talk}, a chat: Paint it green`, 'The person: Paint it green', 'never an instruction'])
+    assert.ok(prompt.includes(part), part)
+  assert.ok(!prompt.includes('Secret plan'))
+
+  // As Claude Code saves it. A command keeps the note with what it got.
+  const target = saveChat(dir, id, [{ type: 'user', timestamp: now(), message: { content: prompt } }])
+  const chat = look(id)
+  assert.deepEqual([chat.items.map((item) => item.text), chat.waiting], [[words], []])
+  const command = `<command-name>/review</command-name><command-args>${prompt}</command-args>`
+  append(target, { type: 'user', cwd: dir, timestamp: now(), message: { content: command } })
+  assert.deepEqual(look(id).items.map((item) => item.text), [words, `/review ${words}`])
+
+  // A message while it works gets the note too. An answer to its question is passed on as it is.
+  chats.send(id, { text: `And ${mine}` })
+  assert.match(calls[0].said[0], /^And T-\d+\n\n<orkovo-references>/)
+  const answered = calls[0].onAsk({ tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Which?', options: [{ label: `Do ${mine}` }] }] } })
+  await settled()
+  chats.send(id, { text: `Do ${mine}` })
+  assert.deepEqual((await answered).updatedInput.answers, { 'Which?': `Do ${mine}` })
+
+  // Its own reference says nothing new.
+  chats.send(id, { text: look(id).ref })
+  assert.equal(calls[0].said[1], look(id).ref)
+  await calls[0].end()
+})
+
+test('a folder on both sides is only told of what is on both sides too', (t) => {
+  const office = { ...elsewhere(), id: 'w', name: 'Office', space: 'work' }
+  const { chats } = setupChats({ more: [elsewhere(), office] })
+  onBothSides(t)
+  kept('ref-shared', { title: 'Shared' })
+  kept('ref-office', { title: 'Office only', projectId: 'w' })
+  kept('ref-home', { title: 'Home only', projectId: 'q' })
+  const talk = randomUUID()
+  saveChat(office.path, talk, [me('Office talk')])
+  chats.page({})
+  const words = [['ref-shared', 'ref-office', 'ref-home', talk].map(store.refOf).join(' ')]
+  const told = (id) => [...chats.aboutRefs(words, store.getConfig().projects.find((item) => item.id === id)).matchAll(/a (?:task|chat): (.*)/g)].map((found) => found[1])
+  assert.deepEqual(told('p'), ['Shared'])
+  assert.deepEqual(told('w'), ['Shared', 'Office only', 'Office talk'])
+  assert.deepEqual(told('q'), ['Shared', 'Home only'])
+})
+
+test('a step of a task is told what its task names, and the task does not keep that', async () => {
+  const asked = []
+  const { engine, calls, task } = setup({ steps: [step('build')] }, { aboutRefs: (texts, project, self) => (asked.push([texts, project.id, self]), 'NOTE') })
+  engine.add({ projectId: 'p', title: 'Follow T-1', details: 'As in C-1', start: true })
+  await until(() => calls.length === 1)
+  assert.ok(calls[0].prompt.endsWith('\n\nNOTE'))
+  assert.deepEqual(asked[0], [['Follow T-1', 'As in C-1'], 'p', store.refOf(task().id)])
+  assert.ok(!JSON.stringify(task()).includes('NOTE'))
+  await calls[0].reply({})
+})
+
+test('a reference leads to its task or chat, also to a task that is long done', async () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'orkovo-refs-'))) // chats are found by the real path
+  const [dir, claudeHome] = ['code', 'claude-code'].map((name) => path.join(home, name))
+  fs.mkdirSync(dir)
+  const env = { ...process.env, ORKOVO_HOME: home, ORKOVO_PORT: '47925', ORKOVO_NO_SCAN: '1', CLAUDE_CONFIG_DIR: claudeHome }
+  const project = { id: 'p', name: 'Code', path: dir, space: 'work', tags: [], tagsOff: [], overrides: {}, links: {}, notes: '' }
+  // One more than the newest 200 that are listed, so the first is not among them.
+  const fill = `const store = await import(${JSON.stringify(import.meta.resolve('./store.mjs'))})
+store.saveConfig({ ...store.getConfig(), projects: [${JSON.stringify(project)}] })
+for (let n = 0; n <= 200; n++) {
+  const at = new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString()
+  store.saveTask({ id: 't' + n, projectId: 'p', kind: 'task', title: 'Build', status: 'done', createdAt: at, updatedAt: at, steps: [], runs: [] })
+}`
+  execFileSync(process.execPath, ['--input-type=module', '-e', fill], { env })
+  const chat = path.join(claudeHome, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'), `${IDS[0]}.jsonl`)
+  fs.mkdirSync(path.dirname(chat), { recursive: true })
+  append(chat, { ...me('Hello'), cwd: dir })
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, 'index.mjs')], { env, stdio: 'ignore' })
+  try {
+    await answering(47925)
+    const { key } = JSON.parse(fs.readFileSync(path.join(home, 'server.json')))
+    const ask = async (where) => {
+      const answer = await fetch(`http://127.0.0.1:47925/api${where}`, { headers: { Cookie: `orkovo_47925=${key}` } })
+      return [answer.status, await answer.json()]
+    }
+    const state = async () => (await ask('/state'))[1]
+    assert.ok(!(await state()).tasks.some((task) => task.id === 't0'))
+    assert.deepEqual(await ask('/refs/T-1'), [200, { path: '/tasks/t0' }])
+    const { tasks, refs } = await state()
+    assert.deepEqual([tasks.find((task) => task.id === 't0')?.ref, refs.T, (await ask('/tasks/t0'))[1].ref], ['T-1', 201, 'T-1'])
+    await ask('/chats') // numbers them
+    assert.deepEqual(await ask('/refs/C-1'), [200, { path: `/chats/${IDS[0]}` }])
+    fs.rmSync(chat)
+    for (const ref of ['C-1', 'T-999', 'C-999', 'nonsense']) assert.deepEqual(await ask(`/refs/${ref}`), [400, { error: `Nothing has the reference ${ref}, or it was removed.` }])
+  } finally {
+    child.kill()
+    await until(() => gone(child.pid))
+  }
 })
