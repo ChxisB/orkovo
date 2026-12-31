@@ -175,7 +175,7 @@ These are the steps for code you start with:
 | **Code review** | Looks for bugs, missing parts and broken standards | Extra high | Back to Build |
 | **Security** | Looks for ways in, leaked passwords and unsafe packages | Extra high | Back to Build |
 | **Test** | Runs your tests and checks it works | High | Back to Build |
-| **Ship** | Asks you, then commits or opens a pull request | Medium | |
+| **Ship** | On [Auto](#auto-and-manual) it opens, merges and releases the pull request once you agreed to the plan. Else it asks you first | Medium | |
 
 - **Your own steps.** Add a second review, a step that writes the docs, or one
   you describe yourself.
@@ -220,7 +220,7 @@ came from. In research, every source is opened again to see if it really says so
 | Agents at once | 1 | The most that may work on one task together, from 1 to 20. With more, work is done sooner and your plan is used up faster. A [plan or a task](#how-many-work-at-once) can have its own number |
 | Worktrees | Off | Gives every task its own copy of the code. When off, a task [only gets one](#how-many-work-at-once) if another task is working in the folder |
 | Wait for my OK after the plan | On | Nothing is built until you agree with the plan |
-| Permissions | Auto | Goes ahead without asking. Or **Accept edits**, which asks before risky commands, or **Manual**, which asks before it changes a file or runs a command. A chat or a task can have [its own choice](#auto-and-manual) |
+| Permissions | Auto | Goes ahead without asking. After your OK on a plan it also merges and releases. Or **Accept edits**, which asks before risky commands, or **Manual**, which asks before it changes a file or runs a command. A chat or a task can have [its own choice](#auto-and-manual) |
 
 Whatever you already allow in your own Claude settings stays allowed. If you
 allow every command there, Orkovo will not ask about commands either.
@@ -330,7 +330,8 @@ it shows what is checked, what passed and what went wrong.
   with a picture.
 - **Look back.** Go through the checks one by one, or play them again. After a
   problem is fixed there is a new round, and you can compare the two.
-- **Try it yourself** when the AI is done, before you agree to ship it.
+- **Try it yourself** when the AI is done. Where Ship waits for you, try it
+  before you answer.
 
 <details>
 <summary><b>What you need for apps, and what does not work</b></summary>
@@ -634,7 +635,7 @@ one chat or one task.
 
 | | What it does |
 | --- | --- |
-| **Auto** | Goes ahead without asking |
+| **Auto** | Goes ahead without asking. After your OK on a plan it also merges and releases |
 | **Manual** | Asks before it changes a file or runs a command |
 
 Without a choice, the **Permissions** setting of [the factory](#the-factory)
@@ -644,15 +645,26 @@ has it already.
 - **The choice stays** with the chat or task, and the tasks that it makes get it
   too.
 - **The Factory still asks.** It waits for your OK after the plan, when that is
-  switched on, and asks at Ship.
+  switched on. At Ship it asks what to do with the changes, unless Auto ships
+  them by itself.
+- **Auto ships by itself** when the task changes code and you agreed to its
+  plan. It commits, opens a pull request, reviews it, waits for the checks,
+  merges, and releases if the project makes releases. Without a remote, it only
+  commits.
+- **Auto still asks** before it pushes passwords, keys or personal data. It also
+  asks before it merges or releases anything sensitive, such as a change to
+  sign-in, payments, the deleting of data or how personal data is used, and when
+  the change breaks something or goes past the plan, when someone else has a say,
+  or when a check or a finding cannot be solved.
 - **Normal changes nothing**, so there the choice is for the tasks the chat makes.
 - **A change counts from the next step**, not for the one at work. In a chat, it
   counts from the next time the AI starts.
 - **Auto does not go along to a related project.** The setting over
   there counts. Manual does go along.
 - **OpenAI and Google** differ. In Auto, OpenAI can still ask when it has to go
-  outside the folder. Google cannot ask while it works, so on Manual it skips
-  what needs a yes.
+  outside the folder, or before a commit or push at Ship. Google cannot ask
+  while it works, so on Manual it skips what needs a yes, and at Ship what it
+  may not do comes back as a question.
 
 ### Add things to a message
 

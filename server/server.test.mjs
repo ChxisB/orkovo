@@ -817,6 +817,177 @@ test('a part in a related project gets Manual, and never Auto', async () => {
   }
 })
 
+test('on Auto, a yes to the plan is also one to merge and release, so Ship does not ask', async () => {
+  const { engine, calls, task, waiting } = setup({ steps: [step('plan'), step('build'), step('ship')] }, { repo: true })
+  engine.add({ projectId: 'p', title: 'Round the corners', start: true })
+  await until(() => calls.length === 1)
+  await calls[0].reply({ status: 'done' })
+  assert.match(waiting().question.text, /merged and released/)
+  engine.answer(task().id, waiting().id, CHOICE.build)
+  await until(() => calls.length === 2)
+  const dir = store.getConfig().projects[0].path
+  const git = (...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { stdio: 'ignore' })
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'one\n2\n')
+  await calls[1].reply({ status: 'done' })
+  await until(() => calls.length === 3)
+  // Secrets are looked for before anything is online, and the folder goes back to the main branch, also before a question.
+  assert.match(calls[2].prompt, /merge it without waiting[^]*push nothing[^]*Then push[^]*Wait until every check is done[^]*return a question or finish[^]*switch back to it/)
+  // A change in how personal data is used asks before the merge, with no real data in the code.
+  assert.match(calls[2].prompt, /before merging or releasing[^]*personal data/)
+  // What Ship does before it asks: commit on a branch and switch back. The changes of the task can still be seen.
+  git('checkout', '-q', '-b', 'round-the-corners')
+  git('commit', '-q', '-a', '-m', 'round')
+  git('checkout', '-q', '-')
+  await calls[2].reply({ status: 'question', question: 'Merge the new sign-in?', options: ['Merge', 'Wait'] })
+  assert.deepEqual([task().step, waiting().question.text, calls.length], ['ship', 'Merge the new sign-in?', 3])
+  assert.equal(await engine.changes(task().id), null)
+  assert.deepEqual(store.savedChanges(task().id).map((file) => file.path), ['a.txt'])
+  engine.answer(task().id, waiting().id, 'Merge')
+  await until(() => calls.length === 4)
+  assert.equal(calls[3].resume, 's')
+  await calls[3].reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+})
+
+test('after a Ship that asked first, the list is what the folder shows', async () => {
+  const { engine, calls, task, waiting } = setup({ steps: [step('build'), step('ship')], permissions: 'manual' }, { repo: true })
+  const dir = store.getConfig().projects[0].path
+  const git = (...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { stdio: 'ignore' })
+  const ship = async (title, work) => {
+    const before = calls.length
+    engine.add({ projectId: 'p', title, start: true })
+    await until(() => calls.length === before + 1)
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'one\n2\n')
+    await calls[before].reply({ status: 'done' })
+    engine.answer(task(title).id, waiting(title).id, 'Commit')
+    await until(() => calls.length === before + 2)
+    work()
+    await calls[before + 1].reply({ status: 'done' })
+  }
+  const listed = (title) => String(store.savedChanges(task(title).id)?.map((file) => file.path))
+  await ship('Thrown away', () => git('checkout', 'a.txt'))
+  await until(() => listed('Thrown away') === '')
+  await ship('Adds a file', () => (fs.writeFileSync(path.join(dir, 'b.txt'), 'b\n'), git('add', '.'), git('commit', '-q', '-m', 'round')))
+  await until(() => listed('Adds a file') === 'a.txt,b.txt')
+})
+
+test('a change asked for after Ship is told where the work is, and undoing it empties the list', async () => {
+  const { engine, calls, task, waiting } = setup({ steps: [step('plan'), step('build'), step('ship')] }, { repo: true })
+  const dir = store.getConfig().projects[0].path
+  const git = (...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { stdio: 'ignore' })
+  const listed = () => store.savedChanges(task().id)?.map((file) => file.path)
+  engine.add({ projectId: 'p', title: 'Round the corners', start: true })
+  await until(() => calls.length === 1)
+  await calls[0].reply({ status: 'done' })
+  engine.answer(task().id, waiting().id, CHOICE.build)
+  await until(() => calls.length === 2)
+  assert.doesNotMatch(calls[1].prompt, /Ship reported/)
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'one\n2\n')
+  await calls[1].reply({ status: 'done' })
+  await until(() => calls.length === 3)
+  // Ship ends without a merge, and the folder is back where it was.
+  git('checkout', '-q', '-b', 'round-the-corners')
+  git('commit', '-q', '-a', '-m', 'round')
+  git('checkout', '-q', '-')
+  await calls[2].reply({ status: 'done', summary: 'On round-the-corners, not merged.' })
+  assert.deepEqual([task().status, listed()], ['done', ['a.txt']])
+  engine.comment(task().id, { text: 'Undo it' })
+  await until(() => calls.length === 4)
+  await calls[3].reply({ summary: 'I will.', next: 'change' })
+  await until(() => calls.length === 5)
+  assert.match(calls[4].prompt, /On round-the-corners, not merged[^]*switch to the branch/)
+  assert.deepEqual(await engine.changes(task().id), [])
+  git('checkout', '-q', 'round-the-corners')
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'one\ntwo\n')
+  await calls[4].reply({ status: 'done' })
+  await until(() => calls.length === 6)
+  assert.deepEqual(listed(), [])
+  engine.stop(task().id)
+})
+
+test('Ship still starts when Git has cleaned up where the task began', async () => {
+  const { engine, calls, task, waiting } = setup({ steps: [step('plan'), step('build'), step('ship')] }, { repo: true })
+  const dir = store.getConfig().projects[0].path
+  // Unsaved work from before the task: the starting point is then a commit that no branch holds.
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'mine\n')
+  engine.add({ projectId: 'p', title: 'Round the corners', start: true })
+  await until(() => calls.length === 1)
+  await calls[0].reply({ status: 'done' })
+  engine.answer(task().id, waiting().id, CHOICE.build)
+  await until(() => calls.length === 2)
+  execFileSync('git', ['-C', dir, 'gc', '-q', '--prune=now'], { stdio: 'ignore' })
+  assert.throws(() => execFileSync('git', ['-C', dir, 'cat-file', '-e', task().base.commit], { stdio: 'ignore' }))
+  await calls[1].reply({ status: 'done' })
+  await until(() => calls.length === 3)
+  await calls[2].reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+})
+
+test('Ship still asks without a yes to a plan, and on anything but Auto', async () => {
+  const all = [step('plan'), step('build'), step('ship')]
+  const cases = [
+    ['No OK asked for the plan', { approvePlan: false, steps: all }],
+    ['No plan step', { steps: all.slice(1) }],
+    ['Manual for the task', { steps: all }, 'manual'],
+    ['Accept edits for the project', { steps: all, permissions: 'acceptEdits' }],
+  ]
+  for (const [title, factory, permissions] of cases) {
+    const { engine, calls, task, waiting } = setup(factory, { repo: true })
+    engine.add({ projectId: 'p', title, permissions, start: true })
+    // Everything before Ship is done, and a plan that asks gets a yes.
+    for (let at = 0; at < factory.steps.length - 1; at++) {
+      await until(() => calls.length === at + 1)
+      await calls[at].reply({ status: 'done' })
+      if (waiting()?.question.kind !== 'plan') continue
+      assert.doesNotMatch(waiting().question.text, /released/, title)
+      engine.answer(task().id, waiting().id, CHOICE.build)
+    }
+    await until(() => waiting()?.question.kind === 'ship')
+    assert.equal(calls.length, factory.steps.length - 1, title)
+  }
+})
+
+test('a part in a related project ships by itself after a yes to the main plan, if that project is on Auto', async () => {
+  for (const [permissions, ships] of [['auto', true], ['acceptEdits', false]]) {
+    const other = { id: 'q', name: 'Shop API', path: folder(true), tags: [], links: {}, overrides: {} }
+    const { engine, calls, task, waiting } = setup({ steps: [step('plan'), step('build'), step('ship')] }, { repo: true, more: [other] })
+    const config = store.getConfig()
+    config.projects[0].links = { q: { level: 'change', ask: true, hand: true, tags: [] } }
+    config.projects[1].overrides = store.overrideFactory(config.spaces.work.factory, {}, { steps: [step('build'), step('ship')], permissions })
+    store.saveConfig(config)
+    engine.add({ projectId: 'p', title: 'Both', start: true })
+    await until(() => calls.length === 1)
+    await calls[0].reply({ status: 'done', subtasks: [{ title: 'Add the call', details: '', project: 'shop api' }] })
+    await until(() => waiting('Both'))
+    engine.answer(task('Both').id, waiting('Both').id, CHOICE.build)
+    await until(() => waiting('Both')) // may it start over there
+    engine.answer(task('Both').id, waiting('Both').id, CHOICE.yes)
+    await until(() => calls.length === 2)
+    await calls[1].reply({ status: 'done' })
+    await until(() => (ships ? calls.length === 3 : waiting('Add the call')))
+    assert.equal(waiting('Add the call')?.question.kind, ships ? undefined : 'ship')
+    if (ships) assert.match(calls[2].prompt, /merge it without waiting/)
+    for (const title of ['Add the call', 'Both']) engine.stop(task(title).id)
+  }
+})
+
+test('a saved Ship step with the old words gets the new ones, and your own words stay', () => {
+  const ship = () => store.getConfig().spaces.work.factory.steps.find((item) => item.id === 'ship')
+  const save = (about) => {
+    const config = store.getConfig()
+    config.spaces.work.factory.steps = [{ ...ship(), about }]
+    store.saveConfig(config)
+  }
+  const { steps } = store.getConfig().spaces.work.factory
+  save('Asks you, then commits or opens a pull request')
+  assert.equal(ship().about, store.MORE_STEPS.find((item) => item.id === 'ship').about)
+  save('Only commit')
+  assert.equal(ship().about, 'Only commit')
+  const config = store.getConfig()
+  config.spaces.work.factory.steps = steps
+  store.saveConfig(config)
+})
+
 test('stopping ends Claude, and carrying on resumes it', async () => {
   const { engine, calls, task } = setup()
   engine.add({ projectId: 'p', title: 'Stop me', start: true })

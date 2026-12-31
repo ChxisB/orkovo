@@ -113,13 +113,14 @@ export const WORKS = ['code', 'document', 'research', 'other']
 
 // `who` is an agent that the person set up, and `agent` one of Claude Code. A step has one of them at most.
 const step = (id, kind, name, about, effort, back = '') => ({ id, kind, name, about, agent: '', who: '', model: '', effort, back, max: 2, must: '' })
+const SHIP_ABOUT = 'On Auto it opens, merges and releases the pull request once you agreed to the plan. Else it asks you first'
 const FIRST_STEPS = [
   step('plan', 'plan', 'Plan', 'Reads the code, writes the plan and draws the flow', 'xhigh'),
   step('build', 'build', 'Build', 'Makes the changes, split between subagents', 'high'),
   step('review', 'review', 'Code review', 'Looks for bugs, missing parts and broken standards', 'xhigh', 'build'),
   step('security', 'security', 'Security', 'Looks for ways in, leaked passwords and unsafe packages', 'xhigh', 'build'),
   step('test', 'test', 'Test', 'Runs your tests and checks it works', 'high', 'build'),
-  step('ship', 'ship', 'Ship', 'Asks you, then commits or opens a pull request', 'medium'),
+  step('ship', 'ship', 'Ship', SHIP_ABOUT, 'medium'),
 ]
 // Steps the page offers under "Add a step".
 export const MORE_STEPS = [
@@ -185,6 +186,8 @@ export function getConfig() {
       if (!step.provider && (step.model || step.agent)) step.provider = 'claude'
       // Up to 0.26.1 a step started with 3 rounds, and that was saved with it. Now it starts with 2 (one loop), so that becomes 2, once.
       if (!config.oneLoop && step.max === 3) step.max = 2
+      // Up to 0.27.1 Ship always asked, and its saved text says so. The AI is told that text too, so the old one goes.
+      if (step.about === 'Asks you, then commits or opens a pull request') step.about = SHIP_ABOUT
     }
   config.oneLoop = true
   return config
