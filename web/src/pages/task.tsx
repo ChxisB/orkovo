@@ -207,7 +207,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   )
   return (
     <>
-      <Split side={side} panels={panels} label="Task" top={<Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}`]]} badge={badge} actions={<>{atTop && <Main task={task} />}<More task={task} full={full} />{!side.open && <SideButton side={side} />}</>} />}>{story}</Split>
+      <Split side={side} panels={panels} label="Task" top={<Bar title={task.title} back={task.chat} trail={[[projectName(task.projectId), `/projects/${task.projectId}`]]} badge={badge} actions={<>{atTop && <Main task={task} />}<More task={task} full={full} />{!side.open && <SideButton side={side} />}</>} />}>{story}</Split>
     </>
   )
 }

@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button'
 import { useViewer } from '@/components/viewer'
 import { usePermissionPick } from '@/hooks/use-permission-pick'
 import { aiFor, go, keepSame, request, useStore, withSteps, type Chat, type ChatItem, type ChatPicture, type ChatState, type OpenChat, type Provider, type Task } from '@/lib/api'
-import { aiName, clock, daysAgo, guessWork, isSnoozed, plural, questionsOf, SPACE, wordOf, type Tone } from '@/lib/format'
+import { aiName, clock, daysAgo, guessWork, isSnoozed, plural, questionsOf, SPACE, todosNow, wordOf, type Tone } from '@/lib/format'
 
 const STATE: Record<ChatState, [string, Tone]> = { ask: ['Needs your answer', 'amber'], work: ['Working', 'blue'], open: ['Nothing running', 'plain'], stop: ['Stopped', 'plain'], done: ['Finished', 'green'] }
 /** In a sentence. */
@@ -160,7 +160,6 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
   const where = place(chat.where)
   const name = aiName(chat.provider)
   const nextRead = chat.provider === 'google' ? 'when it is done with this' : 'at its next step'
-  const [status, tone] = STATE[chat.state]
 
   const post = async (what: string, body: object = {}) => {
     const answer = await request<{ id?: string }>('POST', `/chats/${chat.id}/${what}`, body)
@@ -209,6 +208,11 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
   const taskQuestion = useTaskQuestion()
   const tomorrow = useTomorrow()
   const taskOf = (id?: string) => state.tasks.filter((task) => task.id === id)
+  const listed = [...new Set([chat.task?.id, ...(chat.todos ?? [])])].flatMap(taskOf)
+  // A reply that ended is not the end of its TODOs, so an open one speaks for the chat.
+  const now = ['ask', 'work'].includes(chat.state) ? undefined : todosNow(listed.map((task) => withSteps(state, task)))
+  const [status, tone] = now ? [now.label, now.tone] : STATE[chat.state]
+  const parent = taskOf(chat.task?.id)[0]?.chat
   const todos = [...new Set((chat.todos ?? []).flatMap(taskOf).flatMap((task) => [task, ...task.runs.flatMap((run) => taskOf(run.childId))]))]
   const waiting = todos
     .flatMap((task) => questionsOf(task).filter((run) => run.id !== chat.question?.run && !isSnoozed(run)).map((run) => ({ task, run })))
@@ -231,8 +235,8 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
   const top = (
     <>
       <Bar
-        title={chat.title} trail={[[chat.project, `/projects/${chat.projectId}`]]}
-        badge={<><Word tone={tone} live={chat.state === 'work'}>{status}</Word>{away && <span className="text-xs text-muted-foreground">{chat.state === 'done' || chat.state === 'stop' ? 'Was' : live ? 'Also' : ''} {live || chat.state === 'done' || chat.state === 'stop' ? 'open' : 'Open'} in {where}</span>}{chat.side && !chat.foreign && <span className="text-xs text-muted-foreground">{SPACE[chat.side].name} plan</span>}</>}
+        title={chat.title} trail={[[chat.project, `/projects/${chat.projectId}`]]} back={parent}
+        badge={<><Word tone={tone} live={tone === 'blue'}>{status}</Word>{away && <span className="text-xs text-muted-foreground">{chat.state === 'done' || chat.state === 'stop' ? 'Was' : live ? 'Also' : ''} {live || chat.state === 'done' || chat.state === 'stop' ? 'open' : 'Open'} in {where}</span>}{chat.side && !chat.foreign && <span className="text-xs text-muted-foreground">{SPACE[chat.side].name} plan</span>}</>}
         actions={(
           <>
             {chat.task && <Quiet asChild><a href={`#/tasks/${chat.task.id}`}>Open task</a></Quiet>}
