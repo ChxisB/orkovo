@@ -24,8 +24,9 @@ function codex() {
     waiting.set(id, resolve)
     say({ id, method, params: { threadId: thread, turnId: turn.id, ...params } })
   })
-  function end(status, text) {
-    if (text) note('item/completed', { item: { type: 'agentMessage', id: randomUUID(), text } })
+  const message = (text, phase) => note('item/completed', { item: { type: 'agentMessage', id: randomUUID(), text, ...(phase && { phase }) } })
+  function end(status, text, phase) {
+    if (text) message(text, phase)
     note('turn/completed', { turn: { id: turn.id, status, error: status === 'failed' ? { message: 'Your plan has no more use left.' } : null } })
     turn = undefined
   }
@@ -35,6 +36,16 @@ function codex() {
     const run = { type: 'commandExecution', id: 'c', command: "/bin/zsh -lc 'npm test'", cwd: process.cwd(), status: 'inProgress' }
     const change = { type: 'fileChange', id: 'f', status: 'inProgress', changes: [{ path: 'shop.txt', kind: { type: 'update', move_path: null }, diff: '@@ -1,2 +1,2 @@\n one\n-two\n+three\n' }] }
     if (/no plan left/.test(text)) return end('failed')
+    const answer = outputSchema && JSON.stringify(filled(outputSchema, 'ok'))
+    if (/answer, then fail/.test(text)) return end('failed', answer)
+    if (/answer, work more, then fail/.test(text)) {
+      message(answer)
+      note('item/started', { item: run })
+      return end('failed')
+    }
+    if (/stop by yourself/.test(text)) return end('interrupted')
+    if (/last words, then fail/.test(text)) return end('failed', 'All done', 'final_answer')
+    if (/a remark, then fail/.test(text)) return end('failed', 'Looking', 'commentary')
     if (/run the tests/.test(text)) {
       note('item/started', { item: run })
       const { decision } = await ask('item/commandExecution/requestApproval', { itemId: 'c', command: run.command, reason: 'To see if it works' })
@@ -103,7 +114,9 @@ function agy() {
     if (/run the tests/.test(text)) step(2, { step_type: 'tool', tool_name: 'run_command', tool_info: { name: 'run_command', parameters: { command: 'npm test' }, error: 'Permission denied: nobody could be asked' } })
     step(3, { step_type: 'agent_response', text_delta: `All done: ${text}` })
     const schema = flag('--json-schema')
-    say({ event: 'result', conversation_id, result: { status: 'SUCCESS' }, ...(schema && { structured_output: { status: 'done', summary: JSON.stringify(rest.concat(command)) } }) })
+    const summary = /half an answer/.test(text) ? undefined : JSON.stringify(rest.concat(command))
+    const broken = /end with an error object/.test(text)
+    say({ event: 'result', conversation_id, result: { status: broken || /end in error/.test(text) ? 'ERROR' : 'SUCCESS' }, ...(broken && { error: { code: 429, status: 'RESOURCE_EXHAUSTED' } }), ...(schema && !broken && { structured_output: { status: 'done', summary } }) })
   })
 }
 

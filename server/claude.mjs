@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { HOME, accountEnv, claudeDir } from './home.mjs'
 import { WINDOWS, behind, endAll, findProgram, remembered, run } from './run.mjs'
-import { line, nearest } from './store.mjs'
+import { isWhole, line, nearest, plainError } from './store.mjs'
 
 export function findClaude(windows = WINDOWS) {
   const { LOCALAPPDATA = path.join(os.homedir(), 'AppData/Local') } = process.env
@@ -237,12 +237,14 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
       return
     }
     if (event.type === 'result') {
+      // Claude Code also flags runs that ended well. Only the answer of this result counts, not one carried over.
+      const failed = event.is_error && !(schema && isWhole(event.structured_output, schema)) && !(event.subtype === 'success' && event.terminal_reason === 'completed' && !event.api_error_status)
       // A message that comes in at the very end gives a second result, which may leave out what the first one had.
-      final = { ...event, structured_output: event.structured_output ?? final?.structured_output }
+      final = { ...event, is_error: failed, structured_output: event.structured_output ?? final?.structured_output }
       owed = false
-      const more = !event.is_error && onResult?.()
+      const more = !failed && onResult?.()
       if (more) say(more)
-      else if (keep && !event.is_error) {
+      else if (keep && !failed) {
         idle = setTimeout(() => child.stdin.end(), keep)
         onTurn?.(String(event.result ?? ''))
       } else child.stdin.end()
@@ -268,10 +270,10 @@ export function runClaude({ cwd, prompt, resume, fork, session, notes, onText, a
     )
     child.on('close', (code) => {
       clearTimeout(idle)
-      if (!final || (stays && owed)) return reject(new Error(errors.trim() || `Claude stopped before finishing (code ${code}).`))
+      if (!final || (stays && owed)) return reject(new Error(plainError('Claude', errors.trim() || `Claude stopped before finishing (code ${code}).`)))
       if (final.is_error) {
-        const why = String(final.result || final.subtype || 'Claude reported an error.').slice(0, 1000)
-        return reject(Object.assign(new Error(why), { limit: resets ?? LIMIT.test(why) }))
+        const why = String(final.result || final.errors?.join('\n') || final.subtype || 'Claude reported an error.')
+        return reject(Object.assign(new Error(plainError('Claude', why)), { limit: resets ?? LIMIT.test(why) }))
       }
       if (schema && !final.structured_output) return reject(new Error('Claude finished without a clear result. Try again.'))
       resolve({
