@@ -205,7 +205,8 @@ export async function openBrowserView({ size = 'computer', fence, calm, onPictur
     on.set('Page.frameStartedLoading', ({ frameId }) => frameId === frame && (loading = true))
     on.set('Page.frameStoppedLoading', ({ frameId }) => frameId === frame && (loading = false))
     const moved = (to) => to !== url && ((url = to), onChange?.(url))
-    on.set('Page.frameNavigated', ({ frame: { id, parentId, url: to } }) => !parentId && ((frame = id), moved(to)))
+    // For a page that does not answer the browser shows one of its own, so the address that was asked for is kept.
+    on.set('Page.frameNavigated', ({ frame: { id, parentId, url: to, unreachableUrl } }) => !parentId && ((frame = id), moved(unreachableUrl || to)))
     on.set('Page.navigatedWithinDocument', ({ frameId, url: to }) => frameId === frame && moved(to))
     on.set('Page.javascriptDialogOpening', ({ type, message }) => {
       if (type !== 'beforeunload') note(`The page showed a message (${type}), and it was accepted: ${message}`)

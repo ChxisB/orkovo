@@ -1,6 +1,6 @@
 // A chat: reading it, one line about it in a list, the conversation, and how a new one starts. The Chats page and each project use these.
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { FileDiffIcon, ListChecksIcon, SquareIcon, WorkflowIcon } from 'lucide-react'
+import { AppWindowIcon, FileDiffIcon, ListChecksIcon, SquareIcon, WorkflowIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { AiSelect } from '@/components/ai'
 import { LineRow, Quiet, Word } from '@/components/bits'
@@ -8,6 +8,7 @@ import { ChatSide } from '@/components/chat-side'
 import { Added, changesOf, Diff } from '@/components/code'
 import { Flow } from '@/components/flow-dialog'
 import { Said } from '@/components/lines'
+import { ChatLive } from '@/components/live-view'
 import { begin, MessageBox, PermissionSelect, Unsent } from '@/components/message-box'
 import { Back } from '@/components/page'
 import { Questions, useTaskQuestion, useTomorrow, type Asked } from '@/components/question'
@@ -246,6 +247,7 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
       count: counted.length > 0 && <>{done}<span aria-hidden>/</span><span className="sr-only"> of </span>{counted.length}<span className="sr-only"> done</span></>,
       view: <ChatSide at={`/chats/${chat.id}/side`} stamp={chat.version} />,
     },
+    { id: 'live', name: 'Live view', icon: AppWindowIcon, width: 620, view: <ChatLive id={chat.id} live={chat.live} again={again} /> },
     {
       id: 'flow', name: 'Flow', icon: WorkflowIcon, width: 520, whole: true,
       view: <div className="flex h-full flex-col"><Flow tasks={listed.map((task) => withSteps(state, task))} own={`/chats/${chat.id}/changes`} stamp={chat.version} /></div>,

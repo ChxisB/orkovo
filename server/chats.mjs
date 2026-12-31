@@ -400,6 +400,7 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       // What a TODO of this chat asks is asked here too.
       todos: [...new Set((inner.handed ?? []).map((item) => item.task))],
       problem: last?.bad ? '' : problem,
+      live: factory.views.state(chat.id),
     }
   }
 
@@ -836,6 +837,12 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       const items = itemsOf(pageRows(target, 0, size)).filter((item) => item.change)
       // What its helpers changed is not in the chat itself.
       return { items: [...items, ...helpersOf(target).flatMap(helperChanges)].sort((a, b) => String(a.at).localeCompare(String(b.at))) }
+    },
+    /** The live view of a chat: a website that the person opens and uses. Its address stays in the page. */
+    live(id, body) {
+      // Only opening looks the chat up: that reads all saved chats, and mouse moves come many times a second.
+      const { title, projectId } = body.do === 'open' ? must(id) : {}
+      return factory.views.act(id, body, { kind: 'chat', id, title, projectId })
     },
     /** What the sidebar shows beside a chat. Its TODOs are the tasks it made, and their work counts with it. */
     side: (id) => sideOf(chatWork(id)),

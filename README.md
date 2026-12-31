@@ -335,6 +335,11 @@ it shows what is checked, what passed and what went wrong.
 - **Try it yourself** when the AI is done. Where Ship waits for you, try it
   before you answer.
 
+A chat has a live view too, for a website that you open yourself: press **Live
+view** in its top bar, type the address and press **Open**. The AI does not work
+in it, and the address is remembered for each chat. The website has to be running
+already, and it closes about a minute after you stop looking at it.
+
 <details>
 <summary><b>What you need for apps, and what does not work</b></summary>
 
@@ -515,9 +520,10 @@ wait, press **Ask me tomorrow**.
 ### The top bar and the sidebar
 
 A chat has one bar over its full width, with its title, its project and how it is
-doing. On the right are **TODOs**, **Flow** and **Changes**. Each opens a panel on
-the right, and the same button closes it. **TODOs** says how many are done, and
-**Changes** how many lines were added and removed.
+doing. On the right are **TODOs**, **Live view**, **Flow** and **Changes**. Each
+opens a panel on the right, and the same button closes it. **TODOs** says how many
+are done, and **Changes** how many lines were added and removed. In **Live view**
+you open a website next to the chat, and click, scroll and type in it.
 
 - **A panel of a chat starts closed**, in every chat you open.
 - **Enlarge** in the head of a panel gives it all the room under the bar.

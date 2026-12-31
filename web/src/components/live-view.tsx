@@ -4,13 +4,14 @@ import { Chip, Label, PageTabs, Pick, Quiet, Word } from '@/components/bits'
 import { reading } from '@/components/comments'
 import { Call, Lanes, Mark } from '@/components/live-api'
 import { DocumentView } from '@/components/live-document'
-import { isPhone, RUNS_ON, Stage, type Target } from '@/components/live-stage'
+import { fit, isPhone, RUNS_ON, Screen, Stage, type Target } from '@/components/live-stage'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
-import { useStore, type AppOn, type Comment, type LiveWindow, type Size, type Task, type Try } from '@/lib/api'
+import { useStore, type AppOn, type Comment, type Live, type LiveWindow, type Size, type Task, type Try } from '@/lib/api'
 import { aiName, plural, questionsOf, sentBack, stepName, type Tone } from '@/lib/format'
+import { save } from '@/lib/kept'
 import { cn } from '@/lib/utils'
 
 const KIND: Record<Try['kind'], string> = { website: 'Website', app: 'App', document: 'Document', api: 'API' }
@@ -153,7 +154,7 @@ export function LiveView({ task, tries, comments = [], big, onNext }: { task: Ta
 
       <div className={cn('flex min-h-0 flex-1', !big && 'flex-col')}>
         <div className={cn('flex min-w-0 flex-col gap-3 border-t p-4', big && 'flex-1')}>
-          {item.kind === 'website' && <WebBar key={windows[0]?.url} item={item} window={windows[0]} hands={hands} size={kept?.view === 'desktop' || isPhone(kept?.view) ? undefined : kept?.view} act={act}>{lookAt}{tryIt}</WebBar>}
+          {item.kind === 'website' && <WebBar key={windows[0]?.url} address={item.address} window={windows[0]} hands={hands} size={kept?.view === 'desktop' || isPhone(kept?.view) ? undefined : kept?.view} act={act}>{lookAt}{tryIt}</WebBar>}
           {item.kind === 'app' && <PhoneBar open={open} phone={phone} onPhone={setPhone} windows={windows} hands={hands} act={act}>{lookAt}{tryIt}</PhoneBar>}
           {item.kind === 'api' && <p className="flex flex-wrap items-center gap-2 text-[13px]"><span className="text-muted-foreground">Runs on</span>{/^https?:\/\/(localhost|127\.|\[::1|0\.0\.0\.0|[^/]*\.localhost)/.test(item.address!) ? 'this computer' : 'a test server'}<span className="font-mono text-xs text-muted-foreground wrap-anywhere">{short(item.address)}</span></p>}
           <div ref={stage} className="relative flex min-h-72 flex-1 flex-wrap content-start justify-center gap-x-11 gap-y-5">
@@ -218,15 +219,56 @@ export function LiveView({ task, tries, comments = [], big, onNext }: { task: Ta
   )
 }
 
+/** The live view of a chat: a website that the person opens and uses. No AI works in it. */
+export function ChatLive({ id, live, again }: { id: string; live?: Live; again: () => Promise<void> }) {
+  const { send } = useStore()
+  const [busy, setBusy] = useState(false)
+  const kept = `orkovo-live ${id}`
+  // One that has no address yet is still opening.
+  const page = live?.open.find((one) => one.key === 'website' && one.url)
+  const opening = busy || Boolean(live?.opening)
+
+  async function act(what: string, more?: { address?: string }) {
+    const post = () => send('POST', `/chats/${id}/live`, { do: what, ...more })
+    if (what !== 'open') return post()
+    // A second one meanwhile would start a second browser.
+    if (opening || !more?.address?.trim()) return
+    // Kept before it opens, so a website that was not started yet can be tried again.
+    save(kept, more.address)
+    setBusy(true)
+    await post()
+    // Read before the spinner goes, so the empty text does not flash.
+    await again()
+    setBusy(false)
+  }
+
+  return (
+    <div className="flex min-h-full flex-col gap-3 p-4 text-sm" style={{ '--tall': 'calc(100svh - 220px)' } as CSSProperties}>
+      <WebBar key={page?.url} address={localStorage.getItem(kept) ?? ''} window={page} hands={Boolean(page)} typing act={act}>
+        {!page && <Button type="submit" size="sm" disabled={opening}>Open</Button>}
+      </WebBar>
+      {page ? (
+        <div className="self-center rounded-xl border bg-white shadow-lg" style={fit(page.shape)}>
+          <Screen task={id} at={`/chats/${id}`} window={page} hands={page.hands} name={short(page.url)} className="rounded-[inherit]" />
+        </div>
+      ) : opening
+        ? <p role="status" className="flex items-center justify-center gap-2 text-muted-foreground"><Spinner />Opening the website</p>
+        : <p className="text-center text-muted-foreground">Type the address of a website, such as localhost:5173.</p>}
+    </div>
+  )
+}
+
 type Act = (what: string, more?: object) => Promise<unknown>
-function WebBar({ item, window, hands, size, act, children }: { item: Try; window?: LiveWindow; hands: boolean; size?: Size; act: Act; children: ReactNode }) {
-  const [address, setAddress] = useState(short(window?.url ?? item.address))
+/** `typing`: the address can be written, also while nothing is open. */
+function WebBar({ address: asked, window, hands, typing = hands, size, act, children }: { address?: string; window?: LiveWindow; hands: boolean; typing?: boolean; size?: Size; act: Act; children: ReactNode }) {
+  // What has no scheme is opened with http, so only that one can be left out.
+  const [address, setAddress] = useState((window?.url || asked || '').replace(/^http:\/\/|\/$/g, ''))
   const shown = window && !size ? window.size : (size ?? 'computer')
   return (
     <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => { event.preventDefault(); act('open', { address }) }}>
       {hands && <><Button type="button" variant="outline" size="icon-sm" aria-label="Back" onClick={() => act('back', { view: 'website' })}><ArrowLeftIcon /></Button><Button type="button" variant="outline" size="icon-sm" aria-label="Load the page again" onClick={() => act('reload', { view: 'website' })}><RotateCwIcon /></Button></>}
-      <Input aria-label="Address" readOnly={!hands} value={address} onChange={(event) => setAddress(event.target.value)} className="h-8 min-w-0 flex-[1_1_220px] bg-card font-mono text-xs md:text-xs" />
-      {hands ? <PageTabs label="Size" value={shown} onChange={(next) => act('size', { view: 'website', size: next })} tabs={SIZES} /> : <Chip>{SIZES.find(({ id }) => id === shown)!.name}</Chip>}
+      <Input aria-label="Address" readOnly={!typing} value={address} onChange={(event) => setAddress(event.target.value)} className="h-8 min-w-0 flex-[1_1_220px] bg-card font-mono text-xs md:text-xs" />
+      {hands ? <PageTabs label="Size" value={shown} onChange={(next) => act('size', { view: 'website', size: next })} tabs={SIZES} /> : !typing && <Chip>{SIZES.find(({ id }) => id === shown)!.name}</Chip>}
       {children}
     </form>
   )
