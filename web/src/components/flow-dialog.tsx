@@ -1,5 +1,5 @@
-// The flow of the work in a pop-up: the map that the plan drew, and the changed files in the order they were changed.
-import { useEffect, useMemo, useRef, useState } from 'react'
+// The flow of the work in a pop-up or a panel: the map that the plan drew, and the changed files in the order they were changed.
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowRightIcon, XIcon } from 'lucide-react'
 import { Added, changesOf, Diff, type DiffFile } from '@/components/code'
 import { FlowMap } from '@/components/flow-map'
@@ -22,14 +22,15 @@ export function FlowDialog({ open, onOpenChange, ...props }: Props & { open: boo
         onOpenAutoFocus={() => { opener.current = document.activeElement as HTMLElement }}
         onCloseAutoFocus={(event) => { event.preventDefault(); opener.current?.focus() }}
       >
-        <Flow {...props} />
+        <Flow {...props} title={<DialogTitle>Flow</DialogTitle>} close={<DialogClose asChild><Button variant="outline" size="sm" className="ml-auto"><XIcon />Close</Button></DialogClose>} />
       </DialogContent>
     </Dialog>
   )
 }
 
 const CHAT = 'chat'
-function Flow({ tasks, own = '', stamp }: Props) {
+/** `title` and `close` are those of the pop-up. A panel has its own. */
+export function Flow({ tasks, own = '', stamp, title, close }: Props & { title?: ReactNode; close?: ReactNode }) {
   const [picked, setPicked] = useState('')
   // The server reads the whole chat for this. The page only has the end of a long one.
   const chat = useRead<{ items: ChatItem[] }>(own, stamp)
@@ -42,8 +43,8 @@ function Flow({ tasks, own = '', stamp }: Props) {
   const task = tasks.find((item) => item.id === id)
   return (
     <>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-5 py-3">
-        <DialogTitle>Flow</DialogTitle>
+      {(title || options.length > 1 || task) && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-5 py-3">
+        {title}
         {options.length > 1 && (
           <Select value={id} onValueChange={setPicked}>
             <SelectTrigger aria-label="Which TODO" className="h-8 max-w-[min(26rem,100%)] min-w-0 text-[13px]"><span className="min-w-0 truncate"><SelectValue /></span></SelectTrigger>
@@ -51,8 +52,8 @@ function Flow({ tasks, own = '', stamp }: Props) {
           </Select>
         )}
         {options.length === 1 && task && <p className="min-w-0 flex-1 basis-40 truncate text-muted-foreground" title={task.title}>{task.title}</p>}
-        <DialogClose asChild><Button variant="outline" size="sm" className="ml-auto"><XIcon />Close</Button></DialogClose>
-      </div>
+        {close}
+      </div>}
       <div className="min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset" tabIndex={0} role="region" aria-label="Flow of the work">
         {task ? <OfTask key={task.id} task={task} />
           : !own || chat.data ? <Changes files={changed} />

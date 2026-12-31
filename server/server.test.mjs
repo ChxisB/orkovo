@@ -6206,6 +6206,49 @@ test('the line of a chat says how many of its TODOs are done, and that something
   assert.match(row('left'), /^Shop Draft \d\d:\d\d$/)
 })
 
+test('a chat starts with no panel open, its top bar counts the TODOs and changed lines, and an open panel can grow', async (t) => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem() {}, removeItem() {} } })
+  t.after(() => (before ? Object.defineProperty(globalThis, 'localStorage', before) : delete globalThis.localStorage))
+  const { createServer } = await import('../web/node_modules/vite/dist/node/index.js')
+  // The lines of the talk are left out: their code view cannot be drawn without a browser.
+  const noLines = { name: 'no-lines', enforce: 'pre', load: (id) => (id.endsWith('/components/lines.tsx') ? 'export const Said = () => null' : undefined) }
+  const vite = await createServer({ root: path.join(import.meta.dirname, '../web'), appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] }, plugins: [noLines] })
+  t.after(() => vite.close())
+  const load = (file) => vite.ssrLoadModule(`/src/${file}.tsx`)
+  const { StoreContext } = await vite.ssrLoadModule('/src/lib/api.ts')
+  const { createElement } = (await import('../web/node_modules/react/index.js')).default
+  const { renderToStaticMarkup } = (await import('../web/node_modules/react-dom/server.node.js')).default
+  const { Conversation } = await load('components/chat')
+  const { Beside } = await load('components/story')
+  const { SidebarProvider } = await load('components/ui/sidebar')
+
+  const at = new Date().toISOString()
+  const task = (id, status) => ({ id, projectId: 'shop', title: id, kind: 'task', status, runs: [], steps: [], step: '', updatedAt: at })
+  const side = { ready: true, provider: 'claude', ai: { claude: { signedIn: true, limits: [] }, openai: { signedIn: false }, google: { signedIn: false } } }
+  const state = { projects: [{ id: 'shop', name: 'Shop', path: '/made-up/shop', space: 'work', tags: [], factory: { steps: [], works: {}, permissions: 'auto' } }], standards: [], designs: [], tasks: [task('a', 'done'), task('b', 'active'), task('c', 'dismissed')], spaces: { work: side, personal: side } }
+  const change = { kind: 'step', id: 's', at, did: 'change', text: 'Changed basket.js', change: { file: 'basket.js', lines: [], added: 7, removed: 1 } }
+  const chat = { id: 'chat', title: 'Basket', projectId: 'shop', project: 'Shop', where: 'Orkovo', state: 'done', at, version: '1', from: 0, items: [change], doing: '', text: '', question: null, waiting: [], problem: '', todos: ['a', 'b', 'c'] }
+  const open = (more) => renderToStaticMarkup(createElement(StoreContext.Provider, { value: { state, send() {}, view: 'work', space: 'work' } },
+    createElement(SidebarProvider, null, createElement(Conversation, { chat: { ...chat, ...more }, again: async () => {} }))))
+  const bar = (more) => open(more).match(/<header[^]*?<\/header>/)[0].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+
+  assert.doesNotMatch(open(), /<aside/)
+  // The dismissed one is not counted.
+  assert.match(bar(), /TODOs 1 \/ of 2 done Flow Changes \+7 −1$/)
+  // A long chat is only partly read, so it shows no number of lines.
+  assert.match(bar({ from: 40 }), /Flow Changes$/)
+  assert.match(bar({ todos: [], items: [] }), /TODOs Flow Changes$/)
+  // The chat of a TODO's step leads back to the chat that the TODO was made from.
+  state.tasks.push({ ...task('d', 'done'), chat: 'main' })
+  assert.match(open({ task: { id: 'd' } }).match(/<header[^]*?<\/header>/)[0], /href="#\/chats\/main"[^]*Back to chat[^]*<h1/)
+
+  const panel =(big) => renderToStaticMarkup(createElement(Beside, { side: { id: 'flow', big, show() {}, flip() {}, grow() {}, close() {} }, top: null, panels: [{ id: 'flow', name: 'Flow', width: 520, view: 'the map' }] }, 'the talk'))
+  assert.match(panel(false), /<aside aria-label="Flow"[^]*aria-label="Enlarge"[^]*aria-label="Close the panel"[^]*the map[^]*<section aria-label="Chat" class="(?![^"]*\bhidden\b)[^"]*">the talk/)
+  // Enlarged, the chat is hidden and not taken away, so what was typed stays.
+  assert.match(panel(true), /aria-label="Make smaller"[^]*<section aria-label="Chat" class="[^"]*\bhidden\b[^"]*">the talk/)
+})
+
 test('the menu keeps every project, leads back to the chat that was left and says how each chat is doing, and a project still lists its tasks and says Draft', async (t) => {
   const kept = new Map([['orkovo-tag', 'web'], ['orkovo-open api', '{"chat":"left"}'], ['orkovo-draft new chat shop', 'half a sentence'], ['orkovo-draft typed', 'half']])
   const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')

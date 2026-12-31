@@ -1,17 +1,19 @@
 // A chat: reading it, one line about it in a list, the conversation, and how a new one starts. The Chats page and each project use these.
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ListChecksIcon, SquareIcon } from 'lucide-react'
+import { FileDiffIcon, ListChecksIcon, SquareIcon, WorkflowIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { AiSelect } from '@/components/ai'
 import { LineRow, Quiet, Word } from '@/components/bits'
 import { ChatSide } from '@/components/chat-side'
-import { changesOf, Diff } from '@/components/code'
+import { Added, changesOf, Diff } from '@/components/code'
+import { Flow } from '@/components/flow-dialog'
 import { Said } from '@/components/lines'
 import { begin, MessageBox, PermissionSelect, Unsent } from '@/components/message-box'
-import { Bar } from '@/components/page'
+import { Back } from '@/components/page'
 import { Questions, useTaskQuestion, useTomorrow, type Asked } from '@/components/question'
-import { Foot, keepPlace, Log, Mine, NowLine, SideButton, Split, useEnd, useSide, Who } from '@/components/story'
+import { Beside, Foot, keepPlace, Log, Mine, NowLine, useEnd, usePanel, Who } from '@/components/story'
 import { Button } from '@/components/ui/button'
+import { SidebarTrigger } from '@/components/ui/sidebar'
 import { useViewer } from '@/components/viewer'
 import { usePermissionPick } from '@/hooks/use-permission-pick'
 import { aiFor, go, keepSame, request, useStore, withSteps, type Chat, type ChatItem, type ChatPicture, type ChatState, type OpenChat, type Provider, type Task } from '@/lib/api'
@@ -149,7 +151,7 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
   const { state, send } = useStore()
   const [older, setOlder] = useState<{ from: number; items: ChatItem[] }>()
   const [busy, setBusy] = useState(false)
-  const side = useSide('')
+  const side = usePanel()
   const end = useEnd()
   // The server does not know the pictures of a message that still waits.
   const { onClick, viewer } = useViewer(() => request<{ pictures: ChatPicture[] }>('GET', `/chats/${chat.id}/pictures`).then(({ pictures }) => [...pictures, ...chat.waiting.flatMap((message) => message.pictures ?? [])]))
@@ -208,6 +210,7 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
   const taskQuestion = useTaskQuestion()
   const tomorrow = useTomorrow()
   const taskOf = (id?: string) => state.tasks.filter((task) => task.id === id)
+  // The TODOs panel lists the task that the chat is of and those made from it, so the count, the flow and the status word do too.
   const listed = [...new Set([chat.task?.id, ...(chat.todos ?? [])])].flatMap(taskOf)
   // A reply that ended is not the end of its TODOs, so an open one speaks for the chat.
   const now = ['ask', 'work'].includes(chat.state) ? undefined : todosNow(listed.map((task) => withSteps(state, task)))
@@ -232,29 +235,64 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
     ...waiting.map(({ task, run }) => taskQuestion(withSteps(state, task), run, `From the TODO “${task.title}”`)),
   ]
 
+  // A dismissed one is not counted, as in the list of chats.
+  const counted = listed.filter((task) => task.status !== 'dismissed')
+  const done = counted.filter((task) => task.status === 'done').length
+  const added = changes.reduce((sum, file) => sum + file.added, 0)
+  const removed = changes.reduce((sum, file) => sum + file.removed, 0)
+  const panels = [
+    {
+      id: 'todos', name: 'TODOs', icon: ListChecksIcon, width: 340,
+      count: counted.length > 0 && <>{done}<span aria-hidden>/</span><span className="sr-only"> of </span>{counted.length}<span className="sr-only"> done</span></>,
+      view: <ChatSide at={`/chats/${chat.id}/side`} stamp={chat.version} />,
+    },
+    {
+      id: 'flow', name: 'Flow', icon: WorkflowIcon, width: 520, whole: true,
+      view: <div className="flex h-full flex-col"><Flow tasks={listed.map((task) => withSteps(state, task))} own={`/chats/${chat.id}/changes`} stamp={chat.version} /></div>,
+    },
+    {
+      id: 'changes', name: 'Changes', icon: FileDiffIcon, width: 640,
+      // A long chat is only partly read, so its sum would be too low.
+      count: from === 0 && changes.length > 0 && <Added added={added} removed={removed} />,
+      view: from > 0 && !changes.length
+        ? <p className="px-5 py-6 text-sm text-muted-foreground">No changes in the messages shown. Show earlier messages to see older ones.</p>
+        : <Diff files={changes} />,
+    },
+  ]
+
   const top = (
     <>
-      <Bar
-        title={chat.title} trail={[[chat.project, `/projects/${chat.projectId}`]]} back={parent}
-        badge={<><Word tone={tone} live={tone === 'blue'}>{status}</Word>{away && <span className="text-xs text-muted-foreground">{chat.state === 'done' || chat.state === 'stop' ? 'Was' : live ? 'Also' : ''} {live || chat.state === 'done' || chat.state === 'stop' ? 'open' : 'Open'} in {where}</span>}{chat.side && !chat.foreign && <span className="text-xs text-muted-foreground">{SPACE[chat.side].name} plan</span>}</>}
-        actions={(
-          <>
-            {chat.task && <Quiet asChild><a href={`#/tasks/${chat.task.id}`}>Open task</a></Quiet>}
-            {live && !away && <Quiet disabled={busy} onClick={() => press(() => post('stop'))}><SquareIcon />{chat.task ? 'Stop task' : 'Stop'}</Quiet>}
-            {!side.open && <SideButton side={side} />}
-          </>
-        )}
-      />
+      <header className="@container flex min-h-[58px] shrink-0 items-center gap-2 border-b px-3 py-2">
+        <SidebarTrigger className="text-muted-foreground" />
+        {parent && <Back chat={parent} />}
+        <div className="mr-auto min-w-0">
+          <h1 title={chat.title} className="truncate text-sm font-semibold">{chat.title}</h1>
+          <p className="flex items-center gap-2 overflow-hidden text-xs whitespace-nowrap text-muted-foreground">
+            <a href={`#/projects/${chat.projectId}`} className="truncate rounded outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset">{chat.project}</a>
+            <Word tone={tone} live={tone === 'blue'}>{status}</Word>
+            {away && <span className="truncate">{chat.state === 'done' || chat.state === 'stop' ? 'Was' : live ? 'Also' : ''} {live || chat.state === 'done' || chat.state === 'stop' ? 'open' : 'Open'} in {where}</span>}
+            {chat.side && !chat.foreign && <span className="truncate">{SPACE[chat.side].name} plan</span>}
+          </p>
+        </div>
+        <div role="group" aria-label="Show beside the chat" className="flex shrink-0 gap-0.5 rounded-[11px] border p-0.5">
+          {panels.map(({ id, name, icon: Icon, count }) => (
+            <Button key={id} data-panel={id} variant="ghost" size="sm" aria-pressed={side.id === id} title={name} onClick={() => side.flip(id)} className="h-7 rounded-[9px] px-2 text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground">
+              <Icon />
+              <span className="@max-[56rem]/chat:sr-only">{name}</span>
+              {count && <span className="text-xs font-normal tabular-nums">{count}</span>}
+            </Button>
+          ))}
+        </div>
+        {chat.task && <Quiet asChild><a href={`#/tasks/${chat.task.id}`}>Open task</a></Quiet>}
+        {live && !away && <Quiet disabled={busy} onClick={() => press(() => post('stop'))}><SquareIcon />{chat.task ? 'Stop task' : 'Stop'}</Quiet>}
+      </header>
       {notice}
     </>
   )
 
   return (
     <>
-      <Split side={side} label="Chat" top={top} panels={[
-        { id: 'overview', name: 'Overview', slim: true, view: <ChatSide at={`/chats/${chat.id}/side`} stamp={chat.version} changes={`/chats/${chat.id}/changes`} /> },
-        ...(changes.length ? [{ id: 'changes', name: 'Changes', roomy: true, view: <Diff files={changes} /> }] : []),
-      ]}>
+      <Beside side={side} top={top} panels={panels}>
         <Log end={end} onClick={onClick}>
           {from > 0 && <Button variant="ghost" size="sm" disabled={busy} className="self-center text-muted-foreground" onClick={() => press(showEarlier)}>Show earlier messages</Button>}
           {/* A step has its own key, so what was opened in it stays open when lines are added. */}
@@ -266,7 +304,7 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
             const end = items.findIndex((other, at) => at > index && !isTodo(other))
             const made = items.slice(index, end < 0 ? undefined : end)
             const waits = made.every((one) => one.kind === 'factory' && one.starts)
-            return <Button key={key} variant="link" size="sm" className="h-auto self-start p-0 text-left text-[13px] font-normal whitespace-normal text-muted-foreground underline hover:text-foreground" onClick={() => side.show('overview')}>{plural(made.length, 'TODO')} added{waits && `. Nothing is done until you start ${made.length === 1 ? 'it' : 'them'}.`}</Button>
+            return <Button key={key} variant="link" size="sm" className="h-auto self-start p-0 text-left text-[13px] font-normal whitespace-normal text-muted-foreground underline hover:text-foreground" onClick={() => side.show('todos')}>{plural(made.length, 'TODO')} added{waits && `. Nothing is done until you start ${made.length === 1 ? 'it' : 'them'}.`}</Button>
           })}
           {chat.text && <>{mine && <Who provider={chat.provider} />}<Said writing item={{ kind: 'claude', at: '', text: chat.text }} name={name} /></>}
           {chat.waiting.map((message, index) => <Mine key={index} {...message} under={message.lost || !chat.items.length ? '' : chat.state === 'open' ? 'On its way' : `${name} reads this ${nextRead}`} />)}
@@ -298,11 +336,11 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
           await toFactory(message)
           await again()
           // The chat stays, and the new TODO shows beside it. A closed panel would hide that it was made.
-          side.show('overview')
+          side.show('todos')
         }}
       />
         </Foot>
-      </Split>
+      </Beside>
       {viewer}
     </>
   )

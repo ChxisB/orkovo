@@ -70,7 +70,7 @@ a part and do it later.
 | Can it test my app like a person would? | Yes. [Press Tab for Test](#normal-factory-and-test), say what to try, and it shows what it found |
 | Can I see a change before it is built? | Yes. A [flow map](#flow-maps) shows how it works now and how it will work |
 | Can I see and steer my chats? | Yes. Every Claude Code chat in your projects is [in one list](#chats), with your tasks |
-| Can I see what a chat used? | Yes. The [sidebar](#the-sidebar) shows the lines changed, the cost, the tokens and your limits |
+| Can I see what a chat used? | Yes. **TODOs** in the [top bar](#the-top-bar-and-the-sidebar) of a chat shows the lines changed, the cost, the tokens and your limits |
 | How much of my computer does it use? | The bottom left shows the CPU and GPU that Orkovo uses. Press it to see each task and chat |
 | Can I see how my projects are doing? | Yes. The [Dashboard](#dashboard) shows all of them, and each one has an Overview |
 | Can it work through a list by itself? | Yes. Put tasks in [a plan](#plans) and let the plan run |
@@ -414,8 +414,8 @@ Tasks are in the same lists as your chats: **Chats** in the menu, the list of
 one project, and under an open project in the menu. On the lists, a task has one
 line with how it is doing and how many of its sub-tasks are done, such as 2/5.
 
-A task that was made from a chat is different: it is a TODO in that chat, in
-[the sidebar](#the-sidebar), and has no line of its own. The chat's line says how
+A task that was made from a chat is different: it is a TODO in that chat, under
+[TODOs](#the-top-bar-and-the-sidebar), and has no line of its own. The chat's line says how
 many of its TODOs are done, such as 2/5, and when one needs you or is being worked
 on, and moves to that group. A search on
 **Chats** still finds the task. If the chat is gone, the task gets its own line.
@@ -442,7 +442,7 @@ Press a task and it opens. It reads like a [chat](#chats): every step line by
 line, with the code it changed and the pictures it saw, then what you said. What
 you wrote is on the right, under **You**, and the AI is named where it starts to
 speak. New lines come in while the AI works. The top shows how far it is, and
-[the sidebar](#the-sidebar) is beside it. From **Home**, or from a project's
+[the sidebar](#the-top-bar-and-the-sidebar) is beside it. From **Home**, or from a project's
 Overview, a task opens in a drawer over the page you are on, and **Full view**
 gives it the whole window.
 
@@ -466,8 +466,8 @@ A line along the bottom of the message box says how the task is doing, such as
 The AI is asked to tell you when it does not agree, and why, and to ask you first
 if what you want could break something.
 
-You can drag the edge of the menu, the drawer and the sidebar to make them
-narrower or wider. Press an edge twice to put it back.
+You can drag the edge of the menu, the drawer, the sidebar and a panel of a chat
+to make them narrower or wider. Press an edge twice to put it back.
 
 A plan that waits for your OK can also be the end of it. Press **Stop here, keep
 the plan**, and nothing is built.
@@ -501,11 +501,23 @@ question and the answers to press. The one that waits longest is first. A questi
 pops up once on your computer too, and that message names the task. If it can
 wait, press **Ask me tomorrow**.
 
-### The sidebar
+### The top bar and the sidebar
 
-A chat and a task have a sidebar on the right, on the **Overview** tab. The button
-at the top right closes and opens it, and Orkovo remembers which. In a narrow
-window it starts closed.
+A chat has one bar over its full width, with its title, its project and how it is
+doing. On the right are **TODOs**, **Flow** and **Changes**. Each opens a panel on
+the right, and the same button closes it. **TODOs** says how many are done, and
+**Changes** how many lines were added and removed.
+
+- **A panel of a chat starts closed**, in every chat you open.
+- **Enlarge** in the head of a panel gives it all the room under the bar.
+- **In a narrow window** the buttons show only icons and numbers, and a panel lies
+  over the chat. Close it with the cross, **Esc** or a press beside it.
+
+A task has a sidebar on the right, on the **Overview** tab. The button at the top
+right closes and opens it, and Orkovo remembers which. In a narrow window it
+starts closed.
+
+The **TODOs** panel of a chat and the sidebar of a task have these parts:
 
 | Part | What you see |
 | --- | --- |
@@ -542,10 +554,11 @@ is open.
 
 ### The flow
 
-Press **Flow** in the sidebar, or **See the flow** on a TODO. A large pop-up shows
+Press **Flow** in the top bar of a chat, and it opens in a panel. **Flow** in the
+sidebar of a task, and **See the flow** on a TODO, open a large pop-up. Both show
 the [flow map](#flow-maps) that the plan drew, and the files in the order they
-were changed. Press a file to go to its change. At the top you choose the chat or
-one of its TODOs.
+were changed. Press a file to go to its change. In the panel of a chat, you
+choose the chat or one of its TODOs at the top.
 
 ### Add tasks by asking
 
@@ -563,9 +576,9 @@ one, also before it starts. It opens by itself when one needs you or failed. Pre
 write about it. What you write goes to the AI that does that piece. If it has not
 started yet, it reads it when it does.
 
-Press a TODO in the sidebar to read its plan and its sub-tasks in a pop-up. It
-calls them **Mini tasks**. The ones that are done are crossed off, and you can
-open the text of each one.
+Press a TODO in the sidebar, or in the **TODOs** panel of a chat, to read its plan
+and its sub-tasks in a pop-up. It calls them **Mini tasks**. The ones that are
+done are crossed off, and you can open the text of each one.
 
 The plan is also in files, in `~/.orkovo/todos`, one folder for each task.
 `plan.md` has the plan, with a tick for each sub-task, and each sub-task has a
@@ -616,7 +629,7 @@ The message box on Home, in Chats and in a chat is on **Normal**, **Factory** or
 - **A chat splits the work.** On Home or in a new chat, Normal and Factory both
   open a chat. Ask it to make or change something, and it plans the split, says
   how it split it, and starts one task for each piece that can be built and
-  checked by itself. Each task is a TODO in its sidebar. In a chat that is
+  checked by itself. Each task is a TODO in that chat. In a chat that is
   already open, a message sent on Factory makes one task.
 - **When a task waits for your OK.** A task that the chat starts by itself waits
   for your OK before anything is built. If you picked Factory yourself, the tasks
@@ -911,7 +924,7 @@ A code change shows right under its step, with how many lines were added and
 removed. Of a long one you see the first 12 lines until you ask for all of it.
 Press **Enlarge** to see it large as a split diff, with the old code on the left
 and the new code on the right. Switch **Split** off to see it as one column.
-The button at the top right shows every changed file of the chat together.
+**Changes** in the top bar shows every changed file of the chat together.
 
 Screenshots and other pictures show under the step that looked at them. When
 there are more than four in a row, you see three and how many more there are.
