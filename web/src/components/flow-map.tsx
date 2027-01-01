@@ -3,8 +3,8 @@ import { ArrowLeftIcon, ArrowRightIcon } from 'lucide-react'
 import { Chip, PageTabs } from '@/components/bits'
 import { CodeBox, difference, toLines } from '@/components/code'
 import { Button } from '@/components/ui/button'
-import type { FlowMap as Flow, MapNode } from '@/lib/api'
-import { folderName, type Tone } from '@/lib/format'
+import type { ChangedFile, FlowMap as Flow, MapNode } from '@/lib/api'
+import { aiName, folderName, type Tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const COLUMN = 210, WIDTH = 166, HEIGHT = 60, ROW = 88, TOP = 44, LEFT = 22
@@ -17,8 +17,8 @@ const CHANGE: Record<MapNode['change'], { label: string; tone: Tone; box: string
 const changeOf = (value?: string) => CHANGE[(value ?? 'same') as MapNode['change']] ?? CHANGE.same
 
 type Spot = { x: number; y: number }
-/** Side to side between columns, top to bottom inside one. */
-function line(from: Spot, to: Spot) {
+/** Side to side between columns, top to bottom inside one. `under`: how far a label hangs below the box that it goes to. */
+function line(from: Spot, to: Spot, under = 0) {
   if (from.x === to.x) {
     const down = to.y > from.y
     // Past a box in between: go around it on the right.
@@ -26,13 +26,15 @@ function line(from: Spot, to: Spot) {
       const x = from.x + WIDTH, out = x + 26
       return `M${x},${from.y + HEIGHT / 2} C${out},${from.y + HEIGHT / 2} ${out},${to.y + HEIGHT / 2} ${x + 4},${to.y + HEIGHT / 2}`
     }
-    return `M${from.x + WIDTH / 2},${from.y + (down ? HEIGHT : 0)} V${to.y + (down ? -4 : HEIGHT + 4)}`
+    return `M${from.x + WIDTH / 2},${from.y + (down ? HEIGHT : 0)} V${to.y + (down ? -4 : HEIGHT + 4 + under)}`
   }
   const right = to.x > from.x
   const x1 = from.x + (right ? WIDTH : 0), x2 = to.x + (right ? -4 : WIDTH + 4), y1 = from.y + HEIGHT / 2, y2 = to.y + HEIGHT / 2
   const bend = Math.max(24, Math.abs(x2 - x1) / 2) * (right ? 1 : -1)
   return `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`
 }
+
+type Changed = Pick<ChangedFile, 'path' | 'by'>
 
 type Light = 'now' | 'touched' | 'affected'
 const LIGHTS: Record<Light, { label: string; dot: string }> = {
@@ -41,13 +43,13 @@ const LIGHTS: Record<Light, { label: string; dot: string }> = {
   affected: { label: 'Also affected', dot: 'border-2 border-tone-blue bg-card' },
 }
 /** Which boxes this task touches: what is worked on now, what it changed, and everything that comes after those in the flow. */
-function lightsOf({ nodes, edges }: Flow, files: string[], busy: string[]) {
+function lightsOf({ nodes, edges }: Flow, files: Changed[], busy: string[]) {
   const lights = new Map<string, Light>()
   const same = (path: string, file: string) => path === file || path.endsWith(`/${file}`) || file.endsWith(`/${path}`)
   for (const { id, file } of nodes) {
     if (!file) continue
     if (busy.some((text) => text.includes(folderName(file)))) lights.set(id, 'now')
-    else if (files.some((path) => same(path, file))) lights.set(id, 'touched')
+    else if (files.some(({ path }) => same(path, file))) lights.set(id, 'touched')
   }
   const next = [...lights.keys()]
   while (next.length) {
@@ -58,9 +60,11 @@ function lightsOf({ nodes, edges }: Flow, files: string[], busy: string[]) {
 }
 
 /** The picture of a flow. Press a box to see the code behind it, under the picture. `files`: what a task changed, `busy`: what it does now. */
-export function FlowMap({ map, files = [], busy = [] }: { map: Flow; files?: string[]; busy?: string[] }) {
+export function FlowMap({ map, files = [], busy = [] }: { map: Flow; files?: Changed[]; busy?: string[] }) {
   const id = useId()
   const lights = lightsOf(map, files, busy)
+  /** For each box, the AIs that edited its file. By the whole path from the project folder: a wrong name is worse than none. */
+  const changers = new Map(map.nodes.map(({ id, file }) => [id, files.find(({ path }) => path === file?.replace(/^\.\//, ''))?.by?.map(aiName).join(', ')]))
   const plans = [...map.nodes, ...map.edges].some((item) => item.change && item.change !== 'same')
   const [view, setView] = useState<'now' | 'planned'>(plans ? 'planned' : 'now')
   const [picked, setPicked] = useState(map.nodes.find((node) => node.change !== 'same')?.id ?? map.nodes[0]?.id)
@@ -114,24 +118,28 @@ export function FlowMap({ map, files = [], busy = [] }: { map: Flow; files?: str
             </defs>
             {edges.map((edge, index) => {
               const kind = planned && edge.change && edge.change in CHANGE ? edge.change : 'same'
-              return <path key={index} d={line(spots.get(edge.from)!, spots.get(edge.to)!)} stroke={changeOf(kind).line} strokeWidth="1.7" strokeDasharray={kind === 'removed' ? '5 4' : undefined} markerEnd={`url(#${id}${kind})`} />
+              return <path key={index} d={line(spots.get(edge.from)!, spots.get(edge.to)!, changers.get(edge.to) ? 9 : 0)} stroke={changeOf(kind).line} strokeWidth="1.7" strokeDasharray={kind === 'removed' ? '5 4' : undefined} markerEnd={`url(#${id}${kind})`} />
             })}
           </svg>
-          {nodes.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={item === node}
-              onClick={() => setPicked(item.id)}
-              title={[item.label, planned && changeOf(item.change).label, lights.has(item.id) && LIGHTS[lights.get(item.id)!].label].filter(Boolean).join(', ')}
-              style={{ left: spots.get(item.id)!.x, top: spots.get(item.id)!.y, width: WIDTH, height: HEIGHT }}
-              className={cn('absolute flex flex-col justify-center rounded-[10px] border px-3 text-left text-[13px] outline-none hover:border-foreground focus-visible:ring-3 focus-visible:ring-ring/50', (planned ? changeOf(item.change) : CHANGE.same).box, lights.get(item.id) === 'now' && 'border-tone-blue', item === node && 'border-foreground shadow-[0_0_0_2px_var(--foreground)]')}
-            >
-              {lights.has(item.id) && <span className={cn('absolute -top-1 -right-1 size-2.5 rounded-full', LIGHTS[lights.get(item.id)!].dot)}><span className="sr-only">{LIGHTS[lights.get(item.id)!].label}</span></span>}
-              <span className={cn('line-clamp-2 leading-[18px] font-medium wrap-anywhere', planned && item.change === 'removed' && 'line-through')}>{item.label}</span>
-              {item.file && <span className="truncate font-mono text-[11px] opacity-80">{folderName(item.file)}</span>}
-            </button>
-          ))}
+          {nodes.map((item) => {
+            const who = changers.get(item.id)
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={item === node}
+                onClick={() => setPicked(item.id)}
+                title={[item.label, planned && changeOf(item.change).label, lights.has(item.id) && LIGHTS[lights.get(item.id)!].label, who && `Changed by ${who}`].filter(Boolean).join(', ')}
+                style={{ left: spots.get(item.id)!.x, top: spots.get(item.id)!.y, width: WIDTH, height: HEIGHT }}
+                className={cn('absolute flex flex-col justify-center rounded-[10px] border px-3 text-left text-[13px] outline-none hover:border-foreground focus-visible:ring-3 focus-visible:ring-ring/50', (planned ? changeOf(item.change) : CHANGE.same).box, lights.get(item.id) === 'now' && 'border-tone-blue', item === node && 'border-foreground shadow-[0_0_0_2px_var(--foreground)]')}
+              >
+                {lights.has(item.id) && <span className={cn('absolute -top-1 -right-1 size-2.5 rounded-full', LIGHTS[lights.get(item.id)!].dot)}><span className="sr-only">{LIGHTS[lights.get(item.id)!].label}</span></span>}
+                <span className={cn('line-clamp-2 leading-[18px] font-medium wrap-anywhere', planned && item.change === 'removed' && 'line-through')}>{item.label}</span>
+                {item.file && <span className="truncate font-mono text-[11px] opacity-80">{folderName(item.file)}</span>}
+                {who && <span className="absolute right-2 -bottom-2.5 rounded-full border bg-card px-1.5 text-[11px] leading-[14px] whitespace-nowrap text-muted-foreground"><span className="sr-only">Changed by </span>{who}</span>}
+              </button>
+            )
+          })}
         </div>
       </div>
       <div className="border-t p-5">

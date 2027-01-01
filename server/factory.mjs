@@ -51,7 +51,7 @@ export const planKept = ({ runs = [], listRound = 0 }) => runs.some((run) => run
 // Whether the person said yes to the plan. A part in a related project goes by the plan it came from.
 const agreed = (task) => task?.runs.findLast((run) => run.kind === 'plan')?.answers.at(-1)?.answer === CHOICE.build || Boolean(task?.from && agreed(getTask(task.from.taskId)))
 // The folder that the removed worktree of a task had, or empty. The project may be a folder inside a bigger repository.
-const goneWorktree = (task, project) => (!task.worktree && task.branch?.startsWith('orkovo/') ? path.resolve(HOME, 'worktrees', project.id, task.id, path.relative(repoRoot(project.path) || project.path, project.path)) : '')
+export const goneWorktree = (task, project) => (!task.worktree && task.branch?.startsWith('orkovo/') ? path.resolve(HOME, 'worktrees', project.id, task.id, path.relative(repoRoot(project.path) || project.path, project.path)) : '')
 const CARRY_ON = 'You were interrupted. Carry on from where you stopped and return the result.'
 // What an AI that was stopped for the person is told when it goes on.
 const ANSWERED = 'That was your answer to the person. Now carry on from where you stopped, take what was said into account, and return the result of this step.'

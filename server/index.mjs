@@ -520,7 +520,7 @@ const routes = {
     if (!task.id) throw new Error('That task no longer exists.')
     return task
   },
-  'GET /api/tasks/:id/changes': async ({ id }) => ({ files: (await factory.changes(id)) ?? savedChanges(id) ?? [] }),
+  'GET /api/tasks/:id/changes': async ({ id }) => ({ files: await chats.whoChanged(id, (await factory.changes(id)) ?? savedChanges(id) ?? []) }),
   // The sidebar, and the plan of one of its TODOs.
   'GET /api/tasks/:id/side': ({ id }) => chats.taskSide(id),
   'GET /api/tasks/:id/side/plan': ({ id }) => chats.taskPart(id),

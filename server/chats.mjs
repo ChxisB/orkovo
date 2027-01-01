@@ -8,9 +8,9 @@ import { joinsChats } from './hooks.mjs'
 import { listArtifacts } from './artifacts.mjs'
 import { LOOK, inTerminal } from './claude.mjs'
 import { NO_TERMINAL, createTerminals } from './terminal.mjs'
-import { numbersOf, partsOf } from './activity.mjs'
+import { editsOf, numbersOf, partsOf } from './activity.mjs'
 import { gitDo, gitState } from './git.mjs'
-import { CHOICE, REPLY, fences, forOthers, providerOf, relatedTo, shareAfter, shareBefore } from './factory.mjs'
+import { CHOICE, REPLY, fences, forOthers, goneWorktree, providerOf, relatedTo, shareAfter, shareBefore } from './factory.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
 import { CHATS, chatFile } from './accounts.mjs'
 import { alwaysOf, permissionOf } from './asks.mjs'
@@ -427,18 +427,21 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     if (!task) throw new Error('That task no longer exists.')
     return task
   }
-  // Where the chat of a run is saved. Not looked for among all chats, which takes long.
-  function runFile(task, run) {
+  // Where the chat of a run is saved, the newest first. Not looked for among all chats, which takes long.
+  function runFiles(task, run) {
     let found = []
     if (providerOf(task, run.step) !== 'claude') found = run.chat ? [chatFile(task.projectId, run.chat)] : []
     else if (run.sessionId) {
       const project = getConfig().projects.find((item) => item.id === task.projectId)
       // Also where its worktree was, so the chat can still be read after that is removed.
-      const dirs = [project?.path, task.worktree?.path, path.join(TREES, task.projectId, task.id)].filter(Boolean)
+      const dirs = [project?.path, task.worktree?.path, path.join(TREES, task.projectId, task.id), project && goneWorktree(task, project)].filter(Boolean)
       found = dirs.flatMap((dir) => claudeAccounts().map((account) => path.join(sessionsFolder(path.resolve(dir), account), `${run.sessionId}.jsonl`)))
     }
     const writtenAt = (item) => fs.statSync(item, { throwIfNoEntry: false })?.mtimeMs ?? 0
-    const [target] = found.filter(writtenAt).sort((a, b) => writtenAt(b) - writtenAt(a))
+    return found.filter(writtenAt).sort((a, b) => writtenAt(b) - writtenAt(a))
+  }
+  function runFile(task, run) {
+    const [target] = runFiles(task, run)
     if (target) saved.set(path.basename(target, '.jsonl'), target) // for the pictures in it
     return target
   }
@@ -986,6 +989,25 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       const items = itemsOf(pageRows(target, 0, size)).filter((item) => item.change)
       // What its helpers changed is not in the chat itself.
       return { items: [...items, ...helpersOf(target).flatMap(helperChanges)].sort((a, b) => String(a.at).localeCompare(String(b.at))) }
+    },
+    /** The changed files of a task, each with the AIs that edited it, as the chats of its runs tell it. */
+    // shortcut: read from the chats, so the names go when a chat is deleted, save them with the changes when that matters
+    async whoChanged(taskId, files) {
+      const task = getTask(taskId)
+      if (!task || !files.length) return files
+      const folder = task.worktree?.path ?? getConfig().projects.find((item) => item.id === task.projectId)?.path
+      const told = []
+      for (const run of task.runs.filter((item) => !item.childId)) {
+        const provider = providerOf(task, run.step)
+        // Every copy of the chat: its helpers stay where they were when it moves out of a removed worktree.
+        for (const target of runFiles(task, run)) for (const chat of await editsOf([target, ...helpersOf(target)])) told.push({ ...chat, provider })
+      }
+      // Also the folder that a chat started in: it can go on in the project folder after its worktree is removed.
+      const edited = (chat, file) => [folder, chat.dir].some((dir) => dir && chat.edited.has(path.resolve(dir, file)))
+      return files.map((file) => {
+        const by = PROVIDERS.filter((provider) => told.some((chat) => chat.provider === provider && edited(chat, file.path)))
+        return by.length ? { ...file, by } : file
+      })
     },
     /** The live view of a chat: a website that the person opens and uses. Its address stays in the page. */
     live(id, body) {

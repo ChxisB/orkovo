@@ -212,7 +212,7 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
     keepPlace(end.box.current!, () => setOlder({ from: more.from, items: [...more.items, ...(older?.items ?? [])] }))
   }
 
-  const changes = useMemo(() => changesOf([...(older?.items ?? []), ...chat.items]), [older, chat.items])
+  const changes = useMemo(() => changesOf([...(older?.items ?? []), ...chat.items], [chat.provider ?? 'claude']), [older, chat.items, chat.provider])
   // The AI is named where it starts to speak after the person.
   const items = [...(older?.items ?? []), ...chat.items]
   let mine = true // the person spoke last
@@ -282,7 +282,7 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
     { id: 'live', name: 'Live view', icon: AppWindowIcon, width: 620, view: <ChatLive id={chat.id} live={chat.live} again={again} /> },
     {
       id: 'flow', name: 'Flow', icon: WorkflowIcon, width: 520, whole: true,
-      view: <div className="flex h-full flex-col"><Flow tasks={listed.map((task) => withSteps(state, task))} own={`/chats/${chat.id}/changes`} stamp={chat.version} /></div>,
+      view: <div className="flex h-full flex-col"><Flow tasks={listed.map((task) => withSteps(state, task))} own={`/chats/${chat.id}/changes`} stamp={chat.version} ownBy={chat.provider ?? 'claude'} /></div>,
     },
     {
       id: 'changes', name: 'Changes', icon: FileDiffIcon, width: 640,

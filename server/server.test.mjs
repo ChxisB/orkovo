@@ -169,7 +169,7 @@ const { createChats, watchChats } = await import('./chats.mjs')
 const { written } = await import('../web/src/lib/written.ts')
 const { linkCopy, openLink } = await import('./links.mjs')
 const { FILES, itemsOf, pageRows, pageStart, rowsSince } = await import('./transcript.mjs')
-const { chatFile } = await import('./accounts.mjs')
+const { chatFile, writer } = await import('./accounts.mjs')
 const { askedTasks } = await import('./prompts.mjs')
 const { WAITING, accountEnv, claudeDir, fromPerson, saveServer } = await import('./home.mjs')
 const { answerMcp } = await import('./mcp.mjs')
@@ -8030,4 +8030,111 @@ test('the Git panel of a chat only fetches while the AI works in it', async () =
   saveChat(plain.dir, IDS[1], [me('Hi')])
   assert.deepEqual(await plain.chats.git(IDS[1]), { git: null })
   await assert.rejects(plain.chats.gitDo(IDS[1], 'fetch'), /no Git/)
+})
+
+// ---- which AI changed what --------------------------------------------------
+// The project can be the whole repository, or a folder inside a bigger one.
+for (const inside of ['', 'app']) test(`each changed file names the AIs that edited it, also after the worktree is removed${inside && ', in a folder of a repository'}`, async () => {
+  const steps = [step('build', { provider: 'openai' }), step('review', { provider: 'google' }), step('security')]
+  const { engine, calls, task } = setup({ worktrees: true, steps }, { repo: true })
+  if (inside) {
+    const config = store.getConfig()
+    const git = gitIn(config.projects[0].path)
+    git.commit(`${inside}/b.txt`, 'three\n')
+    config.projects[0].path = path.join(config.projects[0].path, inside)
+    store.saveConfig(config)
+  }
+  const project = store.getConfig().projects[0].path
+  const chats = createChats({ factory: engine, runAI() {}, notify() {}, changed() {} })
+  const who = async () => Object.fromEntries((await chats.whoChanged(task().id, (await engine.changes(task().id)) ?? store.savedChanges(task().id))).map((file) => [file.path, file.by]))
+  engine.add({ projectId: 'p', title: 'Labels', start: true })
+  await until(() => calls.length === 1)
+  const tree = path.resolve(task().worktree.path)
+  for (const name of ['all.txt', 'both.txt', 'book.ipynb', 'command.txt', 'helped.txt', 'refused.txt', 'same.txt']) fs.writeFileSync(path.join(tree, name), 'x\n')
+
+  // As Orkovo writes the chats of OpenAI and Google down. Neither of these edits has a patch.
+  const written = (call) => {
+    const chat = writer({ cwd: call.cwd })
+    chat.open(call.record())
+    return (id, file, failed) => {
+      const input = { file_path: path.resolve(tree, file) }
+      chat.uses(id, 'Edit', input)
+      chat.got(id, failed ? 'The person said no.' : 'Done', { name: 'Edit', input, failed })
+    }
+  }
+  const openai = written(calls[0])
+  openai('1', 'all.txt')
+  openai('2', 'both.txt')
+  openai('3', 'refused.txt', true)
+  openai('4', 'elsewhere/same.txt') // not the same.txt that changed
+  await calls[0].reply({ status: 'done' })
+  await until(() => calls.length === 2)
+  const google = written(calls[1])
+  google('step-1', 'all.txt')
+  google('step-2', 'both.txt')
+  await calls[1].reply({ status: 'done' })
+  await until(() => calls.length === 3)
+
+  // Claude saves its own chat, and what its helpers say beside it.
+  const saved = path.join(sessionsFolder(tree, ''), 's.jsonl')
+  const asks = (id, name, file) => ({ ...uses(id, name, { [name === 'NotebookEdit' ? 'notebook_path' : 'file_path']: path.join(tree, file) }), cwd: tree })
+  const got = (id, change) => ({ ...gives(id, change), cwd: tree })
+  append(saved, asks('1', 'Write', 'all.txt'), got('1', { result: { filePath: path.join(tree, 'all.txt'), type: 'create', structuredPatch: [], content: 'x' } }),
+    asks('2', 'Edit', 'refused.txt'), got('2', { error: true }), asks('3', 'NotebookEdit', 'book.ipynb'))
+  assert.equal((await who())['book.ipynb'], undefined, 'there is no answer to it yet')
+  append(saved, got('3'))
+  const helper = path.join(saved.slice(0, -'.jsonl'.length), 'subagents', 'agent-a1.jsonl')
+  fs.mkdirSync(path.dirname(helper), { recursive: true })
+  append(helper, asks('h1', 'Edit', 'helped.txt'), got('h1'))
+
+  const expected = { 'all.txt': ['claude', 'openai', 'google'], 'book.ipynb': ['claude'], 'both.txt': ['openai', 'google'], 'command.txt': undefined, 'helped.txt': ['claude'], 'refused.txt': undefined, 'same.txt': undefined }
+  assert.deepEqual(await who(), expected)
+  await calls[2].reply({ status: 'done' })
+  await until(() => store.savedChanges(task().id))
+  const git = gitIn(tree)
+  git('add', '.')
+  git('commit', '-q', '-m', 'done')
+  await engine.removeWorktree(task().id)
+  assert.equal(task().worktree, undefined)
+  assert.deepEqual(await who(), expected)
+
+  // The chat comes along to the project folder and goes on there. Its helpers stay behind.
+  const moved = path.join(sessionsFolder(path.resolve(project), ''), 's.jsonl')
+  fs.mkdirSync(path.dirname(moved), { recursive: true })
+  fs.copyFileSync(saved, moved)
+  const file = path.resolve(project, 'command.txt')
+  append(moved, { ...uses('4', 'Edit', { file_path: file }), cwd: project }, { ...gives('4'), cwd: project })
+  assert.deepEqual(await who(), { ...expected, 'command.txt': ['claude'] })
+})
+
+test('a changed file and the box of its file name the AIs that edited it', async (t) => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem() {}, removeItem() {} } })
+  t.after(() => (before ? Object.defineProperty(globalThis, 'localStorage', before) : delete globalThis.localStorage))
+  const { createServer } = await import('../web/node_modules/vite/dist/node/index.js')
+  const vite = await createServer({ root: path.join(import.meta.dirname, '../web'), appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] } })
+  t.after(() => vite.close())
+  const { Diff, changesOf } = await vite.ssrLoadModule('/src/components/code.tsx')
+  const { FlowMap } = await vite.ssrLoadModule('/src/components/flow-map.tsx')
+  const { createElement } = (await import('../web/node_modules/react/index.js')).default
+  const { renderToStaticMarkup } = (await import('../web/node_modules/react-dom/server.node.js')).default
+  const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+  const file = (name, by) => ({ path: name, added: 1, removed: 0, lines: [], by })
+
+  const rows = words(renderToStaticMarkup(createElement(Diff, { files: [file('a.js', ['claude', 'openai']), file('b.js')] })))
+  assert.match(rows, /a\.js Changed by Claude, OpenAI \+1 /)
+  assert.equal(rows.match(/Changed by/g).length, 1)
+  // What a chat changed is its AI's.
+  const change = { kind: 'step', change: { file: 'a.js', lines: [], added: 1, removed: 0 } }
+  assert.deepEqual(changesOf([change, change], ['google'])[0].by, ['google'])
+
+  const node = (id, name) => ({ id, lane: 'App', label: id, file: name, change: 'same' })
+  const map = { lanes: ['App'], nodes: [node('Basket', './web/a.js'), node('Till', 'b.js'), node('Shelf', 'lib/a.js')], edges: [] }
+  const html = renderToStaticMarkup(createElement(FlowMap, { map, files: [file('web/a.js', ['claude', 'openai']), file('a.js', ['google']), file('b.js')] }))
+  const [basket, till, shelf] = html.match(/<button type="button" aria-pressed[^]*?<\/button>/g)
+  assert.match(basket, /title="Basket, Files changed, Changed by Claude, OpenAI"/)
+  assert.match(words(basket), /a\.js Changed by Claude, OpenAI$/)
+  assert.doesNotMatch(till, /Changed by/)
+  // A file of the same name in another folder is another file.
+  assert.doesNotMatch(shelf, /Changed by/)
 })
