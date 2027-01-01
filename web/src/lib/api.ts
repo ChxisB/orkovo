@@ -239,7 +239,7 @@ export type Activity = { days: string[]; projects: Record<string, {
   prompts: number[]; cost: number[]; read: number[]; written: number[]; unpriced: number[]
   code: null | { lines: number; files: number; added?: number[]; removed?: number[]; dirty?: { added: number; removed: number } }
 }> }
-export type ChangedFile = { path: string; status: 'added' | 'changed' | 'removed'; added: number; removed: number; binary?: boolean; lines: { kind: 'same' | 'added' | 'removed' | 'gap'; line: number; old?: number; text: string }[] }
+export type ChangedFile = { path: string; status: 'added' | 'changed' | 'removed'; added: number; removed: number; binary?: boolean; lines: { kind: 'same' | 'added' | 'removed' | 'gap'; line: number; old?: number; text: string }[]; /** The AIs that edited it. Nothing when that is not known. */ by?: Provider[] }
 
 export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api${path}`, {

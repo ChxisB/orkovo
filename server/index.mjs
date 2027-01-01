@@ -531,7 +531,7 @@ const routes = {
     if (id && ref.startsWith('C') && chats.has(id)) return { path: `/chats/${id}` }
     throw new Error(`Nothing has the reference ${ref}, or it was removed.`)
   },
-  'GET /api/tasks/:id/changes': async ({ id }) => ({ files: (await factory.changes(id)) ?? savedChanges(id) ?? [] }),
+  'GET /api/tasks/:id/changes': async ({ id }) => ({ files: await chats.whoChanged(id, (await factory.changes(id)) ?? savedChanges(id) ?? []) }),
   // The sidebar, and the plan of one of its TODOs.
   'GET /api/tasks/:id/side': ({ id }) => chats.taskSide(id),
   'GET /api/tasks/:id/side/plan': ({ id }) => chats.taskPart(id),

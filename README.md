@@ -935,6 +935,10 @@ In the first step, the AI draws the part of your code that a task touches. Switc
 press a box to see its code. The task has it on its **Flow map** tab, and in
 [the flow pop-up](#the-flow).
 
+A box whose file was changed names the AIs that edited it (Claude, OpenAI or
+Google), and so does each changed file of a task. A file that only a command
+changed has no name.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/map-dark.webp">
@@ -991,7 +995,8 @@ A code change shows right under its step, with how many lines were added and
 removed. Of a long one you see the first 12 lines until you ask for all of it.
 Press **Enlarge** to see it large as a split diff, with the old code on the left
 and the new code on the right. Switch **Split** off to see it as one column.
-**Changes** in the top bar shows every changed file of the chat together.
+**Changes** in the top bar shows every changed file of the chat together, each
+with the name of the AI that the chat is with.
 
 Screenshots and other pictures show under the step that looked at them. When
 there are more than four in a row, you see three and how many more there are.

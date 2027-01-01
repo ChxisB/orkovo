@@ -45,6 +45,9 @@ const parsed = (line) => {
   }
 }
 
+// The tools that all three AIs save an edit of a file as.
+const EDITS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']
+
 // The lines that one step added and removed, read as changeOf in transcript.mjs does. A change that failed was not made.
 function noteChange(chat, file, event, result = event?.toolUseResult) {
   const answer = [event?.message?.content].flat().find((part) => part?.type === 'tool_result')
@@ -58,8 +61,14 @@ function noteChange(chat, file, event, result = event?.toolUseResult) {
 function note(chat, file, line) {
   // What a tool gave back is never a prompt, and can be very long. Only a change to a file in it is counted.
   if (line.includes('"type":"user"') && line.includes('"type":"tool_result"')) {
-    if (!line.includes('"structuredPatch":') && !chat.helper?.calls.size) return
+    if (!line.includes('"structuredPatch":') && !chat.helper?.calls.size && !chat.asked.size) return
     const event = parsed(line)
+    for (const block of [event?.message?.content].flat()) {
+      const target = block?.type === 'tool_result' && chat.asked.get(block.tool_use_id)
+      if (!target) continue
+      chat.asked.delete(block.tool_use_id)
+      if (!block.is_error) chat.edited.add(target)
+    }
     // A helper's changes mostly have no patch: it is made from what the helper sent.
     const made = event && chat.helper && helperResult(chat.helper, event)
     return noteChange(chat, file, event, event?.toolUseResult?.structuredPatch ? event.toolUseResult : made)
@@ -67,6 +76,7 @@ function note(chat, file, line) {
   if (!/"type":"(user|assistant|attachment)"/.test(line)) return
   const event = parsed(line)
   if (!event) return
+  chat.dir ||= event.cwd ?? ''
   const when = new Date(event.timestamp)
   if (Number.isNaN(when.getTime())) return
   const day = dayOf(when)
@@ -77,8 +87,12 @@ function note(chat, file, line) {
   if (chat.helper) helperResult(chat.helper, event) // what it is about to read or change
   // A tool of an MCP server is called mcp__server__tool. In a chat from another program that is all there is to know of it.
   for (const block of Array.isArray(event.message?.content) ? event.message.content : []) {
-    const server = block.type === 'tool_use' && /^mcp__(.+?)__/.exec(block.name)?.[1]
+    if (block.type !== 'tool_use') continue
+    const server = /^mcp__(.+?)__/.exec(block.name)?.[1]
     if (server) chat.servers.add(server)
+    // The file that it is about to edit. It counts when the answer says that this went well.
+    const target = EDITS.includes(block.name) && (block.input?.file_path ?? block.input?.notebook_path)
+    if (typeof target === 'string') chat.asked.set(block.id, path.resolve(event.cwd ?? '', target))
   }
   const { id, model, usage } = event.message ?? {}
   if (!usage || model === '<synthetic>') return
@@ -105,7 +119,7 @@ function readChat(file) {
 async function readOn(file) {
   const { size, mtimeMs } = await fs.promises.stat(file)
   let chat = chats.get(file)
-  if (!chat || size < chat.end) chats.set(file, (chat = { end: 0, prompts: new Map(), answers: new Map(), changes: new Map(), servers: new Set(), context: null, helper: isHelper(file) ? helperState() : null }))
+  if (!chat || size < chat.end) chats.set(file, (chat = { end: 0, prompts: new Map(), answers: new Map(), changes: new Map(), servers: new Set(), dir: '', asked: new Map(), edited: new Set(), context: null, helper: isHelper(file) ? helperState() : null }))
   // The files that a helper read are only kept while it may still change one.
   const still = chat.helper && Date.now() - mtimeMs > 3_600_000
   if (size === chat.end) {
@@ -126,6 +140,16 @@ async function readOn(file) {
   }
   if (still) chat.helper.texts.clear()
   return chat
+}
+
+/** For each of these chats, the folder that it started in and the files that were edited in it. */
+export async function editsOf(files) {
+  const found = []
+  for (const file of files) {
+    const chat = await readChat(file).catch(() => null) // Claude Code can remove an old chat at any moment
+    if (chat) found.push({ dir: chat.dir, edited: chat.edited })
+  }
+  return found
 }
 
 /** `seen` holds what was counted: a chat that was carried on in a new file has a copy of the old one. */

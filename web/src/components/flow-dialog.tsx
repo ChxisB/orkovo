@@ -7,10 +7,10 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
-import { request, useRead, type ChangedFile, type ChatItem, type FullTask, type Task } from '@/lib/api'
+import { request, useRead, type ChangedFile, type ChatItem, type FullTask, type Provider, type Task } from '@/lib/api'
 import { folderName } from '@/lib/format'
 
-type Props = { /** The TODOs to choose from. */ tasks: Task[]; /** Where what the chat itself changed is, read again when `stamp` changes. */ own?: string; stamp?: string }
+type Props = { /** The TODOs to choose from. */ tasks: Task[]; /** Where what the chat itself changed is, read again when `stamp` changes. */ own?: string; stamp?: string; /** The AI that the chat is with. */ ownBy?: Provider }
 
 export function FlowDialog({ open, onOpenChange, ...props }: Props & { open: boolean; onOpenChange: (open: boolean) => void }) {
   const opener = useRef<HTMLElement | null>(null)
@@ -30,11 +30,11 @@ export function FlowDialog({ open, onOpenChange, ...props }: Props & { open: boo
 
 const CHAT = 'chat'
 /** `title` and `close` are those of the pop-up. A panel has its own. */
-export function Flow({ tasks, own = '', stamp, title, close }: Props & { title?: ReactNode; close?: ReactNode }) {
+export function Flow({ tasks, own = '', stamp, ownBy, title, close }: Props & { title?: ReactNode; close?: ReactNode }) {
   const [picked, setPicked] = useState('')
   // The server reads the whole chat for this. The page only has the end of a long one.
   const chat = useRead<{ items: ChatItem[] }>(own, stamp)
-  const changed = useMemo(() => changesOf(chat.data?.items ?? []), [chat.data])
+  const changed = useMemo(() => changesOf(chat.data?.items ?? [], ownBy && [ownBy]), [chat.data, ownBy])
   // Also when it could not be read, so that the reason can be seen.
   const options = [...(changed.length || chat.error ? [{ id: CHAT, name: 'This chat' }] : []), ...tasks.map((task) => ({ id: task.id, name: task.title }))]
   // What is worked on comes first, else the newest TODO.
@@ -77,7 +77,7 @@ function OfTask({ task }: { task: Task }) {
     .map((file) => ({ ...file, note: file.binary ? 'This is not a text file, so there is no code to show.' : 'The content did not change, only the file itself.' }))
   return (
     <>
-      {full.map && <FlowMap key={full.updatedAt} map={full.map} files={files.map((file) => file.path)} busy={task.status === 'active' ? task.runs.filter((run) => run.status === 'running').map((run) => run.activity) : []} />}
+      {full.map && <FlowMap key={full.updatedAt} map={full.map} files={files} busy={task.status === 'active' ? task.runs.filter((run) => run.status === 'running').map((run) => run.activity) : []} />}
       <Changes files={files} />
     </>
   )
