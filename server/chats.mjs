@@ -17,9 +17,9 @@ import { alwaysOf, permissionOf } from './asks.mjs'
 import { workers, working } from './run.mjs'
 import { notesFolder } from './machine.mjs'
 import { bringChat, sessionsFolder } from './project.mjs'
-import { COMMENTS, TASK_STEP, askedTasks, chatNotes } from './prompts.mjs'
+import { COMMENTS, TASK_STEP, askedTasks, chatNotes, titleKey } from './prompts.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
-import { NAMES, PROVIDERS, accountFor, accountOf, cameFrom, factoryFor, getConfig, getTask, giveRefs, idOf, know, listTasks, load, newId, payerOf, permissionsOf, readLog, refOf, savedChanges, sidesOf } from './store.mjs'
+import { NAMES, PROVIDERS, accountFor, accountOf, cameFrom, factoryFor, getConfig, getTask, giveRefs, idOf, know, listTasks, load, newId, payerOf, permissionsOf, readLog, refOf, save, savedChanges, sidesOf } from './store.mjs'
 import { FILES, STOPPED, aboutChat, addedFrom, addedPicture, addedPictures, allPictures, firstLine, firstWords, helperChanges, itemsOf, outputOf, pageRows, pageStart, pictureAt, readBytes, rowsSince } from './transcript.mjs'
 
 const TREES = path.join(HOME, 'worktrees')
@@ -224,7 +224,8 @@ function withTasks(item, normal, handed) {
         return task.approve || Boolean(project && factoryFor(config, project).approvePlan)
       }
       const waits = task?.status === 'upcoming' ? { starts: true } : task?.steps.some((step) => step.kind === 'plan') && { plans: asks() }
-      return { kind: 'factory', at: item.at, text: title, ...(!start && { later: true }), ...(task && { taskId: task.id, ...waits }) }
+      // Also of a task that was removed for good: its line is no offer again.
+      return { kind: 'factory', at: item.at, text: title, ...(!start && { later: true }), ...(made[at] && { taskId: made[at].task, ...waits }), ...(made[at]?.again && { again: true }) }
     }),
   ]
 }
@@ -389,9 +390,9 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       const [, comments] = item.text.split(`${COMMENTS}\n`)
       return chat.task && comments ? { ...item, text: comments.replace(/^The person: /gm, '') } : item
     })
-    // An answer can name the same task twice. It is shown where it was named first.
+    // An answer can name the same task twice. It is shown where it was named first, and where it was asked for again.
     const tasks = new Set()
-    const once = shown.filter((item) => !item.taskId || item.kind !== 'factory' || (!tasks.has(item.taskId) && tasks.add(item.taskId)))
+    const once = shown.filter((item) => !item.taskId || item.kind !== 'factory' || (!tasks.has(item.taskId) && tasks.add(item.taskId)) || item.again)
     const at = copyOf ? once.findIndex((item) => Date.parse(item.at) >= copiedAt) : -1
     if (at > 0) once.splice(at, 0, { kind: 'note', text: `You carried on here, in a copy. The chat in ${copyOf} stays as it is.` })
     return once
@@ -756,22 +757,37 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
   }
 
   // Makes tasks from a chat. Each gets what was said there, so the person does not explain it again. `known` has the ones
-  // that this answer made already, by title.
+  // of this answer already, by title. Work that an open TODO of the chat names is not added twice.
   function makeTasks(id, wanted, { work, message, approve, known = new Map() }) {
     const { target, size, project, handed = [] } = must(id).inner
-    const fresh = wanted.filter(({ title }) => !known.has(title)).length
-    const said = saidIn(target && fresh ? pageRows(target, 0, size) : [])
+    const fresh = new Set(wanted.map(({ title }) => titleKey(title)).filter((key) => !known.has(key))).size
+    const rows = target && fresh ? pageRows(target, 0, size) : []
+    const said = saidIn(rows)
     const details = [fresh > 1 && `This is one of ${fresh} tasks from a chat. Do only what the title of this task names.`, message?.text, said.length && `The chat this came from:\n\n${said.join('\n\n').slice(-40_000)}`].filter(Boolean).join('\n\n')
     const paths = [...new Set([...(load('chats', {})[id]?.paths ?? []), ...(message?.paths ?? [])])]
     const permissions = choiceOf(id)
     // An artifact that the text links to goes along with each task.
     const artifacts = fresh ? listArtifacts().items.filter((item) => details.includes(item.url)).map(({ slug, title, url }) => ({ slug, title, url })) : []
+    const todos = fresh ? tasksNamed(todosOf(handed)).filter((task) => task.projectId === project.id && !task.from && !['done', 'dismissed'].includes(task.status)) : []
+    // A typed message gives only its first line as the title. One that says more than that always makes its own task.
+    const originalOf = (title) => (!message || (message.text.trim() === title && !message.paths.length)) && todos.find((task) => titleKey(task.title) === titleKey(title))
+    // What was said after it was last named, for one that still waits.
+    const since = (task) => {
+      const from = handed.findLast((one) => one.task === task.id)?.at ?? Date.parse(task.createdAt)
+      const words = saidIn(rows.filter((row) => Date.parse(row.at) > from)).join('\n\n').slice(-10_000)
+      return words && withFiles(`Asked for again in the chat. What was said since:\n\n${words}`, paths.filter((item) => !task.details.includes(item))).whole
+    }
     const made = []
     try {
       for (const { title, start } of wanted) {
-        // One that was named before is not made again. It is noted once more, so this line of the chat shows it too.
-        if (!known.has(title)) known.set(title, factory.add({ projectId: project.id, title, work, details: withFiles(details, paths).whole, artifacts, permissions, start }, { approve }).id)
-        made.push({ title, task: known.get(title), at: Date.now() })
+        const key = titleKey(title)
+        const original = !known.has(key) && originalOf(title)
+        if (original) {
+          factory.askedAgain(original.id, { more: since(original), start, approve })
+          known.set(key, original.id)
+        } else if (!known.has(key)) known.set(key, factory.add({ projectId: project.id, title, work, details: withFiles(details, paths).whole, artifacts, permissions, start }, { approve }).id)
+        // One that was named before in this answer is noted once more, so this line of the chat shows it too.
+        made.push({ title, task: known.get(key), at: Date.now(), ...(original && { again: true }) })
       }
     } finally {
       // Also the ones made before one could not be. What comes after them is chosen anew.
@@ -1228,7 +1244,23 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
       // `later`: only add it, as the answer asked.
       const asked = askedOf(id, body)
       const [made] = makeTasks(id, [{ title, start: body.later !== true }], { work: asked.work, message, approve: !asked.byHand && (!message || body.auto === true) })
-      return { id: made.task, projectId: project.id }
+      return { id: made.task, projectId: project.id, ...(made.again && { again: true }) }
+    },
+    /** Once: before this, a chat could add the same work twice. A later copy that nobody touched is dismissed. */
+    dropDoubles() {
+      if (load('doublesDropped', false)) return
+      for (const { handed = [] } of Object.values(load('chats', {}))) {
+        const first = new Set() // the project and title of the open ones so far
+        for (const task of tasksNamed(handed.map((one) => one.task))) {
+          if (['done', 'dismissed'].includes(task.status)) continue
+          const key = `${task.projectId} ${titleKey(task.title)}`
+          // The details of one that the AI named start like this. What the person typed does not.
+          const untouched = task.status === 'upcoming' && !task.startedAt && !task.runs.length && !task.comments?.length && /^(This is one of |The chat this came from:)/.test(task.details)
+          if (first.has(key) && untouched) factory.dismiss(task.id)
+          first.add(key)
+        }
+      }
+      save('doublesDropped', true) // so a copy that the person brings back stays
     },
     /** Lets go of every Claude that waits for a next message or in a free terminal, as after a sign-in or a change of settings. */
     endWaiting() {

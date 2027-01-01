@@ -1,5 +1,5 @@
 // The TODO of a task in a pop-up: its plan and its mini tasks, with what is done crossed off.
-import { useRef, useState } from 'react'
+import { useRef, useState, type RefObject } from 'react'
 import { ArrowUpRightIcon, ChevronRightIcon, FileTextIcon, WorkflowIcon, XIcon } from 'lucide-react'
 import { StateWord, Word } from '@/components/bits'
 import { BoxCount, BoxList, Mark, Progress } from '@/components/checklist'
@@ -27,7 +27,10 @@ function Count({ task }: { task: Task }) {
 }
 
 /** `task` stays while the pop-up closes, so it does not empty on the way. */
-export function TodoDialog({ task, open, onOpenChange }: { task?: Task; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function TodoDialog({ task, open, onOpenChange, back }: {
+  task?: Task; open: boolean; onOpenChange: (open: boolean) => void
+  /** Gets the focus when it closes, where what opened it is gone. */ back?: RefObject<HTMLElement | null>
+}) {
   const opener = useRef<HTMLElement | null>(null)
   return (
     <Dialog open={open && Boolean(task)} onOpenChange={onOpenChange}>
@@ -35,7 +38,7 @@ export function TodoDialog({ task, open, onOpenChange }: { task?: Task; open: bo
         showCloseButton={false} className="flex max-h-[88svh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
         // Radix gives the focus back only to a button of its own that opened it, and this one has none.
         onOpenAutoFocus={() => { opener.current = document.activeElement as HTMLElement }}
-        onCloseAutoFocus={(event) => { event.preventDefault(); opener.current?.focus() }}
+        onCloseAutoFocus={(event) => { event.preventDefault(); (opener.current?.isConnected ? opener.current : back?.current)?.focus() }}
       >
         {task && <Body key={task.id} task={task} close={() => onOpenChange(false)} />}
       </DialogContent>

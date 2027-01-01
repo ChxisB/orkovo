@@ -239,7 +239,7 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
     return first
   })
   // From a Normal chat to the Factory: what Claude said is work, or what was typed here in Factory mode.
-  const toFactory = (body: { text?: string; title?: string; later?: boolean }) => request<{ id: string }>('POST', `/chats/${chat.id}/factory`, { ...body, work: guessWork(body.text ?? body.title ?? '') })
+  const toFactory = (body: { text?: string; title?: string; later?: boolean }) => request<{ id: string; again?: boolean }>('POST', `/chats/${chat.id}/factory`, { ...body, work: guessWork(body.text ?? body.title ?? '') })
   const doIt = (title: string, later?: boolean) => press(async () => {
     await toFactory({ title, later })
     await again()
@@ -365,8 +365,7 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
             if (index && isTodo(items[index - 1])) return null
             const end = items.findIndex((other, at) => at > index && !isTodo(other))
             const made = items.slice(index, end < 0 ? undefined : end)
-            const waits = made.every((one) => one.kind === 'factory' && one.starts)
-            return <Button key={key} variant="link" size="sm" className="h-auto self-start p-0 text-left text-[13px] font-normal whitespace-normal text-muted-foreground underline hover:text-foreground" onClick={() => side.show('todos')}>{plural(made.length, 'TODO')} added{waits && `. Nothing is done until you start ${made.length === 1 ? 'it' : 'them'}.`}</Button>
+            return <Button key={key} variant="link" size="sm" className="h-auto self-start p-0 text-left text-[13px] font-normal whitespace-normal text-muted-foreground underline hover:text-foreground" onClick={() => side.show('todos')}>{todosLine(made)}</Button>
           })}
           {chat.text && <>{mine && <Who provider={chat.provider} />}<Said writing item={{ kind: 'claude', at: '', text: chat.text }} name={name} /></>}
           {chat.waiting.map((message, index) => <Mine key={index} {...message} under={message.lost || !chat.items.length ? '' : chat.state === 'open' ? 'On its way' : `${name} reads this ${nextRead}`} />)}
@@ -400,7 +399,8 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
         onSend={async (message) => {
           if (message.mode === 'test') return begin(message, { project: chat.projectId, send })
           if (message.mode !== 'factory') return post('send', { ...message, work: guessWork(message.text), question: chat.question?.id })
-          await toFactory(message)
+          // No line in the chat tells that a typed one was there already.
+          if ((await toFactory(message)).again) toast(`“${message.text.trim()}” is on the list already.`)
           await again()
           // The chat stays, and the new TODO shows beside it. A closed panel would hide that it was made.
           side.show('todos')
@@ -421,6 +421,17 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
 
 /** A line that a task was made of. It is a TODO beside the chat, so the chat only says that it was added. */
 const isTodo = (item: ChatItem) => item.kind === 'factory' && Boolean(item.taskId)
+
+/** What that line says: how many TODOs are new, and how many were there already. */
+function todosLine(made: ChatItem[]) {
+  const again = made.filter((one) => one.kind === 'factory' && one.again).length
+  const fresh = made.length - again
+  const added = !fresh
+    ? `${again === 1 ? 'That TODO was' : `Those ${again} TODOs were`} there already`
+    : `${plural(fresh, 'TODO')} added${again ? `, ${again} ${again === 1 ? 'was' : 'were'} there already` : ''}`
+  const waits = made.every((one) => one.kind === 'factory' && one.starts)
+  return `${added}${waits ? `. Nothing is done until you start ${made.length === 1 ? 'it' : 'them'}.` : again ? '.' : ''}`
+}
 
 const Item = memo(function Item({ item, provider, first, onFactory }: { item: ChatItem; provider?: Provider; /** The AI starts to speak here. */ first: boolean; onFactory: (title: string, later?: boolean) => void }) {
   const name = aiName(provider)

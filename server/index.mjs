@@ -819,6 +819,7 @@ server.on('listening', () => {
   startNextTime()
   watchAll()
   factory.recover()
+  chats.dropDoubles()
   checkAccounts().catch((error) => console.error(new Date().toISOString(), error.message))
 
   const due = () => {

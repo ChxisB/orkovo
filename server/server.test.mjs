@@ -3366,6 +3366,83 @@ test('one chat answer can make several tasks: FACTORY lines start them, TASK lin
   await calls[0].end()
 })
 
+// Adds to a saved chat what is said now, after all that was handed over before.
+async function saysNow(target, dir, ...events) {
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  append(target, ...events.map((event) => ({ cwd: dir, ...event, timestamp: now() })))
+}
+
+test('work that an open TODO of the chat names is not added twice', async () => {
+  const { engine, chats, calls, dir, look } = setupChats()
+  const { id } = chats.start({ project: 'p', text: 'add this as a task', mode: 'normal' })
+  const target = saveChat(dir, id, [me('add this as a task'), claude('TASK: An Assets page', 1)])
+  calls[0].onTurn('TASK: An Assets page')
+  const [task] = store.listTasks()
+  const saved = () => store.getTask(task.id)
+  const lines = () => look(id).items.filter((item) => item.kind === 'factory').map((item) => [item.text, item.taskId, item.again])
+  const say = async (text, answer) => {
+    chats.send(id, { text })
+    await saysNow(target, dir, me(text), claude(answer))
+    calls[0].onTurn(answer)
+  }
+  await say('add the assets page as a task', 'TASK: An Assets page')
+  assert.equal(store.listTasks().length, 1)
+  assert.deepEqual(lines(), [['An Assets page', task.id, undefined], ['An Assets page', task.id, true]])
+  assert.match(saved().details, /\n\nAsked for again in the chat\. What was said since:\n\nThe person: add the assets page as a task$/)
+  // Other capitals and a dot count as the same. FACTORY starts the one that waits, and its plan waits for an OK.
+  store.saveTask({ ...saved(), approve: undefined, details: `Typed\n\n${FILES}\n- /made-up/one.png` })
+  await say('start it, with icons', 'FACTORY: an assets page.')
+  assert.deepEqual([store.listTasks().length, saved().status, saved().approve], [1, 'active', true])
+  assert.match(saved().details, /^Typed\n\nAsked for again[^]*The person: start it, with icons\n\nFiles I added, read them:\n- \/made-up\/one\.png$/)
+  // A stopped one stays as it is.
+  engine.stop(task.id)
+  const { details } = saved()
+  await say('start the assets page', 'FACTORY: An Assets page')
+  assert.deepEqual([store.listTasks().length, saved().status, saved().details], [1, 'stopped', details])
+  // Asking again for work that is done or dismissed is new work.
+  store.saveTask({ ...saved(), status: 'done' })
+  await say('the assets page again', 'TASK: An Assets page')
+  assert.equal(store.listTasks().length, 2)
+  const second = store.listTasks().find((item) => item.id !== task.id)
+  engine.dismiss(second.id)
+  await say('and once more', 'TASK: An Assets page')
+  assert.equal(store.listTasks().length, 3)
+  // The line of a task that was removed for good is no offer.
+  engine.remove(task.id)
+  assert.equal(look(id).items.find((item) => item.kind === 'factory').taskId, task.id)
+  await calls[0].end()
+})
+
+test('a typed message is the same work only when it says no more than the title', async () => {
+  const { chats, calls, look } = setupChats()
+  const { id } = chats.start({ project: 'p', text: 'Hi', mode: 'normal' })
+  await calls[0].end()
+  const typed = chats.toFactory(id, { text: 'Add a sign-up page' })
+  assert.deepEqual(chats.toFactory(id, { text: 'add  a sign-up page.' }), { ...typed, again: true })
+  assert.deepEqual(chats.toFactory(id, { title: 'Add a sign-up page' }), { ...typed, again: true })
+  const longer = chats.toFactory(id, { text: 'Add a sign-up page\nwith Google' })
+  assert.notEqual(longer.id, typed.id)
+  assert.equal(longer.again, undefined)
+  assert.equal(store.listTasks().length, 2)
+  assert.deepEqual(look(id).todos, [typed.id, longer.id])
+})
+
+test('old copies that nobody touched are dismissed, once', () => {
+  const { engine, chats } = setupChats()
+  const add = (title, details = 'The chat this came from:\n\nThe person: x') => engine.add({ projectId: 'p', title, details }).id
+  const ids = [add('Search'), add('search.'), add('Search', 'Only the names'), add('SEARCH'), add('Filter')]
+  const [, copy, , commented] = ids
+  store.know(randomUUID(), { handed: ids.map((task) => ({ title: 'x', task, at: 1 })) })
+  store.saveTask({ ...store.getTask(commented), comments: [{ id: 'c', text: 'Mind the names', at: now() }] })
+  store.save('doublesDropped', false)
+  const statuses = () => ids.map((task) => store.getTask(task).status)
+  chats.dropDoubles()
+  assert.deepEqual(statuses(), ['upcoming', 'dismissed', 'upcoming', 'upcoming', 'upcoming'])
+  engine.restore(copy)
+  chats.dropDoubles()
+  assert.equal(store.getTask(copy).status, 'upcoming', 'one that was brought back stays')
+})
+
 test('a task asked for in the chat of a step of a TODO is a TODO of the main chat, and stays one when that TODO is removed', async () => {
   const { engine, chats, calls, dir, look } = setupChats()
   const { id } = chats.start({ project: 'p', text: 'add search as a task', mode: 'normal' })
@@ -6455,7 +6532,10 @@ test('a chat starts with no panel open, its top bar counts the TODOs and changed
   const { createServer } = await import('../web/node_modules/vite/dist/node/index.js')
   // The lines of the talk are left out: their code view cannot be drawn without a browser.
   const noLines = { name: 'no-lines', enforce: 'pre', load: (id) => (id.endsWith('/components/lines.tsx') ? 'export const Said = () => null' : undefined) }
-  const vite = await createServer({ root: path.join(import.meta.dirname, '../web'), appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] }, plugins: [noLines] })
+  // A static page runs no effects, so what the page would read is there from the start.
+  const reads = { name: 'reads', enforce: 'pre', transform: (code, id) => (id.endsWith('/lib/api.ts') ? code.replace('useState<T>()', 'useState<T>(globalThis.orkovoReads?.[path])') : undefined) }
+  t.after(() => delete globalThis.orkovoReads)
+  const vite = await createServer({ root: path.join(import.meta.dirname, '../web'), appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] }, plugins: [noLines, reads] })
   t.after(() => vite.close())
   const load = (file) => vite.ssrLoadModule(`/src/${file}.tsx`)
   const { StoreContext } = await vite.ssrLoadModule('/src/lib/api.ts')
@@ -6484,6 +6564,28 @@ test('a chat starts with no panel open, its top bar counts the TODOs and changed
   // The chat of a TODO's step leads back to the chat that the TODO was made from.
   state.tasks.push({ ...task('d', 'done'), chat: 'main' })
   assert.match(open({ task: { id: 'd' } }).match(/<header[^]*?<\/header>/)[0], /href="#\/chats\/main"[^]*Back to chat[^]*<h1/)
+
+  // TODOs that were made one after the other are one line: how many are new, and how many were there already.
+  const line = (...made) => open({ items: made.map((more) => ({ kind: 'factory', at, text: 'x', taskId: 'b', ...more })) }).match(/<button[^>]*>([^<]*(?:added|there already)[^<]*)<\/button>/)[1]
+  assert.equal(line({}), '1 TODO added')
+  assert.equal(line({ starts: true }, { starts: true }), '2 TODOs added. Nothing is done until you start them.')
+  assert.equal(line({ again: true }), 'That TODO was there already.')
+  assert.equal(line({ again: true }, { again: true }), 'Those 2 TODOs were there already.')
+  assert.equal(line({}, { again: true }), '1 TODO added, 1 was there already.')
+  assert.equal(line({ starts: true, again: true }), 'That TODO was there already. Nothing is done until you start it.')
+
+  // The panel of a chat removes TODOs: 'a' is done, 'b' is open and 'c' was dismissed. Its numbers are not read here.
+  const { ChatSide } = await load('components/chat-side')
+  const numbers = { todos: ['a', 'b', 'c'], provider: 'claude', added: 0, removed: 0, cost: 0, read: 0, written: 0, context: 0 }
+  globalThis.orkovoReads = { '/chats/chat/side': numbers, '/tasks/a/side': numbers }
+  const beside = (at) => renderToStaticMarkup(createElement(StoreContext.Provider, { value: { state, send() {}, view: 'work', space: 'work' } }, createElement(ChatSide, { at, stamp: '' })))
+  const buttons = (html) => [...html.matchAll(/aria-label="((?:Remove|Bring back): [^"]*)"/g)].map((found) => found[1])
+  const [listed, aside] = beside('/chats/chat/side').split('<details')
+  assert.deepEqual(buttons(listed), ['Remove: a', 'Remove: b'])
+  assert.match(aside, /^(?![^>]*\bopen\b)[^]*>No longer needed \(1\)<\/summary>/)
+  assert.deepEqual(buttons(aside.split('</details>')[0]), ['Bring back: c', 'Remove: c'])
+  // The sidebar of a task stays as it was: a task has its own menu.
+  assert.doesNotMatch(beside('/tasks/a/side'), /<details|Remove|Bring back/)
 
   const panel =(big) => renderToStaticMarkup(createElement(Beside, { side: { id: 'flow', big, show() {}, flip() {}, grow() {}, close() {} }, top: null, panels: [{ id: 'flow', name: 'Flow', width: 520, view: 'the map' }] }, 'the talk'))
   assert.match(panel(false), /<aside aria-label="Flow"[^]*aria-label="Enlarge"[^]*aria-label="Close the panel"[^]*the map[^]*<section aria-label="Chat" class="(?![^"]*\bhidden\b)[^"]*">the talk/)
