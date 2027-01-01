@@ -1,8 +1,10 @@
 // The panel beside a chat or a task: its TODOs, what the work used, and the MCP servers it has.
-import { useState, type ReactNode } from 'react'
-import { CircleAlertIcon, CircleCheckIcon, CircleIcon, CircleXIcon, LoaderCircleIcon, WorkflowIcon } from 'lucide-react'
-import { Word } from '@/components/bits'
+import { useRef, useState, type ReactNode, type RefObject } from 'react'
+import { CircleAlertIcon, CircleCheckIcon, CircleIcon, CircleXIcon, LoaderCircleIcon, WorkflowIcon, XIcon } from 'lucide-react'
+import { Quiet, Word } from '@/components/bits'
+import { Confirm } from '@/components/confirm'
 import { FlowDialog } from '@/components/flow-dialog'
+import { useDismiss } from '@/components/task-extras'
 import { TodoDialog } from '@/components/todo'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
@@ -27,6 +29,7 @@ export function ChatSide({ at, stamp }: { at: string; stamp: string }) {
   if (data && data.todos.join() !== ids.join()) setIds(data.todos)
   const [todo, setTodo] = useState({ id: '', open: false })
   const [flow, setFlow] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
   const account = data && Object.entries(state.spaces).find(([id, space]) => (space.ai[data.provider].own ? id : '') === data.account)?.[1].ai[data.provider]
   // The limits are those of whoever is signed in to the account that this chat used.
   const limits = (account && (account.signedIn || account.checking) && account.limits) || []
@@ -42,14 +45,24 @@ export function ChatSide({ at, stamp }: { at: string; stamp: string }) {
   const todos = data.todos.flatMap((id) => { const task = state.tasks.find((item) => item.id === id); return task ? [withSteps(state, task)] : [] })
   // A chat does not count a dismissed one, as in its top bar.
   const counted = ofTask ? todos : todos.filter((task) => task.status !== 'dismissed')
+  const aside = ofTask ? [] : todos.filter((task) => task.status === 'dismissed')
+  // A task has its own menu, so only a chat removes from here. The heading takes the focus when a line goes.
+  const back = ofTask ? undefined : heading
+  const lines = (list: Task[]) => <ul>{list.map((task) => <TodoLine key={task.id} task={task} back={back} onOpen={() => setTodo({ id: task.id, open: true })} />)}</ul>
   // Today's use is told in parts of the week, so it goes with that limit.
   const week = limits.find((limit) => limit.name === 'This week') ?? limits[0]
 
   return (
     <div className="flex flex-col divide-y pb-6 text-[13px]">
       <section aria-label="TODOs" className={SECTION}>
-        <Head action={counted.length > 0 && <span className="text-xs text-muted-foreground tabular-nums">{counted.filter((task) => task.status === 'done').length} of {counted.length}<span className="sr-only"> done</span></span>}>TODOs</Head>
-        {!todos.length ? <p className="text-muted-foreground">Ask for work in the chat to get a TODO.</p> : <ul>{todos.map((task) => <TodoLine key={task.id} task={task} onOpen={() => setTodo({ id: task.id, open: true })} />)}</ul>}
+        <Head focus={back} action={counted.length > 0 && <span className="text-xs text-muted-foreground tabular-nums">{counted.filter((task) => task.status === 'done').length} of {counted.length}<span className="sr-only"> done</span></span>}>TODOs</Head>
+        {counted.length ? lines(counted) : <p className="text-muted-foreground">Ask for work in the chat to get a TODO.</p>}
+        {aside.length > 0 && (
+          <details className="mt-1.5">
+            <summary className="cursor-pointer rounded-md py-1 text-xs text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50">No longer needed ({aside.length})</summary>
+            {lines(aside)}
+          </details>
+        )}
       </section>
 
       <section aria-label="Context" className={SECTION}>
@@ -77,21 +90,28 @@ export function ChatSide({ at, stamp }: { at: string; stamp: string }) {
         </section>
       )}
 
-      <TodoDialog task={todos.find((task) => task.id === todo.id)} open={todo.open} onOpenChange={(open) => setTodo((now) => ({ ...now, open }))} />
+      <TodoDialog task={todos.find((task) => task.id === todo.id)} back={back} open={todo.open} onOpenChange={(open) => setTodo((now) => ({ ...now, open }))} />
       {ofTask && <FlowDialog open={flow} onOpenChange={setFlow} tasks={todos} />}
     </div>
   )
 }
 
-const Head = ({ children, action }: { children: ReactNode; action?: ReactNode }) => <div className="mb-1.5 flex min-h-7 items-center justify-between gap-3"><h2 className="text-xs font-medium text-muted-foreground">{children}</h2>{action}</div>
+/** With `focus`, its name can be given the focus. */
+const Head = ({ children, action, focus }: { children: ReactNode; action?: ReactNode; focus?: RefObject<HTMLHeadingElement | null> }) => <div className="mb-1.5 flex min-h-7 items-center justify-between gap-3"><h2 ref={focus} tabIndex={focus ? -1 : undefined} className="rounded-sm text-xs font-medium text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50">{children}</h2>{action}</div>
 
-/** One TODO: how it is doing, its name and how many of its mini tasks are done. Press to see its plan. */
-function TodoLine({ task, onOpen }: { task: Task; onOpen: () => void }) {
+/** One TODO: how it is doing, its name and how many of its mini tasks are done. Press to see its plan. With `back`, it can be removed, and `back` takes the focus as the line goes. */
+function TodoLine({ task, back, onOpen }: { task: Task; back?: RefObject<HTMLElement | null>; onOpen: () => void }) {
   const { send } = useStore()
+  const dismiss = useDismiss()
+  const dismissed = task.status === 'dismissed'
   const { label, tone } = statusNow(task)
   const doing = statusOf(task) === 'working' && busyRuns(task)[0]?.activity
   const list = task.checklist ?? []
   const done = task.status === 'done'
+  // A finished or dismissed one has nothing left to put aside, so it is deleted, after asking.
+  const forGood = done || dismissed
+  const remove = <Button variant="ghost" size="icon-sm" className="mt-1 text-muted-foreground" title="Remove" aria-label={`Remove: ${task.title}`} onClick={forGood ? undefined : () => { back?.current?.focus(); dismiss(task) }}><XIcon /></Button>
+  const erase = async () => { if (await send('DELETE', `/tasks/${task.id}`)) back?.current?.focus() }
   const Icon = done ? CircleCheckIcon : tone === 'blue' ? LoaderCircleIcon : tone === 'amber' ? CircleAlertIcon : tone === 'red' ? CircleXIcon : CircleIcon
   return (
     <li className="flex items-start gap-2">
@@ -100,6 +120,8 @@ function TodoLine({ task, onOpen }: { task: Task; onOpen: () => void }) {
         <span className="min-w-0 flex-1">
           <span className={cn('line-clamp-2 wrap-anywhere', done && 'text-muted-foreground line-through', tone === 'blue' && 'font-medium')}>{task.title}</span>
           <span className="block text-xs text-muted-foreground tabular-nums">
+            {/* Only words: the whole line is one button. */}
+            {task.ref && `${task.ref} · `}
             {tone === 'plain' || done ? label : <span className={cn('font-medium', tone === 'blue' ? 'text-tone-blue-fg' : tone === 'amber' ? 'text-tone-amber-fg' : tone === 'red' ? 'text-tone-red-fg' : 'text-tone-green-fg')}>{label}</span>}
             {!done && list.length > 0 && <> · {list.filter((item) => item.state === 'done').length} of {list.length}<span className="sr-only"> done</span></>}
           </span>
@@ -107,6 +129,8 @@ function TodoLine({ task, onOpen }: { task: Task; onOpen: () => void }) {
         </span>
       </button>
       {task.status === 'upcoming' && <Button variant="outline" size="sm" className="mt-1.5 h-7 border-control px-2.5 text-[13px]" aria-label={`Start: ${task.title}`} onClick={() => send('POST', `/tasks/${task.id}/start`, {})}>Start</Button>}
+      {back && dismissed && <Quiet size="xs" className="mt-2" aria-label={`Bring back: ${task.title}`} onClick={() => { back.current?.focus(); send('POST', `/tasks/${task.id}/restore`, {}) }}>Bring back</Quiet>}
+      {back && (forGood ? <Confirm title="Remove this task?" text="Its plan, history and answers go away for good. Changes in your code stay." yes="Remove" onYes={erase}>{remove}</Confirm> : remove)}
     </li>
   )
 }

@@ -13,6 +13,7 @@ import { ChatLive } from '@/components/live-view'
 import { begin, MessageBox, PermissionSelect, Unsent } from '@/components/message-box'
 import { Back } from '@/components/page'
 import { Questions, useTaskQuestion, useTomorrow, type Asked } from '@/components/question'
+import { Ref } from '@/components/ref'
 import { Beside, Foot, keepPlace, Log, Mine, NowLine, useEnd, usePanel, Who } from '@/components/story'
 import { Button } from '@/components/ui/button'
 import { SidebarTrigger } from '@/components/ui/sidebar'
@@ -21,6 +22,7 @@ import { useViewer } from '@/components/viewer'
 import { usePermissionPick } from '@/hooks/use-permission-pick'
 import { aiFor, go, keepSame, request, useStore, withSteps, type Chat, type ChatItem, type ChatPicture, type ChatState, type OpenChat, type Provider, type Task } from '@/lib/api'
 import { aiName, clock, daysAgo, guessWork, isSnoozed, plural, questionsOf, SPACE, todosNow, wordOf, type Tone } from '@/lib/format'
+import { isGiven } from '@/lib/refs'
 import { cn } from '@/lib/utils'
 
 // The terminal is large, so a chat that never shows one does not load it.
@@ -84,6 +86,12 @@ export function useChats(id: string, project = '') {
     document.addEventListener('visibilitychange', seen)
     return () => ((on = false), clearTimeout(timer), removeEventListener('orkovo-chats', news), document.removeEventListener('visibilitychange', seen))
   }, [id, project])
+  // A chat is numbered when it is first listed, which no news of the state tells. A link to it would stay plain text.
+  const { state, refresh } = useStore()
+  const behind = page?.chats.some((item) => item.ref?.startsWith('C-') && !isGiven(item.ref, state.refs))
+  useEffect(() => {
+    if (behind) refresh()
+  }, [behind, refresh])
   // Just after a switch, what was read last is still of the project before.
   return { chats: page?.project === project ? page.chats : undefined, chat: page?.id === id ? page.chat : undefined, again }
 }
@@ -95,25 +103,33 @@ export function timeOf({ state, at }: Pick<Chat, 'state' | 'at'>) {
   return days < 2 ? clock(at) : new Date(at).toLocaleDateString('en-GB', days < 7 ? { weekday: 'short' } : { day: 'numeric', month: 'short' })
 }
 
+/** How many TODOs of a chat are done. Nothing for a chat without any. */
+export function TodoCount({ chat, icon }: { chat: Chat; icon?: boolean }) {
+  const todos = useStore().state.tasks.filter((task) => task.chat === chat.id && task.status !== 'dismissed')
+  if (!todos.length) return null
+  const done = todos.filter((task) => task.status === 'done').length
+  return (
+    <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground tabular-nums" title={`${done} of ${todos.length} TODOs done`}>
+      {icon && <ListChecksIcon aria-hidden className="size-3.5" />}
+      {done}/{todos.length}<span className="sr-only"> TODOs done</span>
+    </span>
+  )
+}
+
 /** One chat in a list. */
 export function ChatRow({ chat, todo }: { chat: Chat; /** A TODO of it that the line speaks for. */ todo?: Task }) {
   const word = todo && wordOf(todo)
-  const todos = useStore().state.tasks.filter((task) => task.chat === chat.id && task.status !== 'dismissed')
-  const done = todos.filter((task) => task.status === 'done').length
   return (
     <LineRow>
       <a href={`#/chats/${chat.id}`} title={chat.title} className='min-w-0 truncate font-medium outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-3 focus-visible:after:ring-ring/50'>{chat.title}</a>
       <span className="mr-auto min-w-24 shrink-0 truncate text-[13px] text-muted-foreground">{chat.project}{chat.provider && `, ${aiName(chat.provider)}`}</span>
       <span className="flex shrink-0 items-center gap-3">
+        {/* Above the link of the row, which covers all of it. */}
+        <Ref value={chat.ref} className="relative z-10" />
         {/* A folder on both sides: whose plan it last worked with. */}
         {chat.side && !chat.foreign && <span className="shrink-0 text-xs text-muted-foreground"><span className="sr-only">Plan: </span>{SPACE[chat.side].name}</span>}
         <Unsent id={chat.id} />
-        {todos.length > 0 && (
-          <span className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums" title={`${done} of ${todos.length} TODOs done`}>
-            <ListChecksIcon aria-hidden className="size-3.5" />
-            {done}/{todos.length}<span className="sr-only"> TODOs done</span>
-          </span>
-        )}
+        <TodoCount chat={chat} icon />
         {chat.state === 'ask' ? <Word tone="amber">Answer</Word> : word ? <Word tone={word.tone} live={word.live}>{word.label}</Word> : chat.state === 'work' ? <Word tone="blue" live>Working</Word> : <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{timeOf(chat)}</span>}
       </span>
     </LineRow>
@@ -223,7 +239,7 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
     return first
   })
   // From a Normal chat to the Factory: what Claude said is work, or what was typed here in Factory mode.
-  const toFactory = (body: { text?: string; title?: string; later?: boolean }) => request<{ id: string }>('POST', `/chats/${chat.id}/factory`, { ...body, work: guessWork(body.text ?? body.title ?? '') })
+  const toFactory = (body: { text?: string; title?: string; later?: boolean }) => request<{ id: string; again?: boolean }>('POST', `/chats/${chat.id}/factory`, { ...body, work: guessWork(body.text ?? body.title ?? '') })
   const doIt = (title: string, later?: boolean) => press(async () => {
     await toFactory({ title, later })
     await again()
@@ -308,6 +324,8 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
         <div className="mr-auto min-w-0">
           <h1 title={chat.title} className="truncate text-sm font-semibold">{chat.title}</h1>
           <p className="flex items-center gap-2 overflow-hidden text-xs whitespace-nowrap text-muted-foreground">
+            {/* First, so that a narrow window does not cut it off. */}
+            <Ref value={chat.ref} className="-mx-1" />
             <a href={`#/projects/${chat.projectId}`} className="truncate rounded outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset">{chat.project}</a>
             <Word tone={tone} live={tone === 'blue'}>{status}</Word>
             {away && <span className="truncate">{chat.state === 'done' || chat.state === 'stop' ? 'Was' : live ? 'Also' : ''} {live || chat.state === 'done' || chat.state === 'stop' ? 'open' : 'Open'} in {where}</span>}
@@ -347,8 +365,7 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
             if (index && isTodo(items[index - 1])) return null
             const end = items.findIndex((other, at) => at > index && !isTodo(other))
             const made = items.slice(index, end < 0 ? undefined : end)
-            const waits = made.every((one) => one.kind === 'factory' && one.starts)
-            return <Button key={key} variant="link" size="sm" className="h-auto self-start p-0 text-left text-[13px] font-normal whitespace-normal text-muted-foreground underline hover:text-foreground" onClick={() => side.show('todos')}>{plural(made.length, 'TODO')} added{waits && `. Nothing is done until you start ${made.length === 1 ? 'it' : 'them'}.`}</Button>
+            return <Button key={key} variant="link" size="sm" className="h-auto self-start p-0 text-left text-[13px] font-normal whitespace-normal text-muted-foreground underline hover:text-foreground" onClick={() => side.show('todos')}>{todosLine(made)}</Button>
           })}
           {chat.text && <>{mine && <Who provider={chat.provider} />}<Said writing item={{ kind: 'claude', at: '', text: chat.text }} name={name} /></>}
           {chat.waiting.map((message, index) => <Mine key={index} {...message} under={message.lost || !chat.items.length ? '' : chat.state === 'open' ? 'On its way' : `${name} reads this ${nextRead}`} />)}
@@ -382,7 +399,8 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
         onSend={async (message) => {
           if (message.mode === 'test') return begin(message, { project: chat.projectId, send })
           if (message.mode !== 'factory') return post('send', { ...message, work: guessWork(message.text), question: chat.question?.id })
-          await toFactory(message)
+          // No line in the chat tells that a typed one was there already.
+          if ((await toFactory(message)).again) toast(`“${message.text.trim()}” is on the list already.`)
           await again()
           // The chat stays, and the new TODO shows beside it. A closed panel would hide that it was made.
           side.show('todos')
@@ -403,6 +421,17 @@ export function Conversation({ chat, again, at = '/chats', notice }: { chat: Ope
 
 /** A line that a task was made of. It is a TODO beside the chat, so the chat only says that it was added. */
 const isTodo = (item: ChatItem) => item.kind === 'factory' && Boolean(item.taskId)
+
+/** What that line says: how many TODOs are new, and how many were there already. */
+function todosLine(made: ChatItem[]) {
+  const again = made.filter((one) => one.kind === 'factory' && one.again).length
+  const fresh = made.length - again
+  const added = !fresh
+    ? `${again === 1 ? 'That TODO was' : `Those ${again} TODOs were`} there already`
+    : `${plural(fresh, 'TODO')} added${again ? `, ${again} ${again === 1 ? 'was' : 'were'} there already` : ''}`
+  const waits = made.every((one) => one.kind === 'factory' && one.starts)
+  return `${added}${waits ? `. Nothing is done until you start ${made.length === 1 ? 'it' : 'them'}.` : again ? '.' : ''}`
+}
 
 const Item = memo(function Item({ item, provider, first, onFactory }: { item: ChatItem; provider?: Provider; /** The AI starts to speak here. */ first: boolean; onFactory: (title: string, later?: boolean) => void }) {
   const name = aiName(provider)

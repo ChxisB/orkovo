@@ -407,11 +407,11 @@ project, clone it in a terminal and add the folder.
 ### A project in the menu
 
 Press a project in the menu on the left, and its chats open below it: the ones
-that need you or are being worked on first, then the newest. Tasks that no chat
-made have a line too. Each line says **Answer**, **Working** or since when. The
-menu shows six, and **Show all** shows the rest. What is up next or no longer
-needed is on the list of all chats. The arrow beside a project opens and closes
-its chats.
+that need you or are being worked on first, then the newest. Each line says
+**Answer**, **Working** or since when, and how many of the chat's
+[TODOs](#the-top-bar-and-the-sidebar) are done, such as 2/5. The menu shows six,
+and **Show all** shows the rest. Tasks that no chat made are on the list of all
+chats. The arrow beside a project opens and closes its chats.
 
 From another project or page, pressing a name brings you back to the chat or
 task you left there. In the project already, or with nothing left there, it opens
@@ -429,15 +429,17 @@ At the top of the page are **Overview**, **Artifacts**, **Context** and
 
 ## Tasks
 
-Tasks are in the same lists as your chats: **Chats** in the menu, the list of
-one project, and under an open project in the menu. On the lists, a task has one
-line with how it is doing and how many of its sub-tasks are done, such as 2/5.
+Tasks are in the same lists as your chats: **Chats** in the menu and the list of
+one project. There, a task has one line with how it is doing and how many of its
+sub-tasks are done, such as 2/5.
 
 A task that was made from a chat is different: it is a TODO in that chat, under
-[TODOs](#the-top-bar-and-the-sidebar), and has no line of its own. The chat's line says how
-many of its TODOs are done, such as 2/5, and when one needs you or is being worked
-on, and moves to that group. A search on
-**Chats** still finds the task. If the chat is gone, the task gets its own line.
+[TODOs](#the-top-bar-and-the-sidebar), and has no line of its own. A task that a
+TODO added, or one you asked for in the chat of its step, is a TODO of the same
+chat, also after that TODO is removed. The chat's line says how many of its TODOs
+are done, such as 2/5, and when one needs you or is being worked on, and moves to
+that group. A search on **Chats** still finds the task. If the chat is gone, the
+task gets its own line on those lists.
 
 | Group | What is in it |
 | --- | --- |
@@ -451,6 +453,10 @@ on, and moves to that group. A search on
 tasks. The search on **Chats** finds tasks by their name, project, plan or Jira
 key. To find any task, chat or project from anywhere, press ⌘K on a Mac, or
 Ctrl K.
+
+Each task has a short reference such as `T-42`, and each chat one such as
+`C-17`. Press it to copy it; search finds it, and typed in a chat or a comment it
+is a link to that task or chat.
 
 Small faces on the line of a task show who is on it: the [agents](#agents) working
 on it now, or else the ones that did. Where there is no agent, it is the letter of
@@ -554,7 +560,7 @@ The **TODOs** panel of a chat and the sidebar of a task have these parts:
 
 | Part | What you see |
 | --- | --- |
-| **TODOs** | The tasks of this chat, each with its stage, such as Planning or Testing, what the AI does now, and how many of its sub-tasks are done |
+| **TODOs** | The tasks of this chat, each with its stage, such as Planning or Testing, what the AI does now, and how many of its sub-tasks are done. In a chat, each has a button to [remove it](#removing-a-todo) |
 | **Context** | The lines added and removed, the cost, how many tokens the chat holds now and how much of each limit of your plan is used. Point at a line for more: the tokens read and written, how much was this chat, and today's use |
 | **MCP in use** | Only when there are some: the MCP servers that the chat used, and those you set up yourself, each with whether it is connected |
 
@@ -575,10 +581,23 @@ The **TODOs** panel of a chat and the sidebar of a task have these parts:
 - **Connectors of claude.ai and servers of plugins** show once the chat uses
   them.
 
-In a chat, the TODOs are the tasks that were made from it, and the numbers count
+In a chat, the TODOs are the tasks that were made from it, and the ones those
+added or that you asked for in the chat of one of their steps. The numbers count
 their work too. What a TODO asks pops up in the chat. On a task, they are the task
 itself and the tasks it added. The chat of one step of a task also lists that
 task, and counts only its own work.
+
+#### Removing a TODO
+
+In the **TODOs** panel of a chat, press **×** on a TODO.
+
+- **One that is not finished** stops and is put aside, as a dismissed task.
+  Nothing of it is lost, and **Undo** shows for a moment.
+- **One that is done** is removed for good, after Orkovo asks. Its plan, history
+  and answers go away. Changes in your code stay.
+
+The ones that were put aside are under **No longer needed**, below the list.
+**Bring back** returns one to the list, and **×** there removes it for good.
 
 The word at the top of a chat is of its most urgent open TODO, such as
 **Needs your answer**, **Checking** or **Up next**. While the AI works or asks
@@ -600,6 +619,10 @@ adds one task or several. They wait until you start them, and each one gets what
 was said, so you do not explain it again. Tasks added from a task join its plan.
 If that plan runs by itself, they start when their turn comes.
 
+A chat does not add the same TODO twice. The same means the same title, in the
+same project, as one of its TODOs that is not done or dismissed; capitals, extra
+spaces and a dot at the end do not count.
+
 ### Sub-tasks and TODO files
 
 When the plan splits a task into pieces, the step line at the top of the task
@@ -619,6 +642,17 @@ file of its own. In the pop-up, **Open the file** opens the plan, and **Open its
 file** under a sub-task opens that one. Change the file of a sub-task before it is
 built, and the AI builds what you wrote. The files are not in your project, so Git
 does not see them.
+
+The plan also gives each sub-task a few checkboxes: things that must be true when
+it is finished. They are under `## Checklist` in the file of the sub-task. Add,
+change, remove or tick them there before the building starts. Only the boxes in
+that part count.
+
+The AI ticks each box as it gets there, and the ticks show in the file too. A
+sub-task is not done while a box is open, also when the AI says it is. Orkovo then
+sends the AI back to it, as often as the step allows, and after that asks you.
+**Fix these** lets the AI go on with the same boxes. **Carry on anyway** finishes
+the sub-task with boxes open. A sub-task without boxes works as it did before.
 
 ### Plans
 

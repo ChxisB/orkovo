@@ -5,12 +5,13 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { go, request, useStore, type Chat } from '@/lib/api'
 import { ago, wordOf, type Tone } from '@/lib/format'
 import { drafts } from '@/lib/kept'
+import { isGiven } from '@/lib/refs'
 import { cn } from '@/lib/utils'
 
 const OPEN = 'orkovo-find'
 export const openFind = () => dispatchEvent(new Event(OPEN))
 
-type Found = { group: string; name: string; also?: string; word: string; tone?: Tone; live?: boolean; to: string; act?: () => void }
+type Found = { group: string; name: string; /** Its reference, such as T-42. */ ref?: string; also?: string; word: string; tone?: Tone; live?: boolean; to: string; act?: () => void }
 const PLACES: [string, string, string][] = [
   ['Dashboard', 'stats numbers overview chart projects', '/dashboard'], ['AI accounts', 'settings sign in claude openai google default plan claude.ai obsidian', '/settings'], ['Agents', 'skills faces', '/agents'], ['Factory settings', 'steps model effort permissions worktrees subagents agents', '/settings/factory'], ['Coding standards', 'rules marketing seo', '/settings/standards'], ['Design systems', 'colours fonts', '/settings/design'],
   ['This computer', 'settings vs code start login storage', '/settings/computer'], ['Schedules', 'reminder repeat', '/schedules'], ['Add a project', 'folder', '/add'], ['Clean up storage', 'disk space', '/clean-up'],
@@ -51,12 +52,18 @@ function Finder({ close }: { close: () => void }) {
 
   const ids = new Set(projects.map((project) => project.id))
   const words = text.toLowerCase().split(/\s+/).filter(Boolean)
-  const fits = ({ name, also = '' }: Found) => words.every((word) => `${name} ${also}`.toLowerCase().includes(word))
+  const fits = ({ name, also = '', ref = '' }: Found) => words.every((word) => `${name} ${also} ${ref}`.toLowerCase().includes(word))
   const most = words.length ? 8 : 5
-  const pick = (list: Found[], count = most) => list.filter(fits).slice(0, count)
+  // The one whose reference was typed comes first: T-4 is also in T-42.
+  const typed = text.trim().toUpperCase()
+  const pick = (list: Found[], count = most) => list.filter(fits).sort((a, b) => Number(b.ref === typed) - Number(a.ref === typed)).slice(0, count)
+  const ofTasks = pick([...tasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map((task) => { const { label, tone, live } = wordOf(task); return { group: 'Tasks', name: task.title, ref: task.ref, also: `${projectName(task.projectId)} ${task.group} ${task.jira?.key ?? ''}`, word: label, tone, live, to: `/tasks/${task.id}` } }))
+  const ofChats = pick(chats.filter((chat) => ids.has(chat.projectId) && !chat.task).map((chat) => ({ group: 'Chats', name: chat.title, ref: chat.ref, also: chat.project, word: ago(chat.at), to: `/chats/${chat.id}` })))
+  const work = ofChats[0]?.ref === typed ? [...ofChats, ...ofTasks] : [...ofTasks, ...ofChats]
   const found: Found[] = [
-    ...pick([...tasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map((task) => { const { label, tone, live } = wordOf(task); return { group: 'Tasks', name: task.title, also: `${projectName(task.projectId)} ${task.group} ${task.jira?.key ?? ''}`, word: label, tone, live, to: `/tasks/${task.id}` } })),
-    ...pick(chats.filter((chat) => ids.has(chat.projectId) && !chat.task).map((chat) => ({ group: 'Chats', name: chat.title, also: chat.project, word: ago(chat.at), to: `/chats/${chat.id}` }))),
+    // Such as an old finished task, or one of the other side: its address finds it.
+    ...(isGiven(typed, state.refs) && !work.some((item) => item.ref === typed) ? [{ group: 'Reference', name: `Open ${typed}`, word: '', to: `/ref/${typed}` }] : []),
+    ...work,
     ...pick(projects.map((project) => ({ group: 'Projects', name: project.name, also: project.tags.join(' '), word: '', to: `/projects/${project.id}` }))),
     ...(words.length ? pick(PLACES.filter(([, , to]) => to !== '/clean-up' || state.trashName).map(([name, also, to]) => ({ group: 'Go to', name, also, word: '', to }))) : []),
     ...(words.length && projects.length ? [{ group: 'New', name: `Start a chat: “${text.trim()}”`, word: '', to: '/', act: () => drafts.set(`home ${view}`, text.trim()) }] : []),
@@ -94,7 +101,7 @@ function Finder({ close }: { close: () => void }) {
               const index = found.indexOf(item)
               return (
                 <div key={index} id={`found-${index}`} role="option" aria-selected={index === now} ref={(row) => { if (index === now) row?.scrollIntoView({ block: 'nearest' }) }} onMouseMove={() => index !== now && setAt(index)} onClick={() => choose(item)} className={cn('flex min-h-[38px] cursor-default items-center gap-3 rounded-[10px] px-2.5 text-sm', index === now && 'bg-muted')}>
-                  <span className="min-w-0 flex-1 truncate">{item.name}</span>{item.word && <Word tone={item.tone} live={item.live} className={item.tone ? '' : 'font-normal'}>{item.word}</Word>}
+                  <span className="min-w-0 flex-1 truncate">{item.name}</span>{item.ref && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{item.ref}</span>}{item.word && <Word tone={item.tone} live={item.live} className={item.tone ? '' : 'font-normal'}>{item.word}</Word>}
                 </div>
               )
             })}

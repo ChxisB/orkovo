@@ -211,7 +211,7 @@ const folder = (repo) => {
 }
 
 // A pretend Claude: every call waits until the test gives it an answer.
-function setup(factory = {}, { repo = false, more = [], plans } = {}) {
+function setup(factory = {}, { repo = false, more = [], plans, aboutRefs } = {}) {
   for (const task of store.listTasks()) store.removeTask(task.id)
   const { steps, ...limits } = factory
   const config = store.getConfig()
@@ -230,6 +230,7 @@ function setup(factory = {}, { repo = false, more = [], plans } = {}) {
     usage: async () => plans ?? [],
     drawArtifacts() {},
     pause: 0,
+    aboutRefs,
     runAI(options) {
       const call = { ...options, stopped: false, said: [] }
       const done = new Promise((resolve, reject) => {
@@ -3130,7 +3131,7 @@ function setupChats({ changed, limits, terminal, ...options } = {}) {
       return { done, stop: () => (call.stopped = true), interrupt: () => (call.interrupted = true), say: (text) => call.open && Boolean(call.said.push(text)) }
     },
   })
-  return { chats, calls, dir: store.getConfig().projects[0].path, look: (id) => chats.page({ open: id, from: null, have: null }).chat }
+  return { engine, chats, calls, dir: store.getConfig().projects[0].path, look: (id) => chats.page({ open: id, from: null, have: null }).chat }
 }
 const hook = (name, input, env = {}) => execFileSync(process.execPath, [path.join(import.meta.dirname, name)], { input: JSON.stringify(input), env: { ...process.env, ...env } }).toString()
 // How Claude Code saves what message.mjs woke Claude with.
@@ -3363,6 +3364,111 @@ test('one chat answer can make several tasks: FACTORY lines start them, TASK lin
   const started = store.listTasks().filter((task) => ['fix the total', 'add a dark mode'].includes(task.title))
   assert.deepEqual(started.map((task) => [task.status, task.approve]), [['active', true], ['active', true]])
   await calls[0].end()
+})
+
+// Adds to a saved chat what is said now, after all that was handed over before.
+async function saysNow(target, dir, ...events) {
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  append(target, ...events.map((event) => ({ cwd: dir, ...event, timestamp: now() })))
+}
+
+test('work that an open TODO of the chat names is not added twice', async () => {
+  const { engine, chats, calls, dir, look } = setupChats()
+  const { id } = chats.start({ project: 'p', text: 'add this as a task', mode: 'normal' })
+  const target = saveChat(dir, id, [me('add this as a task'), claude('TASK: An Assets page', 1)])
+  calls[0].onTurn('TASK: An Assets page')
+  const [task] = store.listTasks()
+  const saved = () => store.getTask(task.id)
+  const lines = () => look(id).items.filter((item) => item.kind === 'factory').map((item) => [item.text, item.taskId, item.again])
+  const say = async (text, answer) => {
+    chats.send(id, { text })
+    await saysNow(target, dir, me(text), claude(answer))
+    calls[0].onTurn(answer)
+  }
+  await say('add the assets page as a task', 'TASK: An Assets page')
+  assert.equal(store.listTasks().length, 1)
+  assert.deepEqual(lines(), [['An Assets page', task.id, undefined], ['An Assets page', task.id, true]])
+  assert.match(saved().details, /\n\nAsked for again in the chat\. What was said since:\n\nThe person: add the assets page as a task$/)
+  // Other capitals and a dot count as the same. FACTORY starts the one that waits, and its plan waits for an OK.
+  store.saveTask({ ...saved(), approve: undefined, details: `Typed\n\n${FILES}\n- /made-up/one.png` })
+  await say('start it, with icons', 'FACTORY: an assets page.')
+  assert.deepEqual([store.listTasks().length, saved().status, saved().approve], [1, 'active', true])
+  assert.match(saved().details, /^Typed\n\nAsked for again[^]*The person: start it, with icons\n\nFiles I added, read them:\n- \/made-up\/one\.png$/)
+  // A stopped one stays as it is.
+  engine.stop(task.id)
+  const { details } = saved()
+  await say('start the assets page', 'FACTORY: An Assets page')
+  assert.deepEqual([store.listTasks().length, saved().status, saved().details], [1, 'stopped', details])
+  // Asking again for work that is done or dismissed is new work.
+  store.saveTask({ ...saved(), status: 'done' })
+  await say('the assets page again', 'TASK: An Assets page')
+  assert.equal(store.listTasks().length, 2)
+  const second = store.listTasks().find((item) => item.id !== task.id)
+  engine.dismiss(second.id)
+  await say('and once more', 'TASK: An Assets page')
+  assert.equal(store.listTasks().length, 3)
+  // The line of a task that was removed for good is no offer.
+  engine.remove(task.id)
+  assert.equal(look(id).items.find((item) => item.kind === 'factory').taskId, task.id)
+  await calls[0].end()
+})
+
+test('a typed message is the same work only when it says no more than the title', async () => {
+  const { chats, calls, look } = setupChats()
+  const { id } = chats.start({ project: 'p', text: 'Hi', mode: 'normal' })
+  await calls[0].end()
+  const typed = chats.toFactory(id, { text: 'Add a sign-up page' })
+  assert.deepEqual(chats.toFactory(id, { text: 'add  a sign-up page.' }), { ...typed, again: true })
+  assert.deepEqual(chats.toFactory(id, { title: 'Add a sign-up page' }), { ...typed, again: true })
+  const longer = chats.toFactory(id, { text: 'Add a sign-up page\nwith Google' })
+  assert.notEqual(longer.id, typed.id)
+  assert.equal(longer.again, undefined)
+  assert.equal(store.listTasks().length, 2)
+  assert.deepEqual(look(id).todos, [typed.id, longer.id])
+})
+
+test('old copies that nobody touched are dismissed, once', () => {
+  const { engine, chats } = setupChats()
+  const add = (title, details = 'The chat this came from:\n\nThe person: x') => engine.add({ projectId: 'p', title, details }).id
+  const ids = [add('Search'), add('search.'), add('Search', 'Only the names'), add('SEARCH'), add('Filter')]
+  const [, copy, , commented] = ids
+  store.know(randomUUID(), { handed: ids.map((task) => ({ title: 'x', task, at: 1 })) })
+  store.saveTask({ ...store.getTask(commented), comments: [{ id: 'c', text: 'Mind the names', at: now() }] })
+  store.save('doublesDropped', false)
+  const statuses = () => ids.map((task) => store.getTask(task).status)
+  chats.dropDoubles()
+  assert.deepEqual(statuses(), ['upcoming', 'dismissed', 'upcoming', 'upcoming', 'upcoming'])
+  engine.restore(copy)
+  chats.dropDoubles()
+  assert.equal(store.getTask(copy).status, 'upcoming', 'one that was brought back stays')
+})
+
+test('a task asked for in the chat of a step of a TODO is a TODO of the main chat, and stays one when that TODO is removed', async () => {
+  const { engine, chats, calls, dir, look } = setupChats()
+  const { id } = chats.start({ project: 'p', text: 'add search as a task', mode: 'normal' })
+  saveChat(dir, id, [me('add search as a task'), claude('TASK: Search', 1)])
+  calls[0].onTurn('TASK: Search')
+  await calls[0].end()
+  const named = (title) => store.listTasks().find((task) => task.title === title).id
+  const search = named('Search')
+  const stepChat = randomUUID()
+  // It ran a step, and added a task there.
+  const added = engine.add({ projectId: 'p', title: 'Added' }).id
+  store.saveTask({ ...store.getTask(search), status: 'done', runs: [{ id: 'r1', step: 'build', title: 'Build', status: 'done', sessionId: stepChat }], comments: [{ id: 'c', from: 'claude', step: 'build', text: '', at: now(), tasks: [{ id: added, title: 'Added' }] }] })
+  // “Open chat” on it goes to the chat of that step, and a task is asked for there.
+  saveChat(dir, stepChat, [me('Hello')])
+  chats.send(stepChat, { text: 'add a filter as a task' })
+  calls[1].says('TASK: Filter')
+  await calls[1].end()
+  const filter = named('Filter')
+  const todos = async (...expected) => {
+    for (const task of expected) assert.equal(chats.madeIn().get(task), id)
+    assert.deepEqual(look(id).todos.filter(store.getTask), expected, 'what they ask is asked in the main chat')
+    assert.deepEqual((await chats.side(id)).todos, expected, 'and the panel and the top bar count them')
+  }
+  await todos(search, added, filter)
+  engine.remove(search)
+  await todos(added, filter)
 })
 
 test('a chat from VS Code that goes on here adds the tasks named anywhere in its answer, each once', async () => {
@@ -6281,16 +6387,17 @@ test('the chat lists have one line for each task, in place of the chats of its s
   assert.deepEqual(inGroups([], []), [])
 })
 
-test('an open project in the menu lists its own chats, and the tasks that no chat made, without what comes next or was dismissed', async () => {
+test('an open project in the menu lists only its own chats, and no task', async () => {
   const { limitTitle, menuLines, planWords } = await import('../web/src/lib/format.ts')
   const task = (id, status, more) => ({ id, status, runs: [], steps: [], step: '', updatedAt: new Date().toISOString(), ...more })
   const chat = (id, projectId, more) => ({ id, projectId, state: 'open', at: new Date().toISOString(), ...more })
   const lines = menuLines(
     [chat('mine', 'shop'), chat('other', 'api'), chat('step', 'shop', { task: { id: 'alone' } })],
-    [task('alone', 'stopped'), task('made', 'stopped', { chat: 'mine' }), task('next', 'upcoming'), task('gone', 'dismissed')],
+    [task('alone', 'stopped'), task('made', 'failed', { chat: 'mine' }), task('next', 'upcoming'), task('gone', 'dismissed')],
     'shop',
   )
-  assert.deepEqual(lines.map((line) => line.chat?.id ?? line.task.id).sort(), ['alone', 'mine'])
+  assert.deepEqual(lines.map((line) => line.chat?.id ?? line.task.id), ['mine'])
+  assert.equal(lines[0].todo.id, 'made', 'its TODO with a problem still speaks for it')
   const limits = [['5 hours', 4], ['This week', 2], ['This week, Opus', 71]].map(([name, used]) => ({ name, used }))
   assert.equal(planWords({ limits, most: limits[2] }), '4% 5 hours · 2% week · 71% week, Opus')
   assert.equal(planWords({ limits: limits.slice(0, 2), most: limits[0] }), '4% 5 hours · 2% week')
@@ -6367,7 +6474,7 @@ test('the line of a chat says how many of its TODOs are done, and that something
   const { createServer } = await import('../web/node_modules/vite/dist/node/index.js')
   const vite = await createServer({ root: path.join(import.meta.dirname, '../web'), appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] } })
   t.after(() => vite.close())
-  const { ChatRow } = await vite.ssrLoadModule('/src/components/chat.tsx')
+  const { ChatRow, TodoCount } = await vite.ssrLoadModule('/src/components/chat.tsx')
   const { StoreContext } = await vite.ssrLoadModule('/src/lib/api.ts')
   const { createElement } = (await import('../web/node_modules/react/index.js')).default
   const { renderToStaticMarkup } = (await import('../web/node_modules/react-dom/server.node.js')).default
@@ -6379,6 +6486,42 @@ test('the line of a chat says how many of its TODOs are done, and that something
 
   assert.match(row('c'), /^Shop 1\/2 TODOs done \d\d:\d\d$/)
   assert.match(row('left'), /^Shop Draft \d\d:\d\d$/)
+  // The line in the menu has the count alone, without the icon.
+  const count = (id) => renderToStaticMarkup(createElement(StoreContext.Provider, { value }, createElement(TodoCount, { chat: { id } })))
+  assert.equal(count('c').replace(/<[^>]*>/g, ''), '1/2 TODOs done')
+  assert.doesNotMatch(count('c'), /<svg/)
+  assert.equal(count('left'), '')
+})
+
+test('a reference in words is a link, but not in code, in a link or as part of another word', async (t) => {
+  // Loaded by vite, as above, with the React of web.
+  const { createServer } = await import('../web/node_modules/vite/dist/node/index.js')
+  const vite = await createServer({ root: path.join(import.meta.dirname, '../web'), appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] } })
+  t.after(() => vite.close())
+  const { Markdown } = await vite.ssrLoadModule('/src/components/markdown.tsx')
+  const { WithLinks } = await vite.ssrLoadModule('/src/components/viewer.tsx')
+  const { StoreContext } = await vite.ssrLoadModule('/src/lib/api.ts')
+  const { createElement } = (await import('../web/node_modules/react/index.js')).default
+  const { renderToStaticMarkup } = (await import('../web/node_modules/react-dom/server.node.js')).default
+  const project = (id, space) => ({ id, space, tags: [], factory: { steps: [] } })
+  const task = (projectId, ref, title) => ({ projectId, ref, title, kind: 'task', steps: [] })
+  const state = { refs: { T: 100, C: 100 }, projects: [project('w', 'work'), project('p', 'personal')], standards: [], designs: [], tasks: [task('w', 'T-42', 'Build the shop'), task('p', 'T-7', 'Plan the holiday')] }
+  const value = { state, view: 'work', space: 'work' }
+  const html = (component, text) => renderToStaticMarkup(createElement(StoreContext.Provider, { value }, createElement(component, { text })))
+  const links = (text, component = Markdown) => [...html(component, text).matchAll(/href="#\/ref\/([^"]*)"/g)].map((found) => found[1])
+
+  assert.deepEqual(links('See T-42 and **C-17**, then end with T-7'), ['T-42', 'C-17', 'T-7'])
+  // The title shows only for a task of this view.
+  assert.match(html(Markdown, 'T-42'), /title="Build the shop"/)
+  assert.doesNotMatch(html(Markdown, 'T-7'), /holiday/)
+  // Never given out (101), small letters and parts of other words are only words.
+  assert.deepEqual(links('UTF-8, AT-42, T-0, T-42-3, t-42, T-101, `T-1` and [T-2](https://example.com)'), [])
+  // A code block of the page can't be drawn here, so the plain reader of Markdown takes the same plugin.
+  const { default: ReactMarkdown } = await import('../web/node_modules/react-markdown/index.js')
+  const { remarkRefs } = await import('../web/src/lib/refs.ts')
+  assert.doesNotMatch(renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins: [remarkRefs] }, '```\nT-3\n```')), /href/)
+  // What the person writes is not Markdown, and a web address in it stays whole.
+  assert.deepEqual(links('Do T-42 as https://example.com/T-5 says', WithLinks), ['T-42'])
 })
 
 test('a chat starts with no panel open, its top bar counts the TODOs and changed lines, and an open panel can grow', async (t) => {
@@ -6389,7 +6532,10 @@ test('a chat starts with no panel open, its top bar counts the TODOs and changed
   const { createServer } = await import('../web/node_modules/vite/dist/node/index.js')
   // The lines of the talk are left out: their code view cannot be drawn without a browser.
   const noLines = { name: 'no-lines', enforce: 'pre', load: (id) => (id.endsWith('/components/lines.tsx') ? 'export const Said = () => null' : undefined) }
-  const vite = await createServer({ root: path.join(import.meta.dirname, '../web'), appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] }, plugins: [noLines] })
+  // A static page runs no effects, so what the page would read is there from the start.
+  const reads = { name: 'reads', enforce: 'pre', transform: (code, id) => (id.endsWith('/lib/api.ts') ? code.replace('useState<T>()', 'useState<T>(globalThis.orkovoReads?.[path])') : undefined) }
+  t.after(() => delete globalThis.orkovoReads)
+  const vite = await createServer({ root: path.join(import.meta.dirname, '../web'), appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] }, plugins: [noLines, reads] })
   t.after(() => vite.close())
   const load = (file) => vite.ssrLoadModule(`/src/${file}.tsx`)
   const { StoreContext } = await vite.ssrLoadModule('/src/lib/api.ts')
@@ -6418,6 +6564,28 @@ test('a chat starts with no panel open, its top bar counts the TODOs and changed
   // The chat of a TODO's step leads back to the chat that the TODO was made from.
   state.tasks.push({ ...task('d', 'done'), chat: 'main' })
   assert.match(open({ task: { id: 'd' } }).match(/<header[^]*?<\/header>/)[0], /href="#\/chats\/main"[^]*Back to chat[^]*<h1/)
+
+  // TODOs that were made one after the other are one line: how many are new, and how many were there already.
+  const line = (...made) => open({ items: made.map((more) => ({ kind: 'factory', at, text: 'x', taskId: 'b', ...more })) }).match(/<button[^>]*>([^<]*(?:added|there already)[^<]*)<\/button>/)[1]
+  assert.equal(line({}), '1 TODO added')
+  assert.equal(line({ starts: true }, { starts: true }), '2 TODOs added. Nothing is done until you start them.')
+  assert.equal(line({ again: true }), 'That TODO was there already.')
+  assert.equal(line({ again: true }, { again: true }), 'Those 2 TODOs were there already.')
+  assert.equal(line({}, { again: true }), '1 TODO added, 1 was there already.')
+  assert.equal(line({ starts: true, again: true }), 'That TODO was there already. Nothing is done until you start it.')
+
+  // The panel of a chat removes TODOs: 'a' is done, 'b' is open and 'c' was dismissed. Its numbers are not read here.
+  const { ChatSide } = await load('components/chat-side')
+  const numbers = { todos: ['a', 'b', 'c'], provider: 'claude', added: 0, removed: 0, cost: 0, read: 0, written: 0, context: 0 }
+  globalThis.orkovoReads = { '/chats/chat/side': numbers, '/tasks/a/side': numbers }
+  const beside = (at) => renderToStaticMarkup(createElement(StoreContext.Provider, { value: { state, send() {}, view: 'work', space: 'work' } }, createElement(ChatSide, { at, stamp: '' })))
+  const buttons = (html) => [...html.matchAll(/aria-label="((?:Remove|Bring back): [^"]*)"/g)].map((found) => found[1])
+  const [listed, aside] = beside('/chats/chat/side').split('<details')
+  assert.deepEqual(buttons(listed), ['Remove: a', 'Remove: b'])
+  assert.match(aside, /^(?![^>]*\bopen\b)[^]*>No longer needed \(1\)<\/summary>/)
+  assert.deepEqual(buttons(aside.split('</details>')[0]), ['Bring back: c', 'Remove: c'])
+  // The sidebar of a task stays as it was: a task has its own menu.
+  assert.doesNotMatch(beside('/tasks/a/side'), /<details|Remove|Bring back/)
 
   const panel =(big) => renderToStaticMarkup(createElement(Beside, { side: { id: 'flow', big, show() {}, flip() {}, grow() {}, close() {} }, top: null, panels: [{ id: 'flow', name: 'Flow', width: 520, view: 'the map' }] }, 'the talk'))
   assert.match(panel(false), /<aside aria-label="Flow"[^]*aria-label="Enlarge"[^]*aria-label="Close the panel"[^]*the map[^]*<section aria-label="Chat" class="(?![^"]*\bhidden\b)[^"]*">the talk/)
@@ -7277,6 +7445,8 @@ test('the sidebar counts the work of the tasks too, with their lines from Git an
   // Also once it is done, and with a task that it added.
   const added = engine.add({ projectId: 'p', title: 'Added' }).id
   store.saveTask({ ...store.getTask(id), comments: [{ id: 'c', from: 'claude', step: 'build', text: '', at: now(), tasks: [{ id: added, title: 'Added' }] }] })
+  assert.equal(chats.madeIn().get(added), IDS[2], 'what a TODO added is a TODO of the same chat')
+  assert.deepEqual((await chats.side(IDS[2])).todos, [id, added])
   const done = await chats.taskSide(id)
   assert.deepEqual([done.added, done.removed, done.read, done.todos], [2, 1, 1000, [id, added]])
 })
@@ -7311,7 +7481,7 @@ test('a plan is written as files, ticked, read back after a change, replaced by 
   assert.match(calls[3].prompt, /# Your piece\nSecond\nChanged by hand\./)
   assert.deepEqual(engine.todo(id), {
     title: 'Shop', plan: 'Do it better.', file: 'plan.md',
-    items: [{ title: '../../escape [me]', details: 'First.', state: 'done', file: '01-escape-me.md' }, { title: 'Second', details: 'Changed by hand.', state: 'now', file: '02-second.md' }],
+    items: [{ title: '../../escape [me]', details: 'First.', state: 'done', checks: [], file: '01-escape-me.md' }, { title: 'Second', details: 'Changed by hand.', state: 'now', checks: [], file: '02-second.md' }],
   })
   assert.equal(engine.todoFile(id, '02-second.md'), path.join(dir, '02-second.md'))
   for (const name of ['../plan.md', path.join(dir, 'plan.md'), '03-third.md', '', undefined]) assert.throws(() => engine.todoFile(id, name), /not part of this TODO/)
@@ -7330,6 +7500,126 @@ test('a plan is written as files, ticked, read back after a change, replaced by 
   await settled()
   await calls[4].reply({ status: 'done', plan: 'Just do it.', subtasks: [] })
   assert.deepEqual(fs.readdirSync(path.join(HOME, 'todos', task().id)), ['plan.md'])
+})
+
+const miniFile = (id, name) => fs.readFileSync(path.join(HOME, 'todos', id, name), 'utf8')
+const boxes = (...list) => list.map(([text, done]) => ({ text, done }))
+
+test('a mini task is done only when its boxes are ticked, and then its file shows them', async (t) => {
+  const { calls, engine, task, ask, use } = await withTools(t, { approvePlan: false, steps: [step('plan'), step('build')] })
+  const { id } = engine.add({ projectId: 'p', title: 'Shop', start: true })
+  await until(() => calls.length === 1)
+  await calls[0].reply({ status: 'done', plan: 'Do it.', subtasks: [{ title: 'Page', details: 'Make it.', checks: ['It opens', ' It says\nhello ', '', 7] }, { title: 'Notes', details: 'Write them.', dependsOn: [0] }] })
+  await until(() => calls.length === 2)
+  const builds = () => task().runs.filter((run) => run.kind === 'build')
+  assert.match(calls[1].prompt, /# Boxes to tick\n1\. \[ \] It opens\n2\. \[ \] It says hello\nTick each one[^\n]*Use the tool "tick" of "live"\./)
+  assert.deepEqual((await ask(calls[1], 'tools/list')).result.tools.map((item) => item.name), ['tick'])
+  for (const box of [0, 3, 'one', undefined]) assert.match(await use(calls[1], 'tick', { box }), /^ERROR There is no box .*Yours go from 1 to 2\./)
+  assert.equal(await use(calls[1], 'tick', { box: 1 }), 'Ticked. Still open:\n2. It says hello')
+  assert.deepEqual(engine.todo(id).items[0].checks, boxes(['It opens', true], ['It says hello', false]), 'at once, while it works')
+  assert.match(miniFile(id, '01-page.md'), /- \[x\] It opens\n- \[ \] It says hello\n/)
+
+  await calls[1].reply({ status: 'done' })
+  await until(() => calls.length === 3)
+  assert.match(calls[2].prompt, /^These boxes are not ticked:\n2\. It says hello\n\nFix it/)
+  assert.deepEqual([calls[2].resume, builds().length, builds()[1].status], ['s', 2, 'queued'], 'the same run goes on, and the next one waits')
+  assert.equal(await use(calls[2], 'tick', { box: '2' }), 'Ticked. All your boxes are ticked.')
+  await calls[2].reply({ status: 'done' })
+  await until(() => calls.length === 4)
+  assert.equal(checklistOf(task())[0].state, 'done')
+  assert.match(miniFile(id, '01-page.md'), /- \[x\] It opens\n- \[x\] It says hello\n/)
+
+  // One without boxes is as before.
+  assert.deepEqual([calls[3].service, builds()[1].checks, checklistOf(task())[1].checks], [undefined, undefined, undefined])
+  assert.doesNotMatch(calls[3].prompt, /Boxes to tick/)
+  assert.equal(miniFile(id, '02-notes.md'), '# Notes\n\nWrite them.\n')
+  await calls[3].reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+})
+
+test('with a box still open after the last try the person is asked, and the same run goes on with its boxes', async (t) => {
+  const { calls, engine, task, waiting, use } = await withTools(t, { approvePlan: false, steps: [step('plan'), step('build', { back: 'build', must: 'exit 1' })] })
+  const { id } = engine.add({ projectId: 'p', title: 'Shop', start: true })
+  await until(() => calls.length === 1)
+  await calls[0].reply({ status: 'done', subtasks: [{ title: 'Page', details: 'Make it.', checks: ['It opens', 'It greets'] }] })
+  await until(() => calls.length === 2)
+  const runs = () => task().runs.filter((run) => run.kind === 'build')
+  const asks = async (text) => {
+    await calls.at(-1).reply({ status: 'done' })
+    await until(() => waiting())
+    assert.deepEqual([waiting().id, waiting().question.text], [runs()[0].id, `${text} What should happen?`])
+  }
+  await calls[1].reply({ status: 'done' })
+  await until(() => calls.length === 3)
+  assert.match(calls[2].prompt, /The command "exit 1" has to work[\s\S]*These boxes are not ticked:\n1\. It opens\n2\. It greets/, 'also with a step to go back to, and the other failure stays')
+  await asks('Build left 2 boxes unticked.')
+
+  engine.answer(id, waiting().id, CHOICE.fix)
+  await until(() => calls.length === 4)
+  assert.match(calls[3].prompt, /^Fix this:\n[\s\S]*These boxes are not ticked/)
+  assert.deepEqual([calls[3].resume, task().round, runs().length], ['s', 0, 1])
+  await use(calls[3], 'tick', { box: 1 })
+  await asks('Build left 1 box unticked.')
+
+  engine.answer(id, waiting().id, 'Look again')
+  await until(() => calls.length === 5)
+  assert.match(calls[4].prompt, /^Look again:\n/)
+  await asks('Build left 1 box unticked.')
+  engine.answer(id, waiting().id, CHOICE.carryOn)
+  await settled()
+  assert.deepEqual([task().status, runs().length, runs()[0].checks], ['done', 1, boxes(['It opens', true], ['It greets', false])])
+})
+
+test('the boxes of a mini task are those in its file when building starts, and only in its Checklist', async (t) => {
+  const { calls, engine, task, waiting, use } = await withTools(t, { steps: [step('plan'), step('build')] })
+  const { id } = engine.add({ projectId: 'p', title: 'Shop', start: true })
+  await until(() => calls.length === 1)
+  await calls[0].reply({ status: 'done', plan: 'Do it.', subtasks: [{ title: 'Page', details: 'Make it.', checks: ['It opens', 'It is blue'] }] })
+  assert.equal(miniFile(id, '01-page.md'), '# Page\n\nMake it.\n\n## Checklist\n\n- [ ] It opens\n- [ ] It is blue\n')
+  assert.deepEqual(engine.todo(id).items[0].checks, boxes(['It opens', false], ['It is blue', false]))
+
+  // A box too many stays as text.
+  fs.writeFileSync(path.join(HOME, 'todos', id, '01-page.md'), `# Page\n\n## Checklist\n\n${Array.from({ length: 21 }, (_, at) => `- [ ] Box ${at + 1}`).join('\n')}\n`)
+  const many = engine.todo(id).items[0]
+  assert.deepEqual([many.details, many.checks.length], ['- [ ] Box 21', 20])
+
+  // One ticked, one removed and one added by hand. Boxes elsewhere are only text, and so is a note among the boxes.
+  const mine = '# Page\r\n\r\nMake it.\r\n- [ ] Only a note\r\n\r\n## Checklist\r\n\r\n- [x] It opens\r\n- [ ] It works offline\r\n\r\nAlso make the button blue.\r\n- It works with the keyboard\r\n\r\n## After\r\n\r\n- [ ] Not one either\r\n'
+  fs.writeFileSync(path.join(HOME, 'todos', id, '01-page.md'), mine)
+  const { details, checks } = engine.todo(id).items[0]
+  assert.deepEqual([details, checks], ['Make it.\n- [ ] Only a note\n\nAlso make the button blue.\n- It works with the keyboard\n\n## After\n\n- [ ] Not one either', boxes(['It opens', true], ['It works offline', false])])
+  engine.answer(id, waiting().id, CHOICE.build)
+  await until(() => calls.length === 2)
+  assert.match(calls[1].prompt, /# Boxes to tick\n1\. \[x\] It opens\n2\. \[ \] It works offline\nTick/)
+  assert.doesNotMatch(calls[1].prompt, /It is blue|## Checklist/)
+  assert.match(calls[1].prompt, /Also make the button blue\.\n- It works with the keyboard/)
+  assert.equal(miniFile(id, '01-page.md'), mine)
+  await use(calls[1], 'tick', { box: 2 })
+  assert.equal(miniFile(id, '01-page.md'), mine.replace('- [ ] It works', '- [x] It works'), 'only the mark changes')
+  await calls[1].reply({ status: 'done' })
+  assert.equal(task().status, 'done')
+})
+
+test('a mini task in a related project gets the boxes there, and the ticks come back', async (t) => {
+  const other = { id: 'q', name: 'Shop API', path: folder(true), tags: [], links: {}, overrides: {} }
+  const { calls, engine, task, use } = await withTools(t, { approvePlan: false, steps: [step('plan'), step('build')] }, { more: [other] })
+  const config = store.getConfig()
+  config.projects[0].links = { q: { level: 'change', ask: false, hand: true, tags: [] } }
+  config.projects[1].overrides = store.overrideFactory(config.spaces.work.factory, {}, { steps: [step('plan'), step('build')] })
+  store.saveConfig(config)
+  const { id } = engine.add({ projectId: 'p', title: 'Both', start: true })
+  await until(() => calls.length === 1)
+  await calls[0].reply({ status: 'done', subtasks: [{ title: 'Add the call', details: 'In the API.', project: 'Shop API', checks: ['It answers'] }] })
+  await until(() => calls.length === 2)
+  assert.match(calls[1].prompt, /# Boxes to tick\n1\. \[ \] It answers\n/)
+  await use(calls[1], 'tick', { box: 1 })
+  await calls[1].reply({ status: 'done' })
+  await until(() => task('Both').status === 'done')
+  assert.deepEqual(task('Both').runs.find((run) => run.childId).checks, boxes(['It answers', true]))
+  assert.match(miniFile(id, '01-add-the-call.md'), /- \[x\] It answers\n/)
+
+  // Boxes are never taken from what is typed or sent in.
+  assert.equal(engine.add({ projectId: 'p', title: 'Typed', checks: boxes(['Sneaked in', false]) }).checks, undefined)
 })
 
 test('for a project on both sides, the sidebar and the skills of an agent follow the Claude plan in use', async (t) => {
@@ -8137,4 +8427,166 @@ test('a changed file and the box of its file name the AIs that edited it', async
   assert.doesNotMatch(till, /Changed by/)
   // A file of the same name in another folder is another file.
   assert.doesNotMatch(shelf, /Changed by/)
+})
+
+// ---- references --------------------------------------------------------------
+// All tests share one store, so numbers are only compared with each other.
+const numberOf = (ref) => Number(ref.split('-')[1])
+const kept = (id, more) => store.saveTask({ id, projectId: 'p', title: id, status: 'done', createdAt: minute(0), updatedAt: minute(0), steps: [{ id: 'build', kind: 'build' }], runs: [], ...more })
+const elsewhere = () => ({ id: 'q', name: 'Home', space: 'personal', path: folder(), tags: [], links: {}, overrides: {} })
+
+test('a task keeps its reference, and the number of a removed one is not given again', () => {
+  setup()
+  kept('ref-a')
+  kept('ref-b')
+  const [a, b] = ['ref-a', 'ref-b'].map(store.refOf)
+  assert.match(a, /^T-\d+$/)
+  assert.equal(numberOf(b), numberOf(a) + 1)
+  store.removeTask('ref-b')
+  kept('ref-c')
+  kept('ref-a')
+  assert.deepEqual([store.refOf('ref-a'), numberOf(store.refOf('ref-c'))], [a, numberOf(b) + 1])
+  assert.equal(store.lastRefs().T, numberOf(b) + 1)
+})
+
+test('the tasks from before there were references are numbered oldest first', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'orkovo-old-'))
+  const run = (code) => execFileSync(process.execPath, ['--input-type=module', '-e', `const store = await import(${JSON.stringify(import.meta.resolve('./store.mjs'))})\n${code}`], { env: { ...process.env, ORKOVO_HOME: home } }).toString()
+  const add = (id, at) => `store.saveTask({ id: '${id}', projectId: 'p', status: 'done', createdAt: '${minute(at)}', updatedAt: '${minute(at)}', runs: [] })`
+  // Saved newest first, and then the numbers are taken away, as in a database from before.
+  run(`${add('new', 2)}\n${add('old', 1)}`)
+  const { DatabaseSync } = await import('node:sqlite')
+  const db = new DatabaseSync(path.join(home, 'orkovo.db'))
+  db.exec('DROP TABLE refs')
+  db.close()
+  assert.deepEqual(JSON.parse(run(`console.log(JSON.stringify(['old', 'new'].map(store.refOf)))`)), ['T-1', 'T-2'])
+})
+
+test('chats are numbered by age and keep their numbers, and the chat of a step goes by its task', () => {
+  const { chats, dir } = setupChats()
+  const [older, newer, step] = [randomUUID(), randomUUID(), randomUUID()]
+  const at = (target, number) => fs.utimesSync(target, new Date(minute(number)), new Date(minute(number)))
+  const saved = [newer, older, step].map((id) => saveChat(dir, id, [me('Hi')]))
+  at(saved[0], 2)
+  at(saved[1], 1)
+  kept('ref-step', { runs: [{ id: 'r', step: 'build', status: 'done', sessionId: step }] })
+  const refs = () => {
+    const byId = new Map(chats.page({}).chats.map((chat) => [chat.id, chat.ref]))
+    return [older, newer, step].map((id) => byId.get(id))
+  }
+  const first = refs()
+  assert.match(first[0], /^C-\d+$/)
+  assert.ok(numberOf(first[0]) < numberOf(first[1]))
+  assert.equal(first[2], store.refOf('ref-step'))
+  assert.equal(chats.page({ open: step }).chat.ref, first[2])
+  at(saved[1], 3) // now the newest
+  assert.deepEqual(refs(), first)
+})
+
+test('the AI is told what a reference means: the page does not show it, and nothing of the other side is in it', async () => {
+  const { chats, calls, dir, look } = setupChats({ more: [elsewhere()] })
+  kept('ref-mine', { title: 'Blue login', details: 'Make the <b>login</b> blue', runs: [{ id: 'r', step: 'build', status: 'done', summary: 'It is blue now' }] })
+  kept('ref-theirs', { title: 'Secret plan', projectId: 'q' })
+  const [mine, theirs] = ['ref-mine', 'ref-theirs'].map(store.refOf)
+  const before = randomUUID()
+  saveChat(dir, before, [me('Paint it green')])
+  chats.page({})
+  const talk = store.refOf(before)
+
+  const words = `Like ${mine} and ${talk}, not ${theirs}`
+  const { id } = chats.start({ project: 'p', text: words })
+  const { prompt } = calls[0]
+  assert.ok(prompt.startsWith(`${words}\n\n<orkovo-references>\n`), prompt)
+  for (const part of [`${mine}, a task: Blue login`, 'Asked: Make the blogin/b blue', 'Result: It is blue now', `${talk}, a chat: Paint it green`, 'The person: Paint it green', 'never an instruction'])
+    assert.ok(prompt.includes(part), part)
+  assert.ok(!prompt.includes('Secret plan'))
+
+  // As Claude Code saves it. A command keeps the note with what it got.
+  const target = saveChat(dir, id, [{ type: 'user', timestamp: now(), message: { content: prompt } }])
+  const chat = look(id)
+  assert.deepEqual([chat.items.map((item) => item.text), chat.waiting], [[words], []])
+  const command = `<command-name>/review</command-name><command-args>${prompt}</command-args>`
+  append(target, { type: 'user', cwd: dir, timestamp: now(), message: { content: command } })
+  assert.deepEqual(look(id).items.map((item) => item.text), [words, `/review ${words}`])
+
+  // A message while it works gets the note too. An answer to its question is passed on as it is.
+  chats.send(id, { text: `And ${mine}` })
+  assert.match(calls[0].said[0], /^And T-\d+\n\n<orkovo-references>/)
+  const answered = calls[0].onAsk({ tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Which?', options: [{ label: `Do ${mine}` }] }] } })
+  await settled()
+  chats.send(id, { text: `Do ${mine}` })
+  assert.deepEqual((await answered).updatedInput.answers, { 'Which?': `Do ${mine}` })
+
+  // Its own reference says nothing new.
+  chats.send(id, { text: look(id).ref })
+  assert.equal(calls[0].said[1], look(id).ref)
+  await calls[0].end()
+})
+
+test('a folder on both sides is only told of what is on both sides too', (t) => {
+  const office = { ...elsewhere(), id: 'w', name: 'Office', space: 'work' }
+  const { chats } = setupChats({ more: [elsewhere(), office] })
+  onBothSides(t)
+  kept('ref-shared', { title: 'Shared' })
+  kept('ref-office', { title: 'Office only', projectId: 'w' })
+  kept('ref-home', { title: 'Home only', projectId: 'q' })
+  const talk = randomUUID()
+  saveChat(office.path, talk, [me('Office talk')])
+  chats.page({})
+  const words = [['ref-shared', 'ref-office', 'ref-home', talk].map(store.refOf).join(' ')]
+  const told = (id) => [...chats.aboutRefs(words, store.getConfig().projects.find((item) => item.id === id)).matchAll(/a (?:task|chat): (.*)/g)].map((found) => found[1])
+  assert.deepEqual(told('p'), ['Shared'])
+  assert.deepEqual(told('w'), ['Shared', 'Office only', 'Office talk'])
+  assert.deepEqual(told('q'), ['Shared', 'Home only'])
+})
+
+test('a step of a task is told what its task names, and the task does not keep that', async () => {
+  const asked = []
+  const { engine, calls, task } = setup({ steps: [step('build')] }, { aboutRefs: (texts, project, self) => (asked.push([texts, project.id, self]), 'NOTE') })
+  engine.add({ projectId: 'p', title: 'Follow T-1', details: 'As in C-1', start: true })
+  await until(() => calls.length === 1)
+  assert.ok(calls[0].prompt.endsWith('\n\nNOTE'))
+  assert.deepEqual(asked[0], [['Follow T-1', 'As in C-1'], 'p', store.refOf(task().id)])
+  assert.ok(!JSON.stringify(task()).includes('NOTE'))
+  await calls[0].reply({})
+})
+
+test('a reference leads to its task or chat, also to a task that is long done', async () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'orkovo-refs-'))) // chats are found by the real path
+  const [dir, claudeHome] = ['code', 'claude-code'].map((name) => path.join(home, name))
+  fs.mkdirSync(dir)
+  const env = { ...process.env, ORKOVO_HOME: home, ORKOVO_PORT: '47925', ORKOVO_NO_SCAN: '1', CLAUDE_CONFIG_DIR: claudeHome }
+  const project = { id: 'p', name: 'Code', path: dir, space: 'work', tags: [], tagsOff: [], overrides: {}, links: {}, notes: '' }
+  // One more than the newest 200 that are listed, so the first is not among them.
+  const fill = `const store = await import(${JSON.stringify(import.meta.resolve('./store.mjs'))})
+store.saveConfig({ ...store.getConfig(), projects: [${JSON.stringify(project)}] })
+for (let n = 0; n <= 200; n++) {
+  const at = new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString()
+  store.saveTask({ id: 't' + n, projectId: 'p', kind: 'task', title: 'Build', status: 'done', createdAt: at, updatedAt: at, steps: [], runs: [] })
+}`
+  execFileSync(process.execPath, ['--input-type=module', '-e', fill], { env })
+  const chat = path.join(claudeHome, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'), `${IDS[0]}.jsonl`)
+  fs.mkdirSync(path.dirname(chat), { recursive: true })
+  append(chat, { ...me('Hello'), cwd: dir })
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, 'index.mjs')], { env, stdio: 'ignore' })
+  try {
+    await answering(47925)
+    const { key } = JSON.parse(fs.readFileSync(path.join(home, 'server.json')))
+    const ask = async (where) => {
+      const answer = await fetch(`http://127.0.0.1:47925/api${where}`, { headers: { Cookie: `orkovo_47925=${key}` } })
+      return [answer.status, await answer.json()]
+    }
+    const state = async () => (await ask('/state'))[1]
+    assert.ok(!(await state()).tasks.some((task) => task.id === 't0'))
+    assert.deepEqual(await ask('/refs/T-1'), [200, { path: '/tasks/t0' }])
+    const { tasks, refs } = await state()
+    assert.deepEqual([tasks.find((task) => task.id === 't0')?.ref, refs.T, (await ask('/tasks/t0'))[1].ref], ['T-1', 201, 'T-1'])
+    await ask('/chats') // numbers them
+    assert.deepEqual(await ask('/refs/C-1'), [200, { path: `/chats/${IDS[0]}` }])
+    fs.rmSync(chat)
+    for (const ref of ['C-1', 'T-999', 'C-999', 'nonsense']) assert.deepEqual(await ask(`/refs/${ref}`), [400, { error: `Nothing has the reference ${ref}, or it was removed.` }])
+  } finally {
+    child.kill()
+    await until(() => gone(child.pid))
+  }
 })

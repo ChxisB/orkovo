@@ -15,6 +15,7 @@ import { Markdown } from '@/components/markdown'
 import { MessageBox, PermissionSelect, QuietTrigger } from '@/components/message-box'
 import { Bar, Page } from '@/components/page'
 import { Questions, useTaskQuestion } from '@/components/question'
+import { Ref } from '@/components/ref'
 import { LEVEL } from '@/components/related'
 import { Foot, Log, SideButton, Split, Top, useEnd, useSide, type Panel } from '@/components/story'
 import { Main, PlanOf, TaskTags, useDismiss } from '@/components/task-extras'
@@ -24,7 +25,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/select'
 import { SheetTitle } from '@/components/ui/sheet'
-import { go, useRead, useStore, withSteps, type ChangedFile, type FullTask, type Task } from '@/lib/api'
+import { go, useRead, useStore, withSteps, type ChangedFile, type FullTask, type Task, type Todo } from '@/lib/api'
 import { aiOf, chatOf, clock, isSnoozed, planAgentsOf, questionsOf, statusOf, stepName } from '@/lib/format'
 import { drafts, keepOpen } from '@/lib/kept'
 import { written } from '@/lib/written'
@@ -59,6 +60,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   // The sub-tasks open from the step line. They open by themselves when one of them needs you or went wrong.
   const [listPicked, setListPicked] = useState<boolean>()
   const listOpen = listPicked ?? Boolean(task.checklist?.some((item) => item.state === 'you' || item.state === 'failed'))
+  const { data: todo } = useRead<Todo>(listOpen && task.checklist?.length ? `/tasks/${id}/todo` : '', task.updatedAt)
   const foot = useRef<HTMLDivElement>(null)
   // A new plan can leave out the sub-task that was open.
   const part = task.checklist?.some((item) => item.title === picked) ? picked : ''
@@ -81,7 +83,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   const look = (panel: string) => (drawer ? void go(`/tasks/${id}/${panel}`) : side.show(panel))
 
   if (!drawer && task.kind === 'map' && full?.map && !active) {
-    return <><Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}/context`]]} badge={<StateWord task={task} />} actions={<><Main task={task} /><More task={task} full={full} /></>} /><div className="min-h-0 flex-1 overflow-y-auto"><FlowMap key={full.updatedAt} map={full.map} /></div></>
+    return <><Bar title={task.title} trail={[[projectName(task.projectId), `/projects/${task.projectId}/context`]]} badge={<><Ref value={task.ref} /><StateWord task={task} /></>} actions={<><Main task={task} /><More task={task} full={full} /></>} /><div className="min-h-0 flex-1 overflow-y-auto"><FlowMap key={full.updatedAt} map={full.map} /></div></>
   }
 
   const files = changed?.files ?? []
@@ -145,7 +147,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
       {task.kind === 'task' && (task.steps.length > 1 || Boolean(task.checklist?.length)) && (
         <Top>
           <Progress task={task} list={{ open: listOpen, toggle: () => setListPicked(!listOpen) }} />
-          {listOpen && Boolean(task.checklist?.length) && <Checklist task={task} comments={full?.comments ?? []} open={part} onOpen={pick} />}
+          {listOpen && Boolean(task.checklist?.length) && <Checklist task={task} items={todo?.items} comments={full?.comments ?? []} open={part} onOpen={pick} />}
         </Top>
       )}
       <Log end={end} gap={finished ? 'gap-[34px] py-7' : undefined}>
@@ -193,7 +195,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
     <>
       <header className="flex shrink-0 items-center gap-2 py-2 pr-3 pl-6 max-sm:gap-1 max-sm:pl-4">
         <div className="mr-auto min-w-0">
-          <p className="truncate text-xs text-muted-foreground">{projectName(task.projectId)}</p>
+          <p className="flex items-center gap-2 text-xs text-muted-foreground"><Ref value={task.ref} className="-mx-1" /><span className="truncate">{projectName(task.projectId)}</span></p>
           <SheetTitle title={task.title} className="truncate text-sm">{task.title}</SheetTitle>
         </div>
         {/* A phone has no room for it beside the title. The steps under it say where the task is. */}
@@ -207,7 +209,7 @@ function Open({ task, tab, drawer }: { task: Task; tab: string; drawer?: Drawer 
   )
   return (
     <>
-      <Split side={side} panels={panels} label="Task" top={<Bar title={task.title} back={task.chat} trail={[[projectName(task.projectId), `/projects/${task.projectId}`]]} badge={badge} actions={<>{atTop && <Main task={task} />}<More task={task} full={full} />{!side.open && <SideButton side={side} />}</>} />}>{story}</Split>
+      <Split side={side} panels={panels} label="Task" top={<Bar title={task.title} back={task.chat} trail={[[projectName(task.projectId), `/projects/${task.projectId}`]]} badge={<><Ref value={task.ref} />{badge}</>} actions={<>{atTop && <Main task={task} />}<More task={task} full={full} />{!side.open && <SideButton side={side} />}</>} />}>{story}</Split>
     </>
   )
 }

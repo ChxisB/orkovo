@@ -4,6 +4,7 @@ import { ListChecksIcon } from 'lucide-react'
 import { Faces } from '@/components/agent-face'
 import { Fold, LineRow, Quiet, SmallHead, useClock, Word } from '@/components/bits'
 import { ChatRow } from '@/components/chat'
+import { Ref } from '@/components/ref'
 import { useStore, type Chat, type Task } from '@/lib/api'
 import { inGroups, whoOn, wordOf, type Listed } from '@/lib/format'
 
@@ -18,7 +19,7 @@ export function WorkList({ chats, tasks, search = '', none }: Props) {
   const { projectName } = useStore()
   useClock()
   const words = search.trim().toLowerCase()
-  const has = ({ chat, task }: Listed) => (chat ? `${chat.title} ${chat.project}` : `${task.title} ${projectName(task.projectId)} ${task.group} ${task.jira?.key ?? ''}`).toLowerCase().includes(words)
+  const has = ({ chat, task }: Listed) => (chat ? `${chat.title} ${chat.project} ${chat.ref ?? ''}` : `${task.title} ${projectName(task.projectId)} ${task.group} ${task.jira?.key ?? ''} ${task.ref ?? ''}`).toLowerCase().includes(words)
   // A search looks through every task, so that each can be found.
   const groups = inGroups(chats, tasks, Boolean(words)).flatMap(([name, all]) => {
     const items = all.filter(has)
@@ -56,6 +57,7 @@ function TaskRow({ task }: { task: Task }) {
       <span className="flex shrink-0 items-center gap-3">
         {/* Above the link of the row, so that pointing at the faces says who they are. Pressing them opens the same. */}
         {who.length > 0 && <a href={`#/tasks/${task.id}`} tabIndex={-1} className="relative z-10 flex shrink-0"><Faces who={who} /></a>}
+        <Ref value={task.ref} className="relative z-10" />
         <span className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums" title={list.length ? `Task. ${done} of ${list.length} mini tasks done` : 'Task'}>
           <ListChecksIcon aria-hidden className="size-3.5" />
           <span className="sr-only">Task{list.length > 0 && ','}</span>

@@ -1,10 +1,11 @@
 // The TODO of a task in a pop-up: its plan and its mini tasks, with what is done crossed off.
-import { useRef, useState } from 'react'
+import { useRef, useState, type RefObject } from 'react'
 import { ArrowUpRightIcon, ChevronRightIcon, FileTextIcon, WorkflowIcon, XIcon } from 'lucide-react'
 import { StateWord, Word } from '@/components/bits'
-import { Mark, Progress } from '@/components/checklist'
+import { BoxCount, BoxList, Mark, Progress } from '@/components/checklist'
 import { FlowDialog } from '@/components/flow-dialog'
 import { Markdown } from '@/components/markdown'
+import { Ref } from '@/components/ref'
 import { Main } from '@/components/task-extras'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
@@ -26,7 +27,10 @@ function Count({ task }: { task: Task }) {
 }
 
 /** `task` stays while the pop-up closes, so it does not empty on the way. */
-export function TodoDialog({ task, open, onOpenChange }: { task?: Task; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function TodoDialog({ task, open, onOpenChange, back }: {
+  task?: Task; open: boolean; onOpenChange: (open: boolean) => void
+  /** Gets the focus when it closes, where what opened it is gone. */ back?: RefObject<HTMLElement | null>
+}) {
   const opener = useRef<HTMLElement | null>(null)
   return (
     <Dialog open={open && Boolean(task)} onOpenChange={onOpenChange}>
@@ -34,7 +38,7 @@ export function TodoDialog({ task, open, onOpenChange }: { task?: Task; open: bo
         showCloseButton={false} className="flex max-h-[88svh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
         // Radix gives the focus back only to a button of its own that opened it, and this one has none.
         onOpenAutoFocus={() => { opener.current = document.activeElement as HTMLElement }}
-        onCloseAutoFocus={(event) => { event.preventDefault(); opener.current?.focus() }}
+        onCloseAutoFocus={(event) => { event.preventDefault(); (opener.current?.isConnected ? opener.current : back?.current)?.focus() }}
       >
         {task && <Body key={task.id} task={task} close={() => onOpenChange(false)} />}
       </DialogContent>
@@ -57,7 +61,7 @@ function Body({ task, close }: { task: Task; close: () => void }) {
           <DialogClose asChild><Button variant="ghost" size="icon-sm" aria-label="Close" title="Close" className="-mt-1 -mr-2 rounded-[9px] text-muted-foreground"><XIcon /></Button></DialogClose>
         </div>
         <DialogDescription className="sr-only">The plan of this TODO and its mini tasks.</DialogDescription>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><StateWord task={task} /><Progress task={task} /></div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><Ref value={task.ref} className="-mx-1" /><StateWord task={task} /><Progress task={task} /></div>
         <Count task={task} />
         <div className="flex flex-wrap items-center gap-1.5">
           <Button variant="outline" size="sm" aria-haspopup="dialog" onClick={() => setFlow(true)}><WorkflowIcon />See the flow</Button>
@@ -85,11 +89,13 @@ function Body({ task, close }: { task: Task; close: () => void }) {
                       <Mark state={state} />
                       <span className={cn('min-w-0 flex-1 wrap-anywhere', state === 'done' && 'text-muted-foreground line-through')}>{item.title}</span>
                       {!['todo', 'done'].includes(state) && <Word tone={PART[state].tone} className="mt-0.5">{PART[state].label}</Word>}
+                      <BoxCount checks={item.checks} />
                       <ChevronRightIcon aria-hidden className={cn('mt-1 size-3.5 shrink-0 text-muted-foreground transition-transform', on && 'rotate-90')} />
                     </button>
                     {on && (
                       <div className="flex flex-col items-start gap-2 pr-3 pb-3 pl-9.5">
                         {item.details ? <Markdown text={item.details} /> : <p className="text-muted-foreground">Nothing more is said about this one.</p>}
+                        <BoxList checks={item.checks} />
                         <Button variant="ghost" size="sm" className="-ml-2.5 text-muted-foreground" onClick={() => openFile(item.file)}><FileTextIcon />Open its file</Button>
                       </div>
                     )}

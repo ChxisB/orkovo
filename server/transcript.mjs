@@ -23,11 +23,12 @@ export function readBytes(target, from, to) {
 }
 
 // ---- words ------------------------------------------------------------------
-// Claude Code puts notes for Claude in the same place as what the person typed.
-const NOTES = /<(ide_opened_file|ide_selection|system-reminder|browser_instruction|local-command-caveat|local-command-stdout|local-command-stderr|bash-stdout|bash-stderr|task-notification)(?: [^>]*)?>[\s\S]*?<\/\1>/g
+// Claude Code puts notes for Claude in the same place as what the person typed. Orkovo adds one too, about references.
+const NOTES = /<(ide_opened_file|ide_selection|system-reminder|browser_instruction|local-command-caveat|local-command-stdout|local-command-stderr|bash-stdout|bash-stderr|task-notification|orkovo-references)(?: [^>]*)?>[\s\S]*?<\/\1>/g
 export function typed(text) {
   const command = text.match(/<command-name>\/?([^<]*)<\/command-name>/)?.[1]
-  if (command) return `/${command} ${text.match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1] ?? ''}`.trim()
+  // A note that follows a command is saved as part of what the command got.
+  if (command) return `/${command} ${text.match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1].replace(NOTES, '') ?? ''}`.trim()
   return text.replace(NOTES, '').replace(/<\/?pasted_content[^>]*>/g, '').replace(/<bash-input>([\s\S]*?)<\/bash-input>/g, '! $1').trim()
 }
 

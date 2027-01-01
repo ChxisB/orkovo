@@ -1,10 +1,11 @@
 // How far a task is: its steps in a row, and the sub-tasks of its plan as a list to tick off.
-import { CheckIcon, ChevronRightIcon, CircleAlertIcon, CircleDashedIcon, CircleDotIcon, MessageSquareIcon, type LucideIcon } from 'lucide-react'
+import { CheckIcon, ChevronRightIcon, CircleAlertIcon, CircleDashedIcon, CircleDotIcon, MessageSquareIcon, SquareCheckIcon, SquareIcon, type LucideIcon } from 'lucide-react'
 import { Faces } from '@/components/agent-face'
 import { Word } from '@/components/bits'
 import { Added, reading } from '@/components/comments'
 import { Markdown } from '@/components/markdown'
-import type { Comment, Part, Task } from '@/lib/api'
+import { WithLinks } from '@/components/viewer'
+import type { Comment, Part, Task, Todo } from '@/lib/api'
 import { aiName, PART, plural, statusNow, whoOnPart, type Tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { written } from '@/lib/written'
@@ -50,8 +51,35 @@ export function Mark({ state }: { state: Part['state'] }) {
   return <Icon aria-label={PART[state].label} className={cn('mt-0.5 size-4 shrink-0', tone)} />
 }
 
+type Checks = Todo['items'][number]['checks']
+
+/** How many boxes of a sub-task are ticked. Nothing for one without boxes. */
+export function BoxCount({ checks }: { checks?: Checks }) {
+  if (!checks?.length) return null
+  const done = checks.filter((box) => box.done).length
+  return <span className="mt-0.5 shrink-0 text-xs text-muted-foreground tabular-nums"><span aria-hidden>{done}/{checks.length}</span><span className="sr-only">{done} of {plural(checks.length, 'box', 'boxes')} ticked</span></span>
+}
+
+/** The boxes of a sub-task, to read only: the AI ticks them, and the person edits them in its file. */
+export function BoxList({ checks }: { checks?: Checks }) {
+  if (!checks?.length) return null
+  return (
+    <ul aria-label="Checkboxes" className="flex flex-col gap-1">
+      {checks.map((box, index) => {
+        const Icon = box.done ? SquareCheckIcon : SquareIcon
+        return (
+          <li key={index} className="flex items-start gap-2">
+            <Icon role="img" aria-label={box.done ? 'Ticked' : 'Open'} className={cn('mt-0.5 size-3.5 shrink-0', box.done ? 'text-tone-green-fg' : 'text-muted-foreground')} />
+            <span className="min-w-0 wrap-anywhere">{box.text}</span>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 /** The sub-tasks. Press one to read what was said about it, and the box below then writes about that one. */
-export function Checklist({ task, comments, open, onOpen }: { task: Task; comments: Comment[]; /** The sub-task that is open, or empty. */ open: string; onOpen: (part: string) => void }) {
+export function Checklist({ task, items, comments, open, onOpen }: { task: Task; /** The same sub-tasks as the TODO has them, for their boxes. Missing while they load. */ items?: Todo['items']; comments: Comment[]; /** The sub-task that is open, or empty. */ open: string; onOpen: (part: string) => void }) {
   const list = task.checklist ?? []
   return (
     <section aria-label="Checklist" className="@container overflow-hidden rounded-xl border bg-card text-sm">
@@ -61,22 +89,25 @@ export function Checklist({ task, comments, open, onOpen }: { task: Task; commen
           const who = whoOnPart(task, part)
           const on = open === title
           const said = comments.filter((item) => item.part === title)
+          const checks = items?.find((item) => item.title === title)?.checks
           return (
             <li key={title}>
               <button type="button" aria-expanded={on} onClick={() => onOpen(on ? '' : title)} className={cn('flex w-full items-start gap-2.5 px-3 py-2 text-left outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset', on && 'bg-muted/60')}>
                 <Mark state={state} />
                 <span className={cn('min-w-0 flex-1 wrap-anywhere', state === 'done' && 'text-muted-foreground')}>{title}</span>
                 {!['todo', 'done'].includes(state) && <Word tone={PART[state].tone} className="mt-0.5">{PART[state].label}</Word>}
+                <BoxCount checks={checks} />
                 {/* The face says the name to a screen reader. A narrow list shows only the face, and one beside an open panel not even that. */}
                 {who.length > 0 && <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground @max-3xs:hidden"><Faces who={who} />{who[0].name && <span aria-hidden className="max-w-28 truncate @max-md:hidden">{who[0].name}</span>}</span>}
                 <span className="mt-0.5 flex shrink-0 items-center gap-1 text-xs text-muted-foreground tabular-nums"><MessageSquareIcon aria-hidden className="size-3.5" />{count || ''}<span className="sr-only">{plural(count, 'comment')}</span></span>
               </button>
               {on && (
                 <div className="flex flex-col gap-2 py-2 pr-3 pl-9.5 text-[13px]">
+                  <BoxList checks={checks} />
                   {said.map((item) => (
                     <div key={item.id} className={cn('wrap-anywhere', !item.from && 'rounded-lg border border-tone-blue-line bg-tone-blue-bg px-2.5 py-1.5')}>
                       <span className={cn('font-semibold', !item.from && 'text-tone-blue-fg')}>{item.from ? aiName(item.from) : 'You'}</span>
-                      {item.from ? <><Markdown text={item.text} />{item.tasks && <Added tasks={item.tasks} />}</> : <p className="whitespace-pre-wrap">{written(item.text).text}</p>}
+                      {item.from ? <><Markdown text={item.text} />{item.tasks && <Added tasks={item.tasks} />}</> : <p className="whitespace-pre-wrap"><WithLinks text={written(item.text).text} /></p>}
                       {!item.from && reading(task, item) && <span className="text-xs text-muted-foreground">{reading(task, item)}</span>}
                     </div>
                   ))}
