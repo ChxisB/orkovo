@@ -453,6 +453,9 @@ export function promptFor(job, { task, step, run, project, agents, profile, diff
   return parts.join('\n\n')
 }
 
+/** Two tasks whose titles give the same key name the same work. */
+export const titleKey = (title) => title.toLowerCase().replace(/\s+/g, ' ').replace(/[\s.!]+$/, '')
+
 // The lines with which an AI asks for tasks: FACTORY starts one, TASK only adds it. `rest` is what else it said.
 const ASKS_TASK = /^\s*(FACTORY|TASK):[ \t]*(\S.*)$/
 export function askedTasks(said) {
@@ -481,10 +484,11 @@ Say in one to three short sentences how you split the work. Then write one line 
 FACTORY: <the work, in a few words>
 When they ask you to add tasks, such as "add these two as tasks", reply with one line for each task instead. Those are only added, and wait until the person starts them:
 TASK: <the work, in a few words>
+Do not name work again that is already a task of this chat, also not in other words. To start one that was only added, write its FACTORY line with exactly the same words.
 Questions, explanations and talk you answer yourself.`
 
 export function chatNotes({ standards, design, related, notes, normal }) {
-  const parts = [normal ? NORMAL : 'The person started this chat from the Orkovo dashboard. They see your messages, the names of the files you read and the changes you make.\nWhen they ask you to add tasks, such as "add these two as tasks", do not do that work now: write one line for each, as "TASK: the work in a few words". Orkovo adds them to the Factory, where they wait until the person starts them.']
+  const parts = [normal ? NORMAL : 'The person started this chat from the Orkovo dashboard. They see your messages, the names of the files you read and the changes you make.\nWhen they ask you to add tasks, such as "add these two as tasks", do not do that work now: write one line for each, as "TASK: the work in a few words". Orkovo adds them to the Factory, where they wait until the person starts them.\nDo not name work again that is already a task of this chat, also not in other words.']
   if (standards) parts.push(`# Standards\n${FOLLOW.build.replace(', where they fit this piece', '')}\n${standards}`)
   if (design) parts.push(`# Design system\nThis is for anything people see on a screen. ${FOLLOW.own}\n${design}`)
   if (related.length) parts.push(`# Related projects\n${related.map((item) => `- ${item.name}, in ${item.path}. You may ${ACCESS.look}.`).join('\n')}`)

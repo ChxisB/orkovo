@@ -560,7 +560,7 @@ The **TODOs** panel of a chat and the sidebar of a task have these parts:
 
 | Part | What you see |
 | --- | --- |
-| **TODOs** | The tasks of this chat, each with its stage, such as Planning or Testing, what the AI does now, and how many of its sub-tasks are done |
+| **TODOs** | The tasks of this chat, each with its stage, such as Planning or Testing, what the AI does now, and how many of its sub-tasks are done. In a chat, each has a button to [remove it](#removing-a-todo) |
 | **Context** | The lines added and removed, the cost, how many tokens the chat holds now and how much of each limit of your plan is used. Point at a line for more: the tokens read and written, how much was this chat, and today's use |
 | **MCP in use** | Only when there are some: the MCP servers that the chat used, and those you set up yourself, each with whether it is connected |
 
@@ -587,6 +587,18 @@ their work too. What a TODO asks pops up in the chat. On a task, they are the ta
 itself and the tasks it added. The chat of one step of a task also lists that
 task, and counts only its own work.
 
+#### Removing a TODO
+
+In the **TODOs** panel of a chat, press **×** on a TODO.
+
+- **One that is not finished** stops and is put aside, as a dismissed task.
+  Nothing of it is lost, and **Undo** shows for a moment.
+- **One that is done** is removed for good, after Orkovo asks. Its plan, history
+  and answers go away. Changes in your code stay.
+
+The ones that were put aside are under **No longer needed**, below the list.
+**Bring back** returns one to the list, and **×** there removes it for good.
+
 The word at the top of a chat is of its most urgent open TODO, such as
 **Needs your answer**, **Checking** or **Up next**. While the AI works or asks
 in the chat itself, the word is about that. **Finished** shows only when no TODO
@@ -606,6 +618,10 @@ Say “add these two as tasks” in a chat, or in a message on a task, and the A
 adds one task or several. They wait until you start them, and each one gets what
 was said, so you do not explain it again. Tasks added from a task join its plan.
 If that plan runs by itself, they start when their turn comes.
+
+A chat does not add the same TODO twice. The same means the same title, in the
+same project, as one of its TODOs that is not done or dismissed; capitals, extra
+spaces and a dot at the end do not count.
 
 ### Sub-tasks and TODO files
 

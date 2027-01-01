@@ -15,7 +15,7 @@ import { agentsOf } from './agents.mjs'
 import { changedFiles, snapshot } from './changes.mjs'
 import { TOOL, artifactPath, artifactsFrom, linkArtifact, listArtifacts, remember } from './artifacts.mjs'
 import { notesFolder, savePlanNote } from './machine.mjs'
-import { ASKED, ASKS, CHECKED, TALK, askedFor, askedTasks, checkedText, cleanProblems, cleanResult, schemaFor, commentsText, promptFor, spotText, sums, talkText, toldText } from './prompts.mjs'
+import { ASKED, ASKS, CHECKED, TALK, askedFor, askedTasks, checkedText, cleanProblems, cleanResult, schemaFor, commentsText, promptFor, spotText, sums, talkText, titleKey, toldText } from './prompts.mjs'
 import { dueInPlans } from './next.mjs'
 import { standardsFor, standardsText } from './standards.mjs'
 import { CLAUDE_AI, designFor, designText } from './designs.mjs'
@@ -584,7 +584,6 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   }
 
   // ---- tasks that the person asked an AI to add ------------------------------
-  const titleKey = (title) => title.toLowerCase().replace(/[\s.!]+$/, '')
   // What this task has added already, at any time.
   const addedBy = (task) => new Set((task.comments ?? []).flatMap((item) => item.tasks ?? []).map((one) => titleKey(one.title)))
   // What an answer says around the lines that name tasks. Without that, and with nothing new to add, it would be empty.
@@ -1563,6 +1562,9 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     update(taskId, (task) => void task.artifacts.push({ slug, title, url }))
   }
 
+  // Without a plan step there is nothing to say OK to, so a task that needs an OK is not started by itself.
+  const mayStart = (task, approve) => !approve || stepsFor(factoryFor(getConfig(), projectOf(getConfig(), task)), task.work).some((step) => step.kind === 'plan')
+
   // `from` is the task in another project that this one is a part of, `jira` the issue it was made from, and `scheduled`
   // says that nobody typed it just now. With `approve`, the person did not ask for the Factory in so many words, so nothing
   // is built before they say OK to the plan. `checks` are the boxes of that part, and only ever come from Orkovo.
@@ -1583,8 +1585,7 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
     changed()
     // A part in another project is started from inside a tick, before the task it belongs to is saved: the tick goes on with it.
     if (from) prepare(task.id)
-    // Without a plan step there is nothing to say OK to, so such a task waits to be started.
-    else if (startNow && (!approve || stepsFor(factoryFor(getConfig(), projectOf(getConfig(), task)), task.work).some((step) => step.kind === 'plan'))) begins(task.id)
+    else if (startNow && mayStart(task, approve)) begins(task.id)
     else if (task.group) tick()
     return task
   }
@@ -1617,6 +1618,21 @@ export function createFactory({ runAI, changed, notify, drawArtifacts, usage = a
   const engine = {
     tick,
     add,
+    /** The work of a task that waits was named again: it gets what was said since, and starts when that was asked. */
+    askedAgain(taskId, { more, start, approve }) {
+      if (mustFind(taskId).status !== 'upcoming') return
+      const task = update(taskId, (item) => {
+        // The words go after the words, and all files stay in one list at the end.
+        if (more) {
+          const [[words, list], [extra, added]] = [item.details, more].map((text) => text.split(`\n\n${FILES}\n`))
+          const files = [list, added].filter(Boolean).join('\n')
+          item.details = [words, extra].filter(Boolean).join('\n\n') + (files && `\n\n${FILES}\n${files}`)
+        }
+        // An OK that it waits for is never taken away.
+        if (start && approve) item.approve = true
+      })
+      if (start && mayStart(task, approve)) begins(taskId)
+    },
     views,
     busy: () => live.size,
     busyIn: (projectId) => [...live.values()].filter((item) => item.projectId === projectId).length,

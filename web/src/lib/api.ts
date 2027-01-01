@@ -149,7 +149,7 @@ export type ChatItem =
   | { kind: 'claude'; at: string; text: string }
   | { kind: 'note'; text: string; bad?: boolean }
   /** Where a Normal chat met work. With a task, the Factory has it. */
-  | { kind: 'factory'; at: string; text: string; taskId?: string; starts?: boolean; plans?: boolean; /** Only to be added, not started. */ later?: boolean }
+  | { kind: 'factory'; at: string; text: string; taskId?: string; starts?: boolean; plans?: boolean; /** Only to be added, not started. */ later?: boolean; /** It was a TODO of this chat already. */ again?: boolean }
   | ChatStep
 
 /** What stayed the same keeps its object, so only what is new is drawn again. */
