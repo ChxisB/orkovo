@@ -12,7 +12,7 @@ import { addedFile } from './transcript.mjs'
 import { addSchedule, changeSchedule, getCloud, getSchedules, removeSchedule, runDue, syncCloud } from './schedules.mjs'
 import { artifactPage, listArtifacts, scanArtifacts } from './artifacts.mjs'
 import { syncArtifacts, syncProgress } from './previews.mjs'
-import { listNotes, machine, noteFolders, notesFolder, notify, obsidianVaults } from './machine.mjs'
+import { health, listNotes, machine, noteFolders, notesFolder, notify, obsidianVaults } from './machine.mjs'
 import { checklistOf, createFactory, fileAgents, planKept } from './factory.mjs'
 import { createChats, watchChats } from './chats.mjs'
 import { linkCopy, openLink } from './links.mjs'
@@ -20,7 +20,7 @@ import { showAdded, showFile } from './reading.mjs'
 import { canOpen, openFile } from './run.mjs'
 import { STANDARD_KINDS, addStandards, changeStandard, getStandards, readStandards, removeStandard } from './standards.mjs'
 import { cleanDesign, getDesigns, readDesign, removeDesign, saveDesign, syncDesigns } from './designs.mjs'
-import { clearRows, lookForSpace, openTrash, storage, trashName } from './storage.mjs'
+import { clearRows, lookForSpace, openTrash, storage, tidy, trashName } from './storage.mjs'
 import { chooseJira, finishJira, jiraAccount, jiraProjects, jiraSites, jiraSync, signInToJira, signOutOfJira, syncJira } from './jira.mjs'
 import { taskStats } from './stats.mjs'
 import { activity } from './activity.mjs'
@@ -243,11 +243,13 @@ const routes = {
       })),
       schedules: getSchedules(), cloud: getCloud(), artifacts: { ...listArtifacts(), syncing: syncProgress() }, machine: await machine(), storage: storage(), trashName: trashName(),
       standards: getStandards(), standardKinds: STANDARD_KINDS, designs: getDesigns(), designsSynced: load('designsSynced', null),
+      autoClean: autoClean(config), tidied: load('tidied', null),
     }
   },
   'GET /api/stats': () => taskStats(new Date(), chats.lastTimes()),
   'GET /api/activity': () => activity(),
   'GET /api/use': () => use(),
+  'GET /api/health': () => health(),
   'PATCH /api/spaces/:id': ({ id, body }) =>
     configChange((config) => {
       const space = config.spaces[spaceNamed(id)]
@@ -475,6 +477,8 @@ const routes = {
     configChange((config) => {
       if (body.joinChats !== undefined) setJoinChats(Boolean(body.joinChats))
       if (body.startAtLogin !== undefined) setStartAtLogin((config.startAtLogin = Boolean(body.startAtLogin)))
+      // It deletes for good, so only a plain true switches it on.
+      if (body.autoClean !== undefined) config.autoClean = body.autoClean === true
     }),
 
   'POST /api/standards/read': ({ body }) => readStandards(body.files, spaceNamed(body.space)),
@@ -794,6 +798,9 @@ const server = http.createServer(async (request, response) => {
 // The desktop app switches this on by itself, the first time. From then on only the person changes it.
 // Not for a copy that someone tries, or works on.
 const INSTALLED = Boolean(process.env.ORKOVO_APP && !process.env.ORKOVO_HOME)
+// Cleaning by itself deletes for good, so it is off until the person switches it on. Null in Linux inside Windows (WSL), where
+// it can't work: it has a disk of its own, so nothing would come free on the real one.
+const autoClean = (config) => (process.env.WSL_DISTRO_NAME ? null : Boolean(config.autoClean))
 function startNextTime() {
   try {
     const config = getConfig()
@@ -847,6 +854,10 @@ server.on('listening', () => {
     due()
     readPlans().catch((error) => console.error(new Date().toISOString(), error.message))
     lookElsewhere()
+    // Not waited for, as it can take minutes.
+    tidy({ on: autoClean(getConfig()), projects: withBusy, notify })
+      .then((cleaned) => cleaned && changed())
+      .catch((error) => console.error(new Date().toISOString(), error.message))
     nextBeat()
   }
   due()

@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { otherSide, request, SIDES, useStore, type SpaceId } from '@/lib/api'
-import { AI, folderName, gigabytes, PERMISSIONS, plural, SPACE } from '@/lib/format'
+import { AI, folderName, PERMISSIONS, plural, SPACE } from '@/lib/format'
 
 /** In Combined: the folders on both sides, and the way to the settings of each side. */
 export function CombinedPage() {
@@ -130,7 +130,6 @@ export function FactoryPage({ space }: { space: SpaceId }) {
 
 export function ComputerPage() {
   const { state, send } = useStore()
-  const { machine } = state
   return (
     <SettingsPage part="/computer" className="max-w-[760px]" about="These are about the computer itself, so they count for Work and Personal.">
       <Section title="Chats in other programs">
@@ -146,13 +145,6 @@ export function ComputerPage() {
             <Setting title="Start when I log in" htmlFor="login" about="Tasks and schedules then go on without the Orkovo window being open.">
               <Switch id="login" checked={state.startAtLogin} onCheckedChange={(startAtLogin) => send('PATCH', '/settings', { startAtLogin })} />
             </Setting>
-          </Rows>
-        </Section>
-      )}
-      {state.trashName && (
-        <Section title="Storage">
-          <Rows>
-            <Setting title={`${gigabytes(machine.disk.free)} of ${gigabytes(machine.disk.total)} GB free`} about="Claude finds what can go, and you choose."><Button asChild variant="outline" size="sm"><a href="#/clean-up">Clean up storage</a></Button></Setting>
           </Rows>
         </Section>
       )}

@@ -1,11 +1,12 @@
-// How much of this computer's CPU and GPU Orkovo uses, and which task or chat it is for. Each system tells how much time every
-// program has used since it started, and two such readings give the percent. Nothing is read until a page asks.
+// How much of this computer's CPU and GPU Orkovo uses, which task or chat it is for, and how busy the whole computer is. Each
+// system tells how much time every program has used since it started, and two such readings give the percent. Nothing is read
+// until a page asks.
 import fs from 'node:fs'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { run, workers } from './run.mjs'
-import { keep } from './machine.mjs'
+import { NVIDIA, busiest, keep, parseNvidia } from './machine.mjs'
 
 // shortcut: macOS itself starts the iPhone simulator, so it counts for no task. Find it by the simulator's folder if that matters.
 // shortcut: a program left by an earlier start of the server, or whose parent ended before any reading saw it, has no owner.
@@ -215,7 +216,8 @@ const LIST = [
 
 /**
  * What LIST writes: `now`, then a program on each line, with times in units of 100 ns. Then what the graphics cards tell: how
- * busy each engine of a card is kept by each program that uses it, in percent. `gpu` is null where a card tells nothing.
+ * busy each engine of a card is kept by each program that uses it, in percent. `gpu` has that for each program, and `card`
+ * for the whole computer. Both are null where a card tells nothing.
  */
 export function parseWindows(text) {
   const [first, ...lines] = text.split('\n')
@@ -224,11 +226,15 @@ export function parseWindows(text) {
     return pid ? [{ pid: Number(pid), ppid: Number(ppid), name, start: Number(start) / 1e4, cpu: (Number(kernel) + Number(user)) / 1e4 }] : []
   })
   const started = new Map(list.map((program) => [program.pid, program.start]))
-  // A program counts with its busiest engine, as Task Manager does: a card has several that work side by side.
+  // A program counts with its busiest engine, as Task Manager does: a card has several that work side by side. For the whole
+  // computer, what all programs keep one engine busy adds up, and again the busiest engine counts.
   const gpu = lines.some((line) => line.trim() === 'gpu') ? new Map() : null
+  const engines = new Map()
   for (const line of lines) {
-    const [, percent, pid] = /^gpu (\d+) pid_(\d+)_/.exec(line) ?? []
-    if (pid) gpu?.set(Number(pid), Math.max(gpu.get(Number(pid)) ?? 0, Number(percent)))
+    const [, percent, pid, engine] = /^gpu (\d+) pid_(\d+)_(.*)/.exec(line) ?? []
+    if (!pid) continue
+    gpu?.set(Number(pid), Math.max(gpu.get(Number(pid)) ?? 0, Number(percent)))
+    engines.set(engine.trim(), (engines.get(engine.trim()) ?? 0) + Number(percent))
   }
   return {
     now: Number(first.split(' ')[1]) / 1e4,
@@ -236,6 +242,7 @@ export function parseWindows(text) {
     // shortcut: the time of ended programs is unknown here, so short ones are missed. Count with job objects if builds read too low.
     list: list.map((program) => ({ ...program, ppid: started.get(program.ppid) <= program.start ? program.ppid : 0, kids: null })),
     gpu,
+    card: gpu && busiest([0, ...engines.values()]),
   }
 }
 
@@ -274,9 +281,12 @@ async function ask() {
 }
 
 const engines = adding()
+let winCard = null // how busy the whole card was in the last reading
 
 async function windows(roots) {
-  const { now, list, gpu } = parseWindows(await ask())
+  winCard = null
+  const { now, list, gpu, card } = parseWindows(await ask())
+  winCard = card
   const own = list.filter((program) => program.name.toLowerCase() === 'orkovo.exe').map((program) => program.pid)
   const added = engines(now, gpu ?? [])
   return { now, gpu: Boolean(gpu), own, list: family(list, new Set([...roots, ...own])).map((program) => ({ ...program, gpu: added.get(program.pid) ?? 0 })) }
@@ -374,16 +384,64 @@ export async function look(read = READ[process.platform]) {
   return answer
 }
 
-let busy // one reading at a time
+// ---- the whole computer, whoever uses it -------------------------------------
+
+/** How busy all cores together were between two calls, from os.cpus(). Null the first time, and after a long pause. */
+export function coresInUse() {
+  let last
+  return (now, cpus) => {
+    let [total, idle] = [0, 0]
+    for (const { times } of cpus) {
+      total += times.user + times.nice + times.sys + times.idle + times.irq
+      idle += times.idle
+    }
+    const before = last
+    last = { now, total, idle }
+    if (!before || now - before.now > 30_000 || total <= before.total) return null
+    return Math.round(Math.min(1, Math.max(0, 1 - (idle - before.idle) / (total - before.total))) * 1000) / 10
+  }
+}
+
+/** How busy the graphics chip of a Mac is, from `ioreg -c IOAccelerator`. With two of them, the busier one. */
+export const parseDeviceUse = (text) => busiest([...text.matchAll(/"Device Utilization %"=(\d+)/g)].map(([, percent]) => Number(percent)))
+
+let noNvidia = 0 // when nvidia-smi last failed, so that a missing one is not tried every few seconds
+
+// NVIDIA tells it through its program, and AMD in a file. Other cards tell nothing about the whole of them.
+async function linuxCard() {
+  if (Date.now() - noNvidia > 10 * 60_000) {
+    try {
+      const percent = busiest(parseNvidia((await run('nvidia-smi', NVIDIA, LIMITS)).stdout).map((card) => card.busy))
+      if (percent !== null) return percent
+    } catch {
+      noNvidia = Date.now()
+    }
+  }
+  const cards = (await fs.promises.readdir('/sys/class/drm')).filter((name) => /^card\d+$/.test(name))
+  return busiest(await Promise.all(cards.map((name) => fs.promises.readFile(`/sys/class/drm/${name}/device/gpu_busy_percent`, 'utf8').then(Number, () => null))))
+}
+
+const CARD = {
+  darwin: async () => parseDeviceUse((await run('ioreg', ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator'], LIMITS)).stdout),
+  linux: linuxCard,
+  win32: async () => winCard, // came with the programs, as only one PowerShell is asked
+}
+
+const cores = coresInUse()
 let said = false // a system that can't be read says why once, not every few seconds
 
+/** What Orkovo's own programs use, and under `all` what the whole computer does. The one can fail without the other. */
+export async function reading(mine = look, card = CARD[process.platform]) {
+  const own = await mine().catch((error) => {
+    if (!said) console.error(new Date().toISOString(), error.message)
+    said = true
+    return { cpu: null, gpu: null, rows: [] }
+  })
+  const gpu = await card?.().catch(() => null)
+  return { ...own, all: { cpu: cores(Date.now(), os.cpus()), gpu: gpu ?? null } }
+}
+
+let busy // one reading at a time
+
 /** For GET /api/use. An answer is kept for a few seconds, so that two open pages do not read twice. */
-export const use = keep(4, () =>
-  (busy ??= look()
-    .catch((error) => {
-      if (!said) console.error(new Date().toISOString(), error.message)
-      said = true
-      return { cpu: null, gpu: null, rows: [] }
-    })
-    .finally(() => (busy = undefined))),
-)
+export const use = keep(4, () => (busy ??= reading().finally(() => (busy = undefined))))

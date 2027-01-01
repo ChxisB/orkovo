@@ -1,11 +1,12 @@
-// Cleaning up storage. Orkovo measures, Claude says what can go, and the person picks.
-// Nothing is deleted here: what is picked goes to the Trash. Works the same on macOS, Windows and Linux.
+// Cleaning up storage. Orkovo measures, Claude says what can go, and the person picks: that goes to the Trash.
+// Only `tidy` deletes for good, by itself: old files in a fixed list of caches, when the disk is nearly full.
+// Works the same on macOS, Windows and Linux.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { HOME } from './home.mjs'
 import { WINDOWS, powershell, run } from './run.mjs'
-import { line } from './store.mjs'
+import { line, load, save } from './store.mjs'
 import { git } from './project.mjs'
 import { sortFiles } from './reading.mjs'
 
@@ -88,8 +89,7 @@ export async function measure(home, { big = BIG, split = 2, onSize = () => {} } 
 }
 
 /** Whether something may go to the Trash at all, whatever Claude or the page says. `projects` have `path` and `busy`. */
-export async function removable(file, projects) {
-  const home = homeFolder()
+export async function removable(file, projects, home = homeFolder()) {
   const parts = path.relative(home, file).split(path.sep)
   // Not outside the home folder, and not one of the main folders in it.
   if (!holds(home, file) || parts.length < 2 || parts.includes('.git')) return false
@@ -248,3 +248,136 @@ export const openTrash = () =>
   TRASH.open().catch(() => {
     throw new Error(`The ${trashName()} could not be opened from here. Open it yourself.`)
   })
+
+// ---- cleaning by itself ------------------------------------------------------
+
+// What is deleted for good, without asking. Only places whose tool says in its own documentation that it makes or downloads
+// a missing file again. Logs and crash dumps are never made again, so none are here.
+// In a `whole` place a folder goes as one, once nothing in it changed for a week. Elsewhere each old file goes by itself.
+// shortcut: only where each tool keeps these unless told otherwise. Ask the tool (`go env GOCACHE`) if someone moved one.
+const PLACES = [
+  { name: 'npm downloads', darwin: '.npm/_cacache/content-v2', linux: '.npm/_cacache/content-v2', win32: 'AppData/Local/npm-cache/_cacache/content-v2' },
+  { name: 'Programs that npx fetched', whole: true, inUse: true, darwin: '.npm/_npx', linux: '.npm/_npx', win32: 'AppData/Local/npm-cache/_npx' },
+  { name: 'pip downloads', darwin: 'Library/Caches/pip', linux: '.cache/pip', win32: 'AppData/Local/pip/Cache' },
+  // Go keeps what fuzzing found in `fuzz`, and that it can't simply make again.
+  { name: 'Go build files', skip: 'fuzz', darwin: 'Library/Caches/go-build', linux: '.cache/go-build', win32: 'AppData/Local/go-build' },
+  { name: 'Homebrew downloads', darwin: 'Library/Caches/Homebrew/downloads', linux: '.cache/Homebrew/downloads' },
+  { name: 'Rust downloads', darwin: '.cargo/registry/cache', linux: '.cargo/registry/cache', win32: '.cargo/registry/cache' },
+  { name: 'NuGet downloads', darwin: '.local/share/NuGet/v3-cache', linux: '.local/share/NuGet/v3-cache', win32: 'AppData/Local/NuGet/v3-cache' },
+  { name: 'Xcode build files', whole: true, darwin: 'Library/Developer/Xcode/DerivedData' },
+  { name: 'Yarn downloads', whole: true, darwin: 'Library/Caches/Yarn', linux: '.cache/yarn', win32: 'AppData/Local/Yarn/Cache' },
+  { name: 'CocoaPods downloads', whole: true, darwin: 'Library/Caches/CocoaPods' },
+]
+const DAY = 24 * 60 * 60 * 1000
+
+// Some downloads keep the date of the server they came from, so the day they arrived here counts too.
+const changedAt = (stat) => Math.max(stat.mtimeMs, stat.ctimeMs)
+
+// What every running program was started with, or null when the system does not say. A program that npx fetched can run for
+// weeks from its folder.
+const commandLines = () =>
+  (WINDOWS ? powershell('Get-CimInstance Win32_Process | ForEach-Object CommandLine', { maxBuffer: 50e6 }) : run('ps', ['-A', '-ww', '-o', 'args='], { maxBuffer: 50e6 }))
+    .then(({ stdout }) => stdout.replaceAll('\\', '/') || null, () => null)
+
+// All that is in a folder, the content of a folder before the folder itself. Links are listed but not gone into, and what is
+// on another disk is left out. `blind` when a part could not be read.
+async function inside(dir, dev, skip, found = { list: [], blind: false }) {
+  const unread = (error) => void (found.blind ||= error.code !== 'ENOENT')
+  for (const name of (await fs.promises.readdir(dir).catch(unread)) ?? []) {
+    if (name === skip) continue
+    const file = path.join(dir, name)
+    const stat = await fs.promises.lstat(file).catch(unread)
+    if (!stat || (!WINDOWS && stat.dev !== dev)) continue
+    if (stat.isDirectory()) await inside(file, dev, skip, found)
+    found.list.push({ file, stat })
+  }
+  return found
+}
+
+// Deletes a file, a link or an empty folder, and says how much room that freed. One that is locked or gone is left.
+async function drop(file) {
+  try {
+    const stat = await fs.promises.lstat(file)
+    await (stat.isDirectory() ? fs.promises.rmdir(file) : fs.promises.unlink(file))
+    // A file that has another name somewhere still takes its room.
+    return stat.isDirectory() || stat.nlink === 1 ? stat.blocks * 512 : 0
+  } catch {
+    return 0
+  }
+}
+
+async function empty(folder, { whole, skip, inUse }, before, stop, commands) {
+  const { dev } = await fs.promises.lstat(folder)
+  let freed = 0
+  if (!whole) {
+    for (const { file, stat } of (await inside(folder, dev, skip)).list)
+      if (stat.isFile() && changedAt(stat) < before) freed += await drop(file)
+    return freed
+  }
+  const running = inUse ? await commands() : ''
+  for (const entry of await fs.promises.readdir(folder, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue // also not a link to a folder
+    if (stop()) break
+    // shortcut: a program that renames itself does not show its folder here. Look at open files if one ever loses them.
+    if (running === null || running.includes(`${path.basename(folder)}/${entry.name}/`)) continue
+    const child = path.join(folder, entry.name)
+    const stat = await fs.promises.lstat(child).catch(() => null)
+    if (!stat || (!WINDOWS && stat.dev !== dev)) continue
+    const { list, blind } = await inside(child, dev)
+    const all = [...list, { file: child, stat }]
+    if (blind || all.some((item) => changedAt(item.stat) >= before)) continue
+    for (const { file } of all) freed += await drop(file)
+  }
+  return freed
+}
+
+const real = (folder) => {
+  try {
+    return fs.realpathSync(folder)
+  } catch {
+    return folder
+  }
+}
+
+let tidying = false
+
+/**
+ * Called each minute. When the disk is 90% full or more, and no project is busy, deletes what PLACES lists, at most once a
+ * day. No AI chooses. When that did not make room, or it is not `on`, the person is told once a day. `projects` gives them
+ * with `path` and `busy`, `disk` what fs.statfs does, and `at` is the time now. True when it cleaned.
+ */
+export async function tidy({ on, projects, notify, home = os.homedir(), disk = () => fs.statfsSync(home), platform = process.platform, at = Date.now(), commands = commandLines }) {
+  const full = () => {
+    const { blocks, bavail } = disk()
+    return bavail * 10 <= blocks
+  }
+  if (tidying || !full()) return false
+  const stop = () => ['measuring', 'sorting'].includes(now.status) || projects().some((project) => project.busy)
+  const due = on && !(at - Date.parse(load('tidied', null)?.at) < DAY)
+  if (due && stop()) return false // it waits for a quiet moment, and says nothing before it has tried
+  if (due) {
+    tidying = true
+    const rows = []
+    try {
+      const root = fs.realpathSync(home)
+      for (const place of PLACES) {
+        if (!place[platform]) continue
+        if (stop()) break
+        const folder = path.join(root, place[platform])
+        const known = projects().map((project) => ({ ...project, path: real(project.path) }))
+        // All that is in a project folder stays, also what the person could pick to go.
+        if (known.some((project) => holds(project.path, folder)) || !(await removable(folder, known, root))) continue
+        const size = await empty(folder, place, at - 7 * DAY, stop, commands).catch(() => 0)
+        if (size) rows.push({ name: place.name, size })
+      }
+    } finally {
+      tidying = false
+      save('tidied', { at: new Date(at).toISOString(), freed: rows.reduce((sum, row) => sum + row.size, 0), rows })
+    }
+  }
+  if (full() && !(at - load('toldFull', 0) < DAY)) {
+    save('toldFull', at)
+    notify('Your storage is nearly full', 'Open Health in Orkovo to choose what can go.')
+  }
+  return due
+}

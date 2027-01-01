@@ -66,7 +66,7 @@ export default function HomePage() {
       {(low || !room) && (
         <p className="mt-auto text-center text-[13px] text-tone-amber-fg">
           {low ? 'This computer is low on storage.' : 'This computer is low on memory, so tasks may be slow.'}
-          {low && state.trashName && <> <a href="#/clean-up" className="text-foreground underline underline-offset-4">Clean up</a></>}
+          {low && <> <a href="#/health" className="text-foreground underline underline-offset-4">Clean up</a></>}
           <span className="sr-only"> {Math.round(memory.free / 1e9)} GB of memory and {Math.round(disk.free / 1e9)} GB of storage are free.</span>
         </p>
       )}

@@ -7,13 +7,14 @@ import { useWidth } from '@/components/resize'
 import { TaskDrawer } from '@/components/task-drawer'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { Spinner } from '@/components/ui/spinner'
+import { newAddress } from '@/lib/format'
 import { go, request, SIDES, StoreContext, viewsOf, type Project, type SpaceId, type State, type View } from '@/lib/api'
 import AddProjectPage from '@/pages/add-project'
 import AgentsPage from '@/pages/agents'
 import ChatsPage from '@/pages/chats'
-import CleanUpPage from '@/pages/clean-up'
 import DashboardPage from '@/pages/dashboard'
 import { DesignPage, DesignsPage, ImportDesignPage } from '@/pages/designs'
+import HealthPage from '@/pages/health'
 import HomePage from '@/pages/home'
 import ProjectPage from '@/pages/project'
 import SchedulesPage from '@/pages/schedules'
@@ -27,9 +28,6 @@ declare const __VERSION__: string
 
 /** A server from before the first steps does not know who is ready. */
 const canSetUp = (state: State) => state.version === __VERSION__
-
-/** The board, list and flow of tasks and the form for a new one are gone, so an old link to them leads to the chats. */
-const newAddress = (path: string) => path.replace(/^\/tasks\/?$/, '/chats').replace(/^\/projects\/([^/]+)\/tasks\/?$/, '/projects/$1/chat').replace(/^\/tasks\/new(\/[^/]+)?.*$/, '/chats/new$1')
 
 function readPath() {
   const path = location.hash.slice(1) || '/'
@@ -68,7 +66,7 @@ function Page({ path, view, space }: { path: string; view: View; space: SpaceId 
   if (name === 'schedules') return <SchedulesPage />
   // Each side has its own, so what is filled in does not go along to the other one.
   if (name === 'agents') return <AgentsPage key={space} />
-  if (name === 'clean-up') return <CleanUpPage />
+  if (name === 'health') return <HealthPage />
   if (name === 'settings') return id === 'computer' ? <ComputerPage /> : id === 'factory' || tab === 'factory' ? <FactoryPage key={space} space={space} /> : !id && view === 'both' ? <CombinedPage /> : <AccountsPage space={space} />
   return <HomePage />
 }
@@ -166,7 +164,7 @@ export default function App() {
     )
   // The settings of a side can be opened before it is ready. A side with a folder on it needs no first steps, and neither does Combined.
   // A reference can lead to the other side, so it is looked up all the same.
-  const settingUp = view !== 'both' && !project?.both && (setup === 'saved' || (canSetUp(state) && !state.spaces[view].ready && !shared)) && !['settings', 'add', 'clean-up', 'ref'].includes(path.split('/')[1])
+  const settingUp = view !== 'both' && !project?.both && (setup === 'saved' || (canSetUp(state) && !state.spaces[view].ready && !shared)) && !['settings', 'add', 'health', 'ref'].includes(path.split('/')[1])
   return (
     <StoreContext value={store}>
       <SidebarProvider style={{ '--sidebar-width': menuWidth ? `${menuWidth}px` : '260px' } as CSSProperties}>

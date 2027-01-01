@@ -14,7 +14,7 @@ export const openFind = () => dispatchEvent(new Event(OPEN))
 type Found = { group: string; name: string; /** Its reference, such as T-42. */ ref?: string; also?: string; word: string; tone?: Tone; live?: boolean; to: string; act?: () => void }
 const PLACES: [string, string, string][] = [
   ['Dashboard', 'stats numbers overview chart projects', '/dashboard'], ['AI accounts', 'settings sign in claude openai google default plan claude.ai obsidian', '/settings'], ['Agents', 'skills faces', '/agents'], ['Factory settings', 'steps model effort permissions worktrees subagents agents', '/settings/factory'], ['Coding standards', 'rules marketing seo', '/settings/standards'], ['Design systems', 'colours fonts', '/settings/design'],
-  ['This computer', 'settings vs code start login storage', '/settings/computer'], ['Schedules', 'reminder repeat', '/schedules'], ['Add a project', 'folder', '/add'], ['Clean up storage', 'disk space', '/clean-up'],
+  ['This computer', 'settings vs code start login', '/settings/computer'], ['Schedules', 'reminder repeat', '/schedules'], ['Add a project', 'folder', '/add'], ['Health', 'firewall cpu gpu memory storage disk space clean up', '/health'],
 ]
 
 /** Finds a task, chat, project or page of this side, and starts a new chat from the same words. */
@@ -65,7 +65,7 @@ function Finder({ close }: { close: () => void }) {
     ...(isGiven(typed, state.refs) && !work.some((item) => item.ref === typed) ? [{ group: 'Reference', name: `Open ${typed}`, word: '', to: `/ref/${typed}` }] : []),
     ...work,
     ...pick(projects.map((project) => ({ group: 'Projects', name: project.name, also: project.tags.join(' '), word: '', to: `/projects/${project.id}` }))),
-    ...(words.length ? pick(PLACES.filter(([, , to]) => to !== '/clean-up' || state.trashName).map(([name, also, to]) => ({ group: 'Go to', name, also, word: '', to }))) : []),
+    ...(words.length ? pick(PLACES.map(([name, also, to]) => ({ group: 'Go to', name, also, word: '', to }))) : []),
     ...(words.length && projects.length ? [{ group: 'New', name: `Start a chat: “${text.trim()}”`, word: '', to: '/', act: () => drafts.set(`home ${view}`, text.trim()) }] : []),
   ]
   const now = Math.min(at, found.length - 1)

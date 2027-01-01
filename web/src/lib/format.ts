@@ -387,6 +387,14 @@ export function when(iso?: string | null) {
   if (days > 1 && days < 7) return `${date.toLocaleDateString('en-GB', { weekday: 'long' })} ${clock(iso)}`
   return `${date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${clock(iso)}`
 }
+/** "today at 09:12" or "15 December", with the year when it is another one. */
+export function cleanedOn(iso: string) {
+  const date = new Date(iso)
+  const now = new Date()
+  return date.toDateString() === now.toDateString() ? `today at ${clock(iso)}` : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric' })
+}
+/** In the last 24 hours. */
+export const lately = (iso: string) => Date.now() - Date.parse(iso) < 864e5
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 export function repeats(days: number[]) {
   const sorted = [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7))
@@ -396,6 +404,9 @@ export function repeats(days: number[]) {
 }
 export const gigabytes = (bytes: number) => Math.round(bytes / 1e9)
 export const size = (bytes: number) => (bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0)} GB`)
-export const nearlyFull = ({ free, total }: { free: number; total: number }) => free < total * 0.05
+/** 90% used or more, which is also when the server cleans by itself. */
+export const nearlyFull = ({ free, total }: { free: number; total: number }) => free * 10 <= total
+/** An old link still leads somewhere: the task board, list, flow and form are gone into the chats, and Clean up storage is part of Health. */
+export const newAddress = (path: string) => path.replace(/^\/tasks\/?$/, '/chats').replace(/^\/projects\/([^/]+)\/tasks\/?$/, '/projects/$1/chat').replace(/^\/tasks\/new(\/[^/]+)?.*$/, '/chats/new$1').replace(/^\/clean-up\/?$/, '/health')
 /** Whether a story goes on following its end. What grows late, like a picture, also leaves the end behind, so only a move up is the person's. `top` is where it was before. */
 export const followsEnd = (follows: boolean, top: number, box: { scrollTop: number; scrollHeight: number; clientHeight: number }) => box.scrollHeight - box.scrollTop - box.clientHeight < 60 || (follows && box.scrollTop >= top)

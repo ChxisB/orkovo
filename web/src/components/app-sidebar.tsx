@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { BotIcon, CalendarClockIcon, ChevronRightIcon, FolderIcon, FolderOpenIcon, HouseIcon, LayoutDashboardIcon, MessageSquareIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunIcon } from 'lucide-react'
+import { BotIcon, CalendarClockIcon, ChevronRightIcon, FolderIcon, FolderOpenIcon, HeartPulseIcon, HouseIcon, LayoutDashboardIcon, MessageSquareIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunIcon } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { Chip, Word } from '@/components/bits'
 import { timeOf, TodoCount, useChats } from '@/components/chat'
@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarSeparator } from '@/components/ui/sidebar'
 import { payerOf, SIDES, useRead, useStore, viewsOf, withSteps, type Chat, type Project, type Task, type Use, type View } from '@/lib/api'
-import { AI, aiName, goingOf, limitName, menuLines, planLines, planWords, plural, SPACE, VIEW, waits, wordOf, type Listed } from '@/lib/format'
+import { AI, aiName, goingOf, limitName, menuLines, nearlyFull, planLines, planWords, plural, SPACE, VIEW, waits, wordOf, type Listed } from '@/lib/format'
 import { chatsOf, openIn } from '@/lib/kept'
 import { cn } from '@/lib/utils'
 
@@ -21,6 +21,7 @@ const PAGES = [
   { to: '/chats', name: 'Chats', icon: MessageSquareIcon },
   { to: '/schedules', name: 'Schedules', icon: CalendarClockIcon },
   { to: '/agents', name: 'Agents', icon: BotIcon },
+  { to: '/health', name: 'Health', icon: HeartPulseIcon },
 ]
 /** A line of the menu. */
 const ROW = 'h-[30px] gap-2.5 text-[13px] [&>svg]:text-muted-foreground'
@@ -39,6 +40,7 @@ export function AppSidebar({ path, project: opened, onSwap, width, onWidth }: { 
   const [folded, setFolded] = useState<Record<string, boolean | undefined>>({})
   const { resolvedTheme, setTheme } = useTheme()
   const needYou = waits(tasks)
+  const full = nearlyFull(state.machine.disk)
   const isOn = (to: string) => (to === '/' ? path === '/' : path.startsWith(to) && !path.startsWith('/chats/new'))
   // Combined is there once it can have something in it.
   const combined = view === 'both' || state.projects.some((project) => project.both) || Boolean(state.spaces.work.ready && state.spaces.personal.ready)
@@ -88,6 +90,7 @@ export function AppSidebar({ path, project: opened, onSwap, width, onWidth }: { 
               <SidebarMenuItem key={page.to}>
                 <SidebarMenuButton asChild isActive={isOn(page.to)} className={ROW}><a href={`#${page.to}`} aria-current={isOn(page.to) ? 'page' : undefined}><page.icon />{page.name}</a></SidebarMenuButton>
                 {page.to === '/' && needYou > 0 && <SidebarMenuBadge className="top-[5px]! text-tone-amber-fg!" aria-label={needs(needYou)}>{needYou}</SidebarMenuBadge>}
+                {page.to === '/health' && full && <SidebarMenuBadge className="top-[5px]!"><span aria-hidden className="size-2 rounded-full bg-tone-amber" /><span className="sr-only">Storage is nearly full</span></SidebarMenuBadge>}
               </SidebarMenuItem>
             ))}
           </SidebarMenu>
@@ -152,7 +155,7 @@ const whole = (used: number) => (used < 1 ? used : Math.round(used))
 const percent = (used: number) => (used > 0 && used < 1 ? 'under 1%' : `${whole(used)}%`)
 
 /** What GET /api/use says. It is read every 5 seconds while the page can be seen, and at once when it can be again. */
-function useUse() {
+export function useUse() {
   const [asked, setAsked] = useState(0)
   useEffect(() => {
     let timer = 0

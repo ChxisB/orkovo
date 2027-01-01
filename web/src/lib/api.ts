@@ -212,9 +212,15 @@ export type State = {
   standards: Standard[]; standardKinds: string[]; designs: Design[]; designsSynced: string | null
   cloud: { syncedAt: string | null; items: CloudSchedule[] }
   artifacts: { scannedAt: string | null; items: Artifact[]; syncing: { done: number; total: number } | null }
-  machine: { memory: { total: number; free: number }; disk: { total: number; free: number }; room: number }
+  machine: { memory: { total: number; free: number; used?: number | null }; disk: { total: number; free: number }; room: number }
   storage: Storage; trashName: string // empty where cleaning up does not work
+  /** Whether old files that programs make again are deleted when storage is 90% full. Null where Orkovo can't do that. */
+  autoClean: boolean | null
+  /** The last time it did that, if ever. */
+  tidied: { at: string; freed: number; rows: { name: string; size: number }[] } | null
 }
+/** What GET /api/health says about this computer. Null is what Orkovo can't tell here. */
+export type Health = { firewall: boolean | null; model: string | null; system: string | null; chip: string | null; cores: number | null; graphics: string[] | null; since: string | null }
 /** Something that can go: `sure` when it comes back by itself, `task` when it is that task's worktree. */
 export type Leftover = { id: number; name: string; after: string; place: string; size: number; sure: boolean; task?: string; problem?: string }
 /** What Claude found to clean up. `inTrash` and `removed` are the bytes that went since it looked. */
@@ -227,7 +233,7 @@ export type Context = {
   agents: string[]; sessions: { id: string; title: string; updatedAt: string }[]; readAt: string; notes: string; noteFolders: string[]
 }
 /** How much of this computer Orkovo uses, in percent of all of it, and for which task or chat. `kind` '' is Orkovo itself. Null is no figure. */
-export type Use = { cpu: number | null; gpu: number | null; rows: { kind: 'task' | 'chat' | ''; id: string; title: string; projectId: string; cpu: number; gpu: number | null }[] }
+export type Use = { cpu: number | null; gpu: number | null; rows: { kind: 'task' | 'chat' | ''; id: string; title: string; projectId: string; cpu: number; gpu: number | null }[]; /** The whole computer. A server from before this does not say. */ all?: { cpu: number | null; gpu: number | null } }
 /** What was done, counted by the server over every task there ever was. `days` ends today, and `worked` is in milliseconds for the last 7 days. */
 export type Stats = { days: string[]; projects: Record<string, { done: number; perDay: number[]; worked: number; /** When a task or a chat there was last active, or empty. */ last: string }> }
 /**
