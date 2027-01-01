@@ -72,7 +72,8 @@ a part and do it later.
 | Can I see and steer my chats? | Yes. Every Claude Code chat in your projects is [in one list](#chats), with your tasks |
 | Can I see what a chat used? | Yes. **TODOs** in the [top bar](#the-top-bar-and-the-sidebar) of a chat shows the lines changed, the cost, the tokens and your limits |
 | Can I commit and push from a chat? | Yes. **Git** in the [top bar](#the-top-bar-and-the-sidebar) of a chat commits, pulls, pushes and opens a pull request |
-| How much of my computer does it use? | The bottom left shows the CPU and GPU that Orkovo uses. Press it to see each task and chat |
+| How much of my computer does it use? | The bottom left shows the CPU and GPU that Orkovo uses. Press it to see each task and chat. **Health** shows the whole computer |
+| Can it keep my disk from filling up? | Partly. Switch it on at **Health**, and at 90% full it deletes old caches and build files that programs make again. The rest you choose there |
 | Can I see how my projects are doing? | Yes. The [Dashboard](#dashboard) shows all of them, and each one has an Overview |
 | Can it work through a list by itself? | Yes. Put tasks in [a plan](#plans) and let the plan run |
 | What if my plan runs out? | The work waits, and [carries on by itself](#when-a-plan-runs-out) when your plan starts again |
@@ -869,8 +870,8 @@ two plans counts as one account.
   other side, also when they have the same tag.
 - **Chats follow the project.** A chat that began with another account goes on as
   a copy, with the account of its project's side, or of the plan in use.
-- **This computer** has what counts for both: starting when you log in, writing in
-  chats of other programs, and cleaning up storage.
+- **This computer** has what counts for both: starting when you log in, and writing
+  in chats of other programs. Storage is on **Health**, also for both.
 
 ### One folder on both sides
 
@@ -1124,12 +1125,32 @@ run in the cloud.
 </details>
 
 <details>
-<summary><b>Cleaning up storage</b></summary>
+<summary><b>Health and cleaning up storage</b></summary>
 
 <br>
 
-In **Settings**, **This computer**, press **Clean up storage**. Orkovo measures your home
-folder, and Claude sees only names, sizes and dates, never what is in a file.
+**Health** in the menu shows the whole computer: whether its firewall is on, how
+busy its CPU and GPU are, its memory and storage, and what kind of computer it is.
+Where Orkovo can't read something, it says so. Orkovo never turns the firewall on
+or off. When it is off, the page says where your system does that. An amber dot
+on **Health** means storage is 90% full or more.
+
+**Cleaning by itself.** **Clean up by itself at 90%** on Health is the switch. It
+starts switched off, and Orkovo deletes nothing by itself until you switch it on.
+You can switch it off again at any time.
+
+- **When:** storage is 90% full or more and no project is busy, at most once a day.
+- **What is deleted for good:** downloads kept by npm, pip, Yarn, CocoaPods,
+  Homebrew, Rust and NuGet, programs that npx fetched and that are not running,
+  and build files of Go and Xcode. Only what has not changed for 7 days.
+  Programs download or build it again when they need it.
+- **What never goes:** your own files, anything in a project folder, logs, and
+  anything that is not in the list above. No AI chooses.
+- When that does not make enough room, or the switch is off, Orkovo tells you with
+  a notification, once a day.
+
+**Cleaning up yourself.** On Health, press **Start looking**. Orkovo measures your
+home folder, and Claude sees only names, sizes and dates, never what is in a file.
 You choose what goes.
 
 - It moves to the Trash, or on Windows to the Recycle Bin. The room comes back
@@ -1211,6 +1232,10 @@ flowchart LR
 | Notifications | Yes | Yes | Needs `notify-send` |
 | Desktop app | Yes | Yes | Yes, needs WebKitGTK 4.1 |
 | Import .doc files | Yes | No, save as .docx | No, save as .docx |
+| Health: CPU, memory, storage, what computer it is | Yes | Yes | Yes |
+| Health: firewall on or off | Yes | Yes, where Windows lets it be read | With `ufw` or `firewalld` |
+| Health: GPU | Yes | Yes | NVIDIA. For AMD how busy it is, without its name |
+| Clean up by itself | Yes | Yes, without Homebrew, Xcode and CocoaPods | Yes, without Xcode and CocoaPods |
 | Clean up storage | macOS 15 or newer | Yes | Yes |
 | Live view of a website, API or document | Yes | Yes | Yes |
 | Live view of an Android app | Yes | Yes | Yes |
@@ -1225,7 +1250,7 @@ flowchart LR
   phone version.
 - **Windows:** a small black window can show for a moment when you log in.
 - **Linux inside Windows (WSL):** Orkovo can't start by itself or clean up
-  storage there.
+  storage there, and can't read the firewall, which Windows guards.
 
 ## Change the code
 

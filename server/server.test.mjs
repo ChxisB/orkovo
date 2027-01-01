@@ -2784,14 +2784,23 @@ test('started by the app, it starts at login from the first time on, until the p
       }
     }
     fs.mkdirSync(path.join(home, '.orkovo'))
-    await during({}, async (ask) => assert.equal((await ask('GET', '/state')).startAtLogin, false, 'not for a copy that is only tried'))
+    const cleans = async (ask) => (await ask('GET', '/state')).autoClean
+    await during({}, async (ask) => {
+      assert.equal((await ask('GET', '/state')).startAtLogin, false, 'not for a copy that is only tried')
+      assert.equal(await cleans(ask), false)
+    })
     await during({ ORKOVO_APP: home }, async (ask) => {
       assert.equal((await ask('GET', '/state')).startAtLogin, true)
       assert.ok(fs.readFileSync(files.script.path, 'utf8').includes('\nexport ORKOVO_APP='))
       await ask('PATCH', '/settings', { startAtLogin: false })
       assert.equal(startsAtLogin(files), false)
+      assert.equal(await cleans(ask), false, 'off until the person switches it on, also in the app')
+      await ask('PATCH', '/settings', { autoClean: 'yes' })
+      assert.equal(await cleans(ask), false, 'only a plain true switches it on')
+      await ask('PATCH', '/settings', { autoClean: true })
+      assert.equal(await cleans(ask), true)
     })
-    await during({ ORKOVO_APP: home }, async (ask) => assert.equal((await ask('GET', '/state')).startAtLogin, false, 'off stays off'))
+    await during({ ORKOVO_APP: home }, async (ask) => assert.deepEqual([(await ask('GET', '/state')).startAtLogin, await cleans(ask)], [false, true], 'what the person chose stays'))
   }))
 
 test('on Windows, Claude and the folders it must stay out of are found in the way Windows writes them', () =>
@@ -5088,7 +5097,11 @@ test('the first steps set up a side at once: its projects and its factory', asyn
     const call = async (method, url, body) => (await fetch(link.origin + '/api/' + url, { method, headers: { cookie }, body: body && JSON.stringify(body) })).json()
     const { spaces } = await call('GET', 'state')
     assert.deepEqual([spaces.work.ready, spaces.personal.ready, spaces.personal.fromWork], [undefined, undefined, undefined])
-    assert.deepEqual(await call('GET', 'use'), { cpu: null, gpu: null, rows: [] }, 'a first reading has nothing to compare with')
+    const { all, ...own } = await call('GET', 'use')
+    assert.deepEqual([own, all.cpu], [{ cpu: null, gpu: null, rows: [] }, null], 'a first reading has nothing to compare with')
+    assert.deepEqual(Object.keys(await call('GET', 'health')), ['firewall', 'model', 'system', 'chip', 'cores', 'graphics', 'since'])
+    const { autoClean, tidied } = await call('GET', 'state')
+    assert.deepEqual([autoClean, tidied], [false, null], 'a copy that is only tried deletes nothing by itself')
     assert.deepEqual(spaces.work.factory.steps.map((item) => item.name), ['Plan', 'Build', 'Code review', 'Security', 'Test', 'Ship'])
 
     const inside = async () => (await call('POST', 'folders/inside', { path: root })).folders.map(({ name, about, side }) => [name, about.split(', ')[0], side])
@@ -6619,7 +6632,7 @@ test('the menu keeps every project, leads back to the chat that was left and say
   const project = (id, name, tags) => ({ id, name, path: `/made-up/${id}`, space: 'work', tags, factory: { steps: [], works: {} } })
   const task = (id, projectId, title) => ({ id, projectId, title, kind: 'task', status: 'failed', runs: [], steps: [], step: '', updatedAt: new Date().toISOString() })
   const side = { ready: true, provider: 'claude', ai: { claude: { signedIn: true, limits: [] }, openai: { signedIn: false }, google: { signedIn: false } } }
-  const state = { version: '1.2.3', projects: [project('shop', 'Shop', ['web']), project('api', 'Payments', [])], standards: [], designs: [], tasks: [task('a', 'shop', 'Fix the basket'), task('b', 'api', 'Fix the refunds')], spaces: { work: side, personal: side } }
+  const state = { version: '1.2.3', projects: [project('shop', 'Shop', ['web']), project('api', 'Payments', [])], standards: [], designs: [], tasks: [task('a', 'shop', 'Fix the basket'), task('b', 'api', 'Fix the refunds')], spaces: { work: side, personal: side }, machine: { disk: { total: 100, free: 11 } } }
   const { SidebarProvider } = await load('components/ui/sidebar')
   const html = (element) => renderToStaticMarkup(createElement(StoreContext.Provider, { value: { state, view: 'work', space: 'work' } }, createElement(SidebarProvider, null, element)))
   const words = (element) => html(element).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
@@ -6630,6 +6643,11 @@ test('the menu keeps every project, leads back to the chat that was left and say
   assert.match(menu, /href="#\/projects\/api\/chat"[^]*?Payments/)
   assert.match(menu, /href="#\/projects\/shop"[^]*?Shop/)
   assert.match(menu, /Orkovo 1\.2\.3/)
+  // The mark on Health has words too, and comes at 90% full.
+  assert.match(menu, /href="#\/health"/)
+  assert.doesNotMatch(menu, /Storage is nearly full/)
+  state.machine.disk.free = 10
+  assert.match(html(createElement(AppSidebar, { path: '/health', onSwap() {}, onWidth() {} })), /Storage is nearly full/)
 
   const line = (chat, todo, on = false) => words(createElement(Right, { line: { chat: { id: 'c', state: 'done', ...chat }, todo, at: new Date().toISOString() }, on }))
   assert.equal(line({ state: 'ask' }), 'Answer')
@@ -6646,6 +6664,22 @@ test('the menu keeps every project, leads back to the chat that was left and say
 
   const { ProjectOverview } = await load('components/project-overview')
   assert.match(words(createElement(ProjectOverview, { project: state.projects[0] })), /New chat Draft/)
+})
+
+test('storage is nearly full from 90% used, and the old Clean up storage address leads to Health', async () => {
+  const { nearlyFull, newAddress } = await import('../web/src/lib/format.ts')
+  assert.deepEqual([11, 10, 0].map((free) => nearlyFull({ free, total: 100 })), [false, true, true])
+  assert.deepEqual(['/clean-up', '/clean-up/', '/health', '/tasks'].map(newAddress), ['/health', '/health', '/health', '/chats'])
+})
+
+test('Health says when it last cleaned: the time for today, the date before that, with the year when it is another one', async () => {
+  const { cleanedOn, lately } = await import('../web/src/lib/format.ts')
+  const now = new Date()
+  const noon = (year, month, day) => new Date(year, month, day, 12).toISOString()
+  assert.equal(cleanedOn(noon(now.getFullYear(), now.getMonth(), now.getDate())), 'today at 12:00')
+  assert.match(cleanedOn(noon(now.getFullYear(), now.getMonth(), now.getDate() === 1 ? 2 : 1)), /^[12] [A-Z][a-z]+$/)
+  assert.equal(cleanedOn(noon(now.getFullYear() - 1, 11, 15)), `15 December ${now.getFullYear() - 1}`)
+  assert.deepEqual([23, 25].map((hours) => lately(new Date(Date.now() - hours * 36e5).toISOString())), [true, false])
 })
 
 test('a chat stays at its end when something in it grows late, until the person scrolls up', async () => {
@@ -8589,4 +8623,200 @@ for (let n = 0; n <= 200; n++) {
     child.kill()
     await until(() => gone(child.pid))
   }
+})
+
+test('cleaning by itself deletes only old files that are made again, and only when the disk is nearly full', async () => {
+  const { tidy } = await import('./storage.mjs')
+  // Not under ORKOVO_HOME, which is never deleted from. The real home folder is never given to `tidy` here.
+  const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'orkovo-tidy-'))
+  const [npm, pip, go, yarn, npx] = {
+    darwin: ['.npm/_cacache/content-v2', 'Library/Caches/pip', 'Library/Caches/go-build', 'Library/Caches/Yarn', '.npm/_npx'],
+    linux: ['.npm/_cacache/content-v2', '.cache/pip', '.cache/go-build', '.cache/yarn', '.npm/_npx'],
+    win32: ['AppData/Local/npm-cache/_cacache/content-v2', 'AppData/Local/pip/Cache', 'AppData/Local/go-build', 'AppData/Local/Yarn/Cache', 'AppData/Local/npm-cache/_npx'],
+  }[process.platform]
+  const at = (name) => path.join(home, name)
+  const put = (name) => (fs.mkdirSync(path.dirname(at(name)), { recursive: true }), fs.writeFileSync(at(name), Buffer.alloc(20_000, 1)))
+  const DAY = 24 * 60 * 60 * 1000
+  const later = Date.now() + 8 * DAY // by then, what is made now is old
+  const fresh = (name) => (put(name), fs.utimesSync(at(name), new Date(later), new Date(later)))
+  const there = (...names) => names.map((name) => fs.existsSync(at(name)))
+  const told = []
+  let program
+  const projects = [{ path: at(`${yarn}/v6/mine`), busy: false }]
+  const clean = (change = {}) => tidy({ on: true, home, at: later, disk: () => ({ blocks: 100, bavail: 10 }), projects: () => projects, notify: (...text) => told.push(text), ...change })
+  try {
+    store.save('tidied', null)
+    store.save('toldFull', null)
+    const old = [`${npm}/sha512/ab/one`, `${pip}/wheels/old.whl`, `${go}/00/object`, `${npx}/gone/node_modules/tool/index.js`]
+    const stays = [`${go}/fuzz/found`, `${npx}/used/old.js`, `${yarn}/v6/pack/x`, `${yarn}/v6/mine/work.txt`, 'Documents/keep.txt', 'code/shop/x']
+    for (const name of [...old, ...stays]) put(name)
+    for (const name of [`${pip}/wheels/new.whl`, `${npx}/used/new.js`]) fresh(name)
+    // Links into a folder of the person's own: neither the link nor what it points to may go. Windows lets anyone make a junction.
+    const links = [`${pip}/documents`, `${npx}/gone-too`]
+    for (const name of links) fs.symlinkSync(at('Documents'), at(name), 'junction')
+    fs.symlinkSync(at('Documents'), at(`${npx}/gone/linked`), 'junction') // goes with its folder, as a link only
+    // A program that still runs from a folder npx made for it. It is as old as the others.
+    const script = `${npx}/running/node_modules/tool/server.js`
+    fs.mkdirSync(path.dirname(at(script)), { recursive: true })
+    fs.writeFileSync(at(script), 'setInterval(() => {}, 1000)')
+    program = spawn(process.execPath, [at(script)], { stdio: 'ignore' })
+    const kept = [...stays, `${pip}/wheels/new.whl`, `${npx}/used/new.js`, ...links, script]
+
+    assert.equal(await clean({ disk: () => ({ blocks: 100, bavail: 11 }) }), false, 'under 90% full')
+    assert.equal(await clean({ projects: () => [{ path: at('code/shop'), busy: true }] }), false, 'a project is busy')
+    assert.deepEqual([there(...old).includes(false), told.length], [false, 0])
+
+    assert.equal(await clean({ on: false }), false)
+    assert.deepEqual([there(...old).includes(false), told.length], [false, 1], 'switched off, it only tells')
+    assert.match(told[0].join(' '), /nearly full.*Health/)
+    assert.equal(await clean({ projects: () => [{ path: home, busy: false }] }), true)
+    assert.deepEqual([there(...old).includes(false), told.length], [false, 1], 'all in a project folder stays')
+    store.save('tidied', null)
+
+    assert.equal(await clean(), true)
+    assert.deepEqual(there(...old), old.map(() => false))
+    assert.deepEqual(there(...kept), kept.map(() => true))
+    assert.ok(!fs.existsSync(at(`${npx}/gone`)), 'a whole folder goes')
+    const { at: when, freed, rows } = store.load('tidied', null)
+    assert.equal(when, new Date(later).toISOString())
+    assert.deepEqual(rows.map((row) => row.name), ['npm downloads', 'Programs that npx fetched', 'pip downloads', 'Go build files'])
+    assert.equal(freed, rows.reduce((sum, row) => sum + row.size, 0))
+    assert.ok(freed >= 60_000 && freed < 200_000, `${freed}`)
+    assert.equal(told.length, 1, 'told once a day')
+
+    put(`${pip}/wheels/more.whl`)
+    assert.equal(await clean({ at: later + 1000 }), false, 'once a day')
+    assert.deepEqual(there(`${pip}/wheels/more.whl`), [true])
+    assert.equal(await clean({ at: later + DAY + 1000 }), true)
+    assert.deepEqual(there(`${pip}/wheels/more.whl`), [false])
+    assert.equal(told.length, 2, 'still full a day later')
+
+    // A system that does not say what runs keeps every one of npx.
+    put(`${npx}/unknown/tool.js`)
+    assert.equal(await clean({ at: later + 2 * DAY + 2000, commands: async () => null }), true)
+    assert.deepEqual(there(`${npx}/unknown/tool.js`, script), [true, true])
+
+    // Room was made, so there is nothing to tell.
+    let looks = 0
+    assert.equal(await clean({ at: later + 4 * DAY, disk: () => ({ blocks: 100, bavail: looks++ ? 30 : 10 }) }), true)
+    assert.equal(told.length, 3)
+  } finally {
+    program?.kill()
+    store.save('tidied', null)
+    store.save('toldFull', null)
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('health: what each system tells about the computer is read, and nothing that names this one', async () => {
+  const { readHealth } = await import('./machine.mjs')
+  // A pretend set of programs. One that is not there, or that ends with an error, fails as the real one would.
+  const call = (answers, errors = {}) => async (program) => {
+    const name = path.basename(program)
+    if (name in answers) return { stdout: answers[name] }
+    throw Object.assign(new Error('failed'), { stdout: errors[name] })
+  }
+  const own = { cores: os.cpus().length }
+  const secrets = ['C02SECRET123', '11111111-2222-3333-4444-555555555555', 'Anas-MacBook']
+
+  const mac = (wall) => readHealth({
+    platform: 'darwin',
+    call: call({
+      socketfilterfw: wall,
+      sw_vers: 'ProductName:\t\tmacOS\nProductVersion:\t\t27.3.1\nBuildVersion:\t\t26C91\n',
+      sysctl: 'Apple M4 Pro\nMac16,8\n',
+      system_profiler: JSON.stringify({ SPHardwareDataType: [{ machine_name: 'MacBook Pro', serial_number: secrets[0], platform_UUID: secrets[1], local_host_name: secrets[2] }] }),
+      ioreg: `    "IOPlatformSerialNumber" = "${secrets[0]}"\n    "model" = "Apple M4 Pro"\n`,
+    }),
+  })
+  const { since, ...read } = await mac('Firewall is enabled. (State = 1)\n')
+  assert.deepEqual(read, { firewall: true, model: 'MacBook Pro (Mac16,8)', system: 'macOS 27.3.1', chip: 'Apple M4 Pro', graphics: ['Apple M4 Pro'], ...own })
+  assert.ok(Date.parse(since) < Date.now())
+  assert.ok(secrets.every((secret) => !JSON.stringify(read).includes(secret)), 'no serial number, id or name')
+  assert.equal((await mac('Firewall is disabled. (State = 0)')).firewall, false)
+  assert.equal((await mac('Firewall is set to block all non-essential incoming connections. (State = 2)')).firewall, true)
+  const silent = await readHealth({ platform: 'darwin', call: call({}) })
+  assert.deepEqual([silent.firewall, silent.model, silent.system, silent.graphics], [null, null, null, null], 'each part fails on its own')
+
+  const windows = (found) => readHealth({ platform: 'win32', ps: async () => ({ stdout: JSON.stringify(found) }) })
+  const pc = await windows({ firewall: ['True', 'True', 'True'], maker: 'Dell Inc.', model: 'XPS 15', graphics: ['Intel Iris Xe', 'NVIDIA GeForce RTX 3050'], serial: secrets[0] })
+  assert.deepEqual([pc.firewall, pc.model, pc.graphics, pc.system], [true, 'Dell Inc. XPS 15', ['Intel Iris Xe', 'NVIDIA GeForce RTX 3050'], os.version()])
+  assert.ok(!JSON.stringify(pc).includes(secrets[0]))
+  assert.equal((await windows({ firewall: ['True', 'False', 'True'] })).firewall, false, 'on only when every profile is')
+  const refused = await windows({ maker: 'System manufacturer', model: 'To Be Filled By O.E.M.' })
+  assert.deepEqual([refused.firewall, refused.model, refused.graphics], [null, null, null])
+  assert.equal((await readHealth({ platform: 'win32', ps: async () => Promise.reject(new Error('no PowerShell')) })).firewall, null)
+
+  const linux = ({ ufw, firewalld, env = {}, nvidia } = {}) => readHealth({
+    platform: 'linux',
+    env,
+    exists: (file) => Boolean(firewalld) && file === '/usr/sbin/firewalld',
+    read: (file) => {
+      const text = { '/etc/ufw/ufw.conf': ufw, '/etc/os-release': 'NAME="Ubuntu"\nPRETTY_NAME="Ubuntu 26.04 LTS"\n', '/sys/class/dmi/id/sys_vendor': 'LENOVO\n', '/sys/class/dmi/id/product_name': '20XW\n' }[file]
+      if (text === undefined) throw new Error('ENOENT')
+      return text
+    },
+    // systemctl ends with an error when the service is not active.
+    call: call({ ...(firewalld === 'active' && { systemctl: 'active\n' }), ...(nvidia && { 'nvidia-smi': nvidia }) }, { systemctl: firewalld && `${firewalld}\n` }),
+  })
+  const lenovo = await linux({ ufw: '# comment\nENABLED=yes\n', nvidia: 'NVIDIA GeForce RTX 4070, 12\n' })
+  assert.deepEqual([lenovo.firewall, lenovo.model, lenovo.system, lenovo.graphics], [true, 'LENOVO 20XW', 'Ubuntu 26.04 LTS', ['NVIDIA GeForce RTX 4070']])
+  const firewalls = [{ ufw: 'ENABLED=no\n' }, { ufw: 'ENABLED=no\n', firewalld: 'active' }, { firewalld: 'active' }, { firewalld: 'inactive' }, {}, { ufw: 'ENABLED=yes\n', env: { WSL_DISTRO_NAME: 'Ubuntu' } }]
+  assert.deepEqual(await Promise.all(firewalls.map(async (setup) => (await linux(setup)).firewall)), [false, true, true, false, null, null])
+})
+
+test('use: the whole computer is read, besides what Orkovo uses', async (t) => {
+  const { coresInUse, parseDeviceUse, parseWindows, reading } = await import('./use.mjs')
+  const { parseNvidia, parseVmStat } = await import('./machine.mjs')
+
+  // Programs (without what can be dropped), wired and compressed memory: (700 - 20 + 200 + 120) pages of 16 KB.
+  const vmStat = 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 30.\nPages wired down: 200.\nPages purgeable: 20.\n"Translation faults": 9.\nAnonymous pages: 700.\nPages stored in compressor: 300.\nPages occupied by compressor: 120.\n'
+  assert.equal(parseVmStat(vmStat), 1000 * 16384)
+  assert.equal(parseVmStat(''), null)
+  if (process.platform === 'darwin') {
+    const { memory } = await (await import('./machine.mjs')).machine()
+    assert.ok(memory.used > 0 && memory.used <= memory.total, JSON.stringify(memory))
+  }
+
+  const cores = coresInUse()
+  const cpus = (user, idle) => [{ times: { user, nice: 0, sys: 0, idle, irq: 0 } }]
+  assert.equal(cores(1000, cpus(0, 0)), null, 'nothing to compare with')
+  assert.equal(cores(6000, cpus(300, 700)), 30)
+  assert.equal(cores(40_000, cpus(400, 800)), null, 'after a long pause')
+  assert.equal(cores(41_000, cpus(500, 800)), 100)
+
+  assert.equal(parseDeviceUse('"PerformanceStatistics" = {"Device Utilization %"=39,"x"=1}\n{"Device Utilization %"=7}'), 39)
+  assert.equal(parseDeviceUse(''), null)
+  assert.deepEqual(parseNvidia('NVIDIA GeForce RTX 4070, 12\nTesla K80, [N/A]\n'), [{ name: 'NVIDIA GeForce RTX 4070', busy: 12 }, { name: 'Tesla K80', busy: NaN }])
+
+  const engine = (percent, pid, number) => `gpu ${percent} pid_${pid}_luid_0x00000000_0x0000D6B8_phys_0_eng_${number}_engtype_3D\r`
+  const card = (...lines) => parseWindows(['now 1', ...lines].join('\n')).card
+  assert.equal(card(), null, 'a card that tells nothing')
+  assert.equal(card('gpu'), 0)
+  assert.equal(card('gpu', engine(40, 100, 0), engine(70, 100, 3), engine(35, 200, 0)), 75, 'one engine, used by two programs')
+  assert.equal(card('gpu', engine(80, 100, 0), engine(80, 200, 0)), 100)
+
+  t.mock.method(console, 'error', () => {})
+  const failed = await reading(async () => Promise.reject(new Error('no ps')), async () => 12)
+  assert.deepEqual([failed.rows, failed.cpu, failed.all.gpu], [[], null, 12], 'the whole computer is read also when the programs are not')
+  assert.equal((await reading(async () => ({ rows: [] }), async () => Promise.reject(new Error('no card')))).all.gpu, null)
+})
+
+test('use and health: one real reading on this system has the right form', async () => {
+  const { reading } = await import('./use.mjs')
+  const { readHealth } = await import('./machine.mjs')
+  const percent = (value) => value === null || (value >= 0 && value <= 100)
+
+  await reading()
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  const { all } = await reading()
+  assert.equal(typeof all.cpu, 'number')
+  assert.ok(percent(all.cpu) && percent(all.gpu), JSON.stringify(all))
+
+  const { firewall, model, system, chip, cores, graphics, since } = await readHealth()
+  assert.ok([true, false, null].includes(firewall))
+  for (const text of [model, system, chip]) assert.ok(text === null || (typeof text === 'string' && text))
+  assert.ok(cores > 0)
+  assert.ok(graphics === null || graphics.every((name) => typeof name === 'string' && name))
+  assert.ok(Date.parse(since) <= Date.now())
 })
