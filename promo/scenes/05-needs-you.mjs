@@ -10,6 +10,7 @@ const ASKS = [
 ]
 
 export default {
+  title: 'Every question. One list.',
   projects: PROJECTS,
   ai: ASKS.flatMap(({ title, question, options }) => [
     { task: title, once: true, do: [{ result: { status: 'question', summary: 'One thing to ask before the plan.', question, options } }] },
@@ -36,7 +37,7 @@ export default {
   async run(d) {
     const left = (count) => d.wait(`document.querySelectorAll('[aria-label="Needs you"] li').length === ${count}`)
     d.say('Many tasks. One list of questions.')
-    await d.focus({ x: 768, y: 470 }, 740)
+    await d.focus({ x: 768, y: 400 }, 740, 0.9, 1020) // 16:9 leaves the sidebar out whole
     await d.pause(3.2)
     d.say('Answer with a click.')
     await d.pause(0.6)

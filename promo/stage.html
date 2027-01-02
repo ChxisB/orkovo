@@ -4,19 +4,25 @@
 <body style="margin:0">
 <canvas></canvas>
 <script>
-// Draws the pictures of a video from a recording: window, pointer, captions, a slow camera and the end card.
-// draw(t) depends only on t. 16:9 shows the whole window, 9:16 a close view that follows the action,
+// Draws the pictures of a video from a recording, in a dark showcase: a title, the app swinging in, captions word by word,
+// pages that slide when the app changes, a camera that follows the action and an animated end card.
+// draw(t) depends only on t. 16:9 shows most of the window, 9:16 a close view that follows the action,
 // with text kept 250 pixels from the top and 350 from the bottom, where apps that post it put their buttons.
-const BLUE = '#2563eb', INK = '#0a0a0a', MUTED = '#6b7280', LINE = '#e4e4e7', PAPER = '#f4f5f8'
+const INK = '#fafafa', MUTED = '#a1a1aa'
+const ACCENTS = ['#60a5fa', '#a78bfa', '#22d3ee']
 const PAGE = { w: 1280, h: 800 }
-const BAR = 40
+const BAR = 44
+const SWAP = 0.6
 const canvas = document.querySelector('canvas')
 const ctx = canvas.getContext('2d')
 const images = new Map()
-let take, W, H, logo
+let take, W, H, tall, times, title, logo, sheet, leaned, dots, grain
 
-const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
+const clamp = (value, low = 0, high = 1) => Math.min(high, Math.max(low, value))
 const ease = (k) => (k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2)
+const easeOut = (k) => 1 - (1 - clamp(k)) ** 3
+// Goes a little past its place and comes back.
+const pop = (k) => 1 + 2.7 * (clamp(k) - 1) ** 3 + 1.7 * (clamp(k) - 1) ** 2
 const lastAt = (items, t, time = (item) => item.t) => {
   let at = -1
   while (at + 1 < items.length && time(items[at + 1]) <= t) at++
@@ -35,22 +41,71 @@ function image(src) {
   return found
 }
 
-async function load(recording, { width, height, font, logoFile }) {
+function blank(w, h) {
+  const surface = document.createElement('canvas')
+  surface.width = w
+  surface.height = h
+  return surface
+}
+
+async function load(recording, options) {
   take = recording
-  W = canvas.width = width
-  H = canvas.height = height
-  const face = new FontFace('Geist', `url("${font}")`, { weight: '100 900' })
+  ;({ times, title } = options)
+  W = canvas.width = options.width
+  H = canvas.height = options.height
+  tall = H > W
+  sheet = blank(W, H)
+  leaned = blank(W, H)
+  const face = new FontFace('Geist', `url("${options.font}")`, { weight: '100 900' })
   document.fonts.add(await face.load())
-  logo = await image(logoFile)
+  logo = await image(options.logoFile)
+
+  const dot = blank(48, 48)
+  dot.getContext('2d').fillStyle = 'rgba(255, 255, 255, .09)'
+  dot.getContext('2d').fillRect(23, 23, 2, 2)
+  dots = ctx.createPattern(dot, 'repeat')
+  // A little still noise keeps the dark gradients from breaking into bands.
+  const noise = blank(256, 256)
+  const pixels = noise.getContext('2d').createImageData(256, 256)
+  for (let i = 0, seed = 1; i < pixels.data.length; i += 4) {
+    seed = (seed * 48271) % 2147483647
+    const grey = seed % 256
+    pixels.data.set([grey, grey, grey, 7], i)
+  }
+  noise.getContext('2d').putImageData(pixels, 0, 0)
+  grain = ctx.createPattern(noise, 'repeat')
+}
+
+function background(t) {
+  ctx.fillStyle = '#07070c'
+  ctx.fillRect(0, 0, W, H)
+  const glows = [['37, 99, 235', 0.16, 0.2, 0.55], ['124, 58, 237', 0.88, 0.7, 0.6], ['8, 145, 178', 0.45, 1.02, 0.45]]
+  glows.forEach(([colour, fx, fy, size], at) => {
+    const x = W * (fx + 0.14 * Math.sin(t * 0.45 + at * 2.1))
+    const y = H * (fy + 0.1 * Math.cos(t * 0.38 + at * 1.3))
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, Math.max(W, H) * size)
+    glow.addColorStop(0, `rgba(${colour}, .34)`)
+    glow.addColorStop(1, `rgba(${colour}, 0)`)
+    ctx.fillStyle = glow
+    ctx.fillRect(0, 0, W, H)
+  })
+  ctx.save()
+  ctx.translate((t * 8) % 48, (t * 5) % 48)
+  ctx.fillStyle = dots
+  ctx.fillRect(-48, -48, W + 96, H + 96)
+  ctx.restore()
+  ctx.fillStyle = grain
+  ctx.fillRect(0, 0, W, H)
 }
 
 // Where the camera looks: it glides from one place to the next.
 function camera(t) {
-  const keys = take.focus.length ? take.focus : [{ t: 0, x: PAGE.w / 2, y: PAGE.h / 2, w: 720 }]
+  const all = take.focus.length ? take.focus : [{ t: 0, x: PAGE.w / 2, y: PAGE.h / 2, w: 720 }]
+  const keys = all.map((key) => ({ ...key, wide: key.wide ?? clamp(key.w + 300, 960, PAGE.w) }))
   let from = keys[0], to = keys[0], since = 0
   const mix = (time) => {
-    const k = ease(clamp((time - since) / (to.seconds ?? 0.9), 0, 1))
-    return { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, w: from.w + (to.w - from.w) * k }
+    const k = ease(clamp((time - since) / (to.seconds ?? 0.9)))
+    return { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, w: from.w + (to.w - from.w) * k, wide: from.wide + (to.wide - from.wide) * k }
   }
   for (const key of keys.slice(1)) {
     if (key.t > t) break
@@ -61,64 +116,92 @@ function camera(t) {
   return mix(t)
 }
 
-function card(x, y, w, h, radius) {
-  ctx.save()
-  ctx.shadowColor = 'rgba(15, 23, 42, .16)'
-  ctx.shadowBlur = 48
-  ctx.shadowOffsetY = 18
-  ctx.fillStyle = '#fff'
-  ctx.beginPath()
-  ctx.roundRect(x, y, w, h, radius)
-  ctx.fill()
-  ctx.restore()
+// The window on the canvas, and the part of the page that it shows.
+function view(look) {
+  // The close view: never fewer than 540 page pixels across, so it stays sharp. The wide one moves in a little.
+  const box = tall ? { x: 40, y: 470, w: 1000, h: 1060, radius: 28 } : { x: 264, y: 150, w: 1392, h: 870, radius: 18 }
+  const w = tall ? clamp(look.w, 540, PAGE.w) : look.wide
+  const h = Math.min(PAGE.h, w * box.h / box.w)
+  // A card wider than the page is high makes the window shorter, so nothing is cut at the sides.
+  box.h = box.w * h / w
+  return { box, crop: { x: clamp(look.x - w / 2, 0, PAGE.w - w), y: clamp(look.y - h / 2, 0, PAGE.h - h), w, h } }
 }
 
-/** A plain window with the recorded page in it. `crop` is the part of the page that is shown. */
-function windowed(picture, t, { x, y, w, h, radius }, crop) {
-  card(x, y, w, h + BAR, radius)
-  ctx.save()
-  ctx.beginPath()
-  ctx.roundRect(x, y, w, h + BAR, radius)
-  ctx.clip()
-  ctx.fillStyle = '#fafafa'
-  ctx.fillRect(x, y, w, BAR)
-  ctx.fillStyle = '#d4d4d8'
-  for (const dot of [0, 1, 2]) {
-    ctx.beginPath()
-    ctx.arc(x + 24 + dot * 20, y + BAR / 2, 6, 0, Math.PI * 2)
-    ctx.fill()
-  }
-  text('Orkovo', x + w / 2, y + BAR / 2 + 6, 500, 17, MUTED)
+/** A dark window with the recorded page in it, drawn on `sheet`. `s` is the time in the take, for the pointer. */
+function windowed(picture, look, s) {
+  const { box: { x, y, w, h, radius }, crop } = view(look)
+  const g = sheet.getContext('2d')
+  g.clearRect(0, 0, W, H)
+  g.save()
+  g.shadowColor = 'rgba(99, 102, 241, .5)'
+  g.shadowBlur = 90
+  g.shadowOffsetY = 24
+  g.fillStyle = '#0a0a0a'
+  g.beginPath()
+  g.roundRect(x, y, w, h + BAR, radius)
+  g.fill()
+  g.restore()
+  g.save()
+  g.beginPath()
+  g.roundRect(x, y, w, h + BAR, radius)
+  g.clip()
+  g.fillStyle = '#18181b'
+  g.fillRect(x, y, w, BAR)
+  ;['#ff5f57', '#febc2e', '#28c840'].forEach((colour, dot) => {
+    g.fillStyle = colour
+    g.beginPath()
+    g.arc(x + 26 + dot * 22, y + BAR / 2, 7, 0, Math.PI * 2)
+    g.fill()
+  })
+  g.font = '500 18px Geist'
+  g.textAlign = 'center'
+  g.fillStyle = MUTED
+  g.fillText('Orkovo', x + w / 2, y + BAR / 2 + 6)
   const real = picture.naturalWidth / PAGE.w
-  ctx.drawImage(picture, crop.x * real, crop.y * real, crop.w * real, crop.h * real, x, y + BAR, w, h)
-  ctx.fillStyle = LINE
-  ctx.fillRect(x, y + BAR - 1, w, 1)
-  // The pointer and its clicks, on the page.
-  const scale = w / crop.w
-  const place = (point) => [x + (point.x - crop.x) * scale, y + BAR + (point.y - crop.y) * scale]
+  g.drawImage(picture, crop.x * real, crop.y * real, crop.w * real, crop.h * real, x, y + BAR, w, h)
+  g.fillStyle = 'rgba(255, 255, 255, .1)'
+  g.fillRect(x, y + BAR - 1, w, 1)
+  if (s !== undefined) hand(g, s, x, y + BAR, w / crop.w, crop)
+  g.restore()
+  g.strokeStyle = 'rgba(255, 255, 255, .16)'
+  g.lineWidth = 1.5
+  g.beginPath()
+  g.roundRect(x, y, w, h + BAR, radius)
+  g.stroke()
+  return y + (h + BAR) / 2
+}
+
+// The pointer and its clicks, on the page.
+function hand(g, s, x, y, scale, crop) {
+  const place = (point) => [x + (point.x - crop.x) * scale, y + (point.y - crop.y) * scale]
   for (const click of take.clicks) {
-    const age = (t - click) / 0.45
-    if (age < 0 || age > 1) continue
-    ctx.globalAlpha = 0.4 * (1 - age)
-    ctx.fillStyle = BLUE
-    ctx.beginPath()
-    ctx.arc(...place(pointer(click)), (7 + 24 * age) * scale, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.globalAlpha = 1
+    for (const late of [0, 0.12]) {
+      const age = (s - click - late) / 0.5
+      if (age < 0 || age > 1) continue
+      g.globalAlpha = 1 - age
+      g.strokeStyle = ACCENTS[late ? 1 : 0]
+      g.fillStyle = 'rgba(96, 165, 250, .18)'
+      g.lineWidth = 3 * scale
+      g.beginPath()
+      g.arc(...place(pointer(click)), (6 + 38 * easeOut(age)) * scale, 0, Math.PI * 2)
+      g.fill()
+      g.stroke()
+      g.globalAlpha = 1
+    }
   }
-  ctx.translate(...place(pointer(t)))
-  ctx.scale(scale * 1.15, scale * 1.15)
-  ctx.shadowColor = 'rgba(0, 0, 0, .3)'
-  ctx.shadowBlur = 6
-  ctx.shadowOffsetY = 2
-  ctx.fillStyle = INK
-  ctx.strokeStyle = '#fff'
-  ctx.lineWidth = 1.6
-  ctx.lineJoin = 'round'
+  g.translate(...place(pointer(s)))
+  g.scale(scale * 1.25, scale * 1.25)
+  g.shadowColor = 'rgba(0, 0, 0, .6)'
+  g.shadowBlur = 8
+  g.shadowOffsetY = 3
+  g.fillStyle = '#fff'
+  g.strokeStyle = '#0a0a0a'
+  g.lineWidth = 1.4
+  g.lineJoin = 'round'
   const arrow = new Path2D('M0 0V17L4.3 13.2L7.2 19.6L10.4 18.2L7.5 12H13.2Z')
-  ctx.stroke(arrow)
-  ctx.fill(arrow)
-  ctx.restore()
+  g.fill(arrow)
+  g.shadowColor = 'transparent'
+  g.stroke(arrow)
 }
 
 function pointer(t) {
@@ -130,18 +213,70 @@ function pointer(t) {
   return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k }
 }
 
+// The sheet as if it leans back, its top farther away than its bottom.
+function lean(tilt, middle) {
+  const g = leaned.getContext('2d')
+  g.clearRect(0, 0, W, H)
+  const STRIPS = 120
+  const at = (v) => {
+    const near = 1 / (1 + (0.5 - v) * tilt)
+    return { near, y: middle + (v * H - middle) * near * Math.cos(tilt) }
+  }
+  for (let i = 0; i < STRIPS; i++) {
+    const top = at(i / STRIPS), bottom = at((i + 1) / STRIPS), { near } = at((i + 0.5) / STRIPS)
+    g.drawImage(sheet, 0, i * H / STRIPS, W, H / STRIPS, W / 2 * (1 - near), top.y, W * near, bottom.y - top.y + 1)
+  }
+  return leaned
+}
+
+/** Puts the sheet on the picture, moved, scaled and leaning around the middle of the window. */
+function place(middle, { x = 0, y = 0, scale = 1, tilt = 0, alpha = 1 } = {}) {
+  ctx.save()
+  ctx.globalAlpha = clamp(alpha)
+  ctx.translate(W / 2 + x, middle + y)
+  ctx.scale(scale, scale)
+  ctx.drawImage(tilt ? lean(tilt, middle) : sheet, -W / 2, -middle)
+  ctx.restore()
+}
+
+const pictureAt = (s) => image(take.frames[Math.max(0, lastAt(take.frames, s))].src)
+
+async function app(t, s) {
+  // It swings in under the title, and away before the end card.
+  const into = easeOut((t - (times.intro - 0.3)) / 0.9)
+  const away = ease(clamp((t - times.outro) / 0.55))
+  const pose = { y: (1 - into) * H * 0.7 + away * H * 0.2, scale: (0.82 + 0.18 * into) * (1 - 0.3 * away), tilt: (1 - into) * 0.7 + away * 0.6, alpha: into * 3 * (1 - away) }
+  const swap = take.swaps.find((one) => s >= one.from && s < one.t + SWAP)
+  if (!swap) return place(windowed(await pictureAt(s), camera(s), s), pose)
+  // The old page is held until the new one is there. Then it slides out and the new one slides in.
+  if (s < swap.t) return place(windowed(await pictureAt(swap.from), camera(swap.from), s), pose)
+  const k = ease(clamp((s - swap.t) / SWAP))
+  const arc = Math.sin(Math.PI * k)
+  place(windowed(await pictureAt(swap.from), camera(swap.from)), { x: -k * W, scale: 1 - 0.16 * arc, alpha: 1 - 0.7 * k })
+  place(windowed(await pictureAt(s), camera(s), s), { x: (1 - k) * W, scale: 1 - 0.16 * arc, alpha: 0.3 + 0.7 * k })
+}
+
+function font(weight, size, g = ctx) {
+  g.font = `${weight} ${size}px Geist`
+  g.letterSpacing = size >= 40 ? `${-size / 50}px` : '0px'
+}
+
 function text(words, x, y, weight, size, colour) {
-  ctx.font = `${weight} ${size}px Geist`
-  ctx.letterSpacing = size >= 40 ? `${-size / 60}px` : '0px'
+  font(weight, size)
   ctx.textAlign = 'center'
   ctx.fillStyle = colour
   ctx.fillText(words, x, y)
 }
 
+function gradient(from, to, shift = 0) {
+  const fill = ctx.createLinearGradient(from + shift, 0, to + shift, 0)
+  ACCENTS.forEach((colour, at) => fill.addColorStop(at / (ACCENTS.length - 1), colour))
+  return fill
+}
+
 // Lines of about the same length, no wider than `most`.
 function wrap(words, most, weight, size) {
-  ctx.font = `${weight} ${size}px Geist`
-  ctx.letterSpacing = `${-size / 60}px`
+  font(weight, size)
   const lines = (width) => words.split(' ').reduce((all, word) => {
     const joined = all.length ? `${all.at(-1)} ${word}` : word
     if (all.length && ctx.measureText(joined).width <= width) all[all.length - 1] = joined
@@ -158,64 +293,141 @@ function paragraph(words, y, weight, size, colour, most) {
   lines.forEach((line, at) => text(line, W / 2, y + (at - (lines.length - 1) / 2) * size * 1.22, weight, size, colour))
 }
 
-function caption(t) {
-  const at = lastAt(take.captions, t)
-  if (at < 0) return
-  const { text: words, t: since } = take.captions[at]
-  // The first one is there from the first picture.
-  const shown = at === 0 ? 1 : clamp((t - since) / 0.25, 0, 1)
-  const tall = H > W
-  ctx.globalAlpha = shown
-  ctx.fillStyle = BLUE
+// A caption that rises word by word, `age` seconds after it was said.
+function rising(words, age, alpha, lift) {
+  const size = tall ? 68 : 52
+  const lines = wrap(words, tall ? 920 : 1600, 650, size)
+  let number = 0
+  lines.forEach((line, row) => {
+    let x = W / 2 - ctx.measureText(line).width / 2
+    const y = (tall ? 380 : 100) + (row - (lines.length - 1) / 2) * size * 1.2 - lift
+    let before = ''
+    for (const word of line.split(' ')) {
+      const k = easeOut((age - number++ * 0.06) / 0.4)
+      if (k > 0) {
+        ctx.save()
+        ctx.globalAlpha = alpha * k
+        ctx.textAlign = 'left'
+        ctx.fillStyle = INK
+        ctx.shadowColor = 'rgba(0, 0, 0, .6)'
+        ctx.shadowBlur = 24
+        if (k < 1) ctx.filter = `blur(${(1 - k) * 10}px)`
+        ctx.fillText(word, x + ctx.measureText(before).width, y + (1 - k) * 34)
+        ctx.restore()
+        font(650, size)
+      }
+      before += `${word} `
+    }
+  })
+}
+
+function caption(t, s) {
+  const at = lastAt(take.captions, s)
+  if (t < times.intro || at < 0) return
+  const alpha = 1 - clamp((t - times.outro) / 0.25)
+  // The first one starts with the app, the others when they are said.
+  const age = at === 0 ? t - times.intro : s - take.captions[at].t
+  if (at > 0 && age < 0.2) rising(take.captions[at - 1].text, 9, alpha * (1 - age / 0.2), age * 200)
+  const wide = 130 * easeOut(age / 0.5)
+  ctx.globalAlpha = alpha
+  ctx.fillStyle = gradient(W / 2 - 65, W / 2 + 65)
   ctx.beginPath()
-  ctx.roundRect(W / 2 - 32, tall ? 258 : 34, 64, 6, 3)
+  ctx.roundRect(W / 2 - wide / 2, tall ? 252 : 24, wide, 6, 3)
   ctx.fill()
-  const rise = (1 - shown) * 12
-  paragraph(words, (tall ? 380 : 100) + rise, 600, tall ? 66 : 48, INK, tall ? 920 : 1600)
   ctx.globalAlpha = 1
+  rising(take.captions[at].text, age - (at > 0 ? 0.15 : 0), alpha, 0)
+}
+
+function mark(x, y, size) {
+  ctx.save()
+  ctx.shadowColor = 'rgba(139, 92, 246, .8)'
+  ctx.shadowBlur = 70
+  ctx.drawImage(logo, x - size / 2, y - size / 2, size, size)
+  ctx.restore()
+}
+
+// Rings that keep leaving the logo.
+function rings(x, y, t, reach) {
+  ctx.lineWidth = 2
+  for (let ring = 0; ring < 3; ring++) {
+    const k = (t * 0.6 + ring / 3) % 1
+    ctx.strokeStyle = `rgba(167, 139, 250, ${0.4 * (1 - k)})`
+    ctx.beginPath()
+    ctx.arc(x, y, 70 + k * reach, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+}
+
+// The opening: the feature's name. All of it is there from the first picture, which apps show before the video plays.
+function opening(t) {
+  const out = clamp((t - (times.intro - 0.5)) / 0.4) ** 2
+  if (out >= 1) return
+  const middle = tall ? 900 : 560
+  const zoom = 1 + 0.16 * (1 - easeOut(t / 0.8)) + 0.03 * t
+  ctx.save()
+  ctx.globalAlpha = 1 - out
+  ctx.translate(W / 2, middle - out * H * 0.22)
+  ctx.scale(zoom, zoom)
+  ctx.translate(-W / 2, -middle)
+  const top = middle - (tall ? 300 : 250)
+  rings(W / 2, top, t, 320)
+  mark(W / 2, top, 130 * (0.8 + 0.2 * pop(t / 0.6)))
+  ctx.font = '600 30px Geist'
+  ctx.letterSpacing = '14px'
+  ctx.textAlign = 'center'
+  ctx.fillStyle = MUTED
+  ctx.fillText('ORKOVO', W / 2 + 7, top + 140)
+  const size = tall ? 128 : 120
+  const lines = wrap(title, tall ? 920 : 1600, 750, size)
+  lines.forEach((line, at) => text(line, W / 2, middle + 60 + at * size * 1.12 + (1 - easeOut((t + 0.25 - at * 0.1) / 0.6)) * 70, 750, size, INK))
+  // The last line in colour, and the colour moves.
+  const last = lines.length - 1
+  const half = ctx.measureText(lines[last]).width / 2
+  text(lines[last], W / 2, middle + 60 + last * size * 1.12 + (1 - easeOut((t + 0.25 - last * 0.1) / 0.6)) * 70, 750, size, gradient(W / 2 - half, W / 2 + half, Math.sin(t * 2.2) * half * 0.5))
+  ctx.restore()
+}
+
+// One part of the end card, coming up `late` seconds after it starts.
+function enter(age, late, paint) {
+  const k = clamp((age - late) / 0.55)
+  if (k <= 0) return
+  ctx.save()
+  ctx.globalAlpha = clamp(k * 2)
+  ctx.translate(0, (1 - pop(k)) * 60)
+  paint()
+  ctx.restore()
 }
 
 function endCard(age) {
-  ctx.globalAlpha = clamp(age / 0.35, 0, 1)
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(0, 0, W, H)
-  const tall = H > W
-  const size = tall ? 210 : 150
-  ctx.drawImage(logo, (W - size) / 2, tall ? 540 : 200, size, size)
-  text('Orkovo', W / 2, tall ? 880 : 475, 650, tall ? 112 : 92, INK)
-  paragraph('Turns Claude, OpenAI, Google and OpenCode into a factory for your work.', tall ? 1030 : 578, 450, tall ? 50 : 40, MUTED, tall ? 880 : 1400)
-  text('github.com/ChxisB/orkovo', W / 2, tall ? 1270 : 720, 550, tall ? 48 : 38, BLUE)
-  text('Demo project. Scripted answers, waiting cut.', W / 2, tall ? 1530 : 990, 400, tall ? 30 : 24, MUTED)
-  ctx.globalAlpha = 1
+  const y = tall ? { logo: 600, name: 890, line: 1040, url: 1270, small: 1530 } : { logo: 250, name: 500, line: 600, url: 750, small: 990 }
+  const size = tall ? 220 : 170
+  rings(W / 2, y.logo, age, 380)
+  enter(age, 0.1, () => mark(W / 2, y.logo, size * (0.6 + 0.4 * pop((age - 0.1) / 0.6))))
+  enter(age, 0.3, () => text('Orkovo', W / 2, y.name, 750, tall ? 130 : 110, INK))
+  enter(age, 0.5, () => paragraph('Turns Claude, OpenAI, Google and OpenCode into a factory for your work.', y.line, 450, tall ? 50 : 40, '#d4d4d8', tall ? 880 : 1400))
+  enter(age, 0.75, () => {
+    const url = 'github.com/ChxisB/orkovo'
+    font(600, tall ? 46 : 38)
+    const wide = ctx.measureText(url).width + 90
+    ctx.fillStyle = gradient(W / 2 - wide / 2, W / 2 + wide / 2, Math.sin(age * 2) * 60)
+    ctx.shadowColor = 'rgba(99, 102, 241, .6)'
+    ctx.shadowBlur = 50
+    ctx.beginPath()
+    ctx.roundRect(W / 2 - wide / 2, y.url - 58, wide, 88, 44)
+    ctx.fill()
+    ctx.shadowColor = 'transparent'
+    text(url, W / 2, y.url, 650, tall ? 46 : 38, '#09090b')
+  })
+  enter(age, 1, () => text('Demo project. Scripted answers, waiting cut.', W / 2, y.small, 400, tall ? 30 : 24, MUTED))
 }
 
 async function draw(t) {
-  const picture = await image(take.frames[Math.max(0, lastAt(take.frames, t))].src)
-  const look = camera(Math.min(t, take.duration))
-  ctx.fillStyle = PAPER
-  ctx.fillRect(0, 0, W, H)
-  if (H > W) {
-    // The close view: never fewer than 540 page pixels across, so it stays sharp.
-    const box = { x: 40, y: 470, w: 1000, h: 1060, radius: 26 }
-    const w = clamp(look.w, 540, PAGE.w)
-    const h = Math.min(PAGE.h, w * box.h / box.w)
-    // A card wider than the page is high makes the window shorter, so nothing is cut at the sides.
-    box.h = box.w * h / w
-    windowed(picture, t, box, { x: clamp(look.x - w / 2, 0, PAGE.w - w), y: clamp(look.y - h / 2, 0, PAGE.h - h), w, h })
-  } else {
-    const box = { x: 296, y: 152, w: 1328, h: 830, radius: 16 }
-    // The whole window, moving a little toward what happens. It grows from its top, clear of the caption.
-    const zoom = 1 + clamp((PAGE.w - look.w) / PAGE.w, 0, 0.6) * 0.07
-    const on = [box.x + look.x / PAGE.w * box.w, box.y]
-    ctx.save()
-    ctx.translate(...on)
-    ctx.scale(zoom, zoom)
-    ctx.translate(-on[0], -on[1])
-    windowed(picture, t, box, { x: 0, y: 0, w: PAGE.w, h: PAGE.h })
-    ctx.restore()
-  }
-  caption(t)
-  if (t >= take.duration) endCard(t - take.duration)
+  background(t)
+  const s = clamp(t - times.intro, 0, take.duration)
+  if (t > times.intro - 0.3 && t < times.outro + 0.55) await app(t, s)
+  if (t < times.intro) opening(t)
+  caption(t, s)
+  if (t >= times.outro) endCard(t - times.outro)
   return canvas.toDataURL('image/jpeg', 0.97)
 }
 </script>

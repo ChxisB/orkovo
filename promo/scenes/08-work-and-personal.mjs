@@ -24,6 +24,7 @@ const shows = (words) => `document.body.innerText.includes('${words}')`
 const ACCOUNTS = { x: 720, y: 300 }
 
 export default {
+  title: 'Two lives. One app.',
   projects: PROJECTS,
   others: true,
   emails: { work: 'sam@work.example.com', personal: 'sam@home.example.com' },
@@ -51,22 +52,29 @@ export default {
 
   // Places are in page pixels (1280 × 800).
   async run(d) {
+    const ALL = 1280 // 16:9 keeps the whole page: the switch and the lists it changes are in the sidebar
     d.say('Work on one side. Personal on the other.')
-    await d.focus({ x: 420, y: 400 }, 840, 0.1)
+    await d.focus({ x: 420, y: 400 }, 840, 0.1, ALL)
     await d.pause(3)
-    await d.click(PERSONAL)
-    await d.wait(shows(CHATS[2][1]))
+    await d.move(PERSONAL)
+    await d.swap(async () => {
+      await d.click(PERSONAL)
+      await d.wait(shows(CHATS[2][1]))
+    })
     d.say('Each side has its own projects, tasks and chats.')
     await d.pause(3.5)
-    await d.click('a[href="#/settings"]')
-    await d.wait(shows('sam@home.example.com'))
+    await d.move('a[href="#/settings"]')
+    await d.swap(async () => {
+      await d.click('a[href="#/settings"]')
+      await d.wait(shows('sam@home.example.com'))
+    })
     d.say('And each side has its own AI account.')
-    await d.focus(ACCOUNTS, 880)
+    await d.focus(ACCOUNTS, 880, 0.9, ALL)
     await d.pause(2.5)
-    await d.focus({ x: 450, y: 300 }, 900)
+    await d.focus({ x: 450, y: 300 }, 900, 0.9, ALL)
     await d.click(WORK)
     await d.wait(shows('sam@work.example.com'))
-    await d.focus(ACCOUNTS, 880)
+    await d.focus(ACCOUNTS, 880, 0.9, ALL)
     await d.pause(3)
   },
 }

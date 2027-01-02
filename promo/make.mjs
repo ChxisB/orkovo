@@ -6,22 +6,23 @@
 // Needs a Mac with Node, Google Chrome and ffmpeg (with libx264). No packages.
 // It downloads the released Orkovo (VERSION in demo.mjs), runs it with made-up projects and a stand-in Claude in
 // /Users/Shared/orkovo-demo, records it, draws both shapes and checks the files. That folder is deleted at the end.
-// A video is one file in promo/scenes: its projects, scripted answers (see fake-claude.mjs), clicks and captions.
+// A video is one file in promo/scenes: its title, projects, scripted answers (see fake-claude.mjs), clicks and captions.
+// The app is recorded in dark mode. stage.html draws the show around it and music.mjs makes its track.
 import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { openChrome } from './chrome.mjs'
 import { DEMO, VERSION, release, startOrkovo } from './demo.mjs'
+import { music, timeline } from './music.mjs'
 import { record } from './record.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const videos = path.join(here, 'videos')
 const SHAPES = { '16x9': { width: 1920, height: 1080 }, '9x16': { width: 1080, height: 1920 } }
 const FPS = 30
-const END_CARD = 3
 
-async function render(take, server, name, { width, height }, out) {
+async function render(take, server, name, { width, height }, { title, times, sound }, out) {
   const assets = path.join(server, 'dist', 'assets')
   const font = fs.readdirSync(assets).find((file) => /^geist-latin-wght-normal.*\.woff2$/.test(file))
   const chrome = await openChrome(path.join(DEMO, `draw-${name}`), { width, height })
@@ -32,20 +33,20 @@ async function render(take, server, name, { width, height }, out) {
       if (tries > 100) throw new Error('The stage did not open.')
       else await new Promise((resolve) => setTimeout(resolve, 50))
     const recording = { ...take, frames: take.frames.map(({ t, file }) => ({ t, src: pathToFileURL(file).href })) }
-    const options = { width, height, font: pathToFileURL(path.join(assets, font)).href, logoFile: pathToFileURL(path.join(here, '..', '.github', 'readme', 'logo-light.svg')).href }
+    const options = { width, height, title, times, font: pathToFileURL(path.join(assets, font)).href, logoFile: pathToFileURL(path.join(here, '..', '.github', 'readme', 'logo-dark.svg')).href }
     await chrome.evaluate(`load(${JSON.stringify(recording)}, ${JSON.stringify(options)})`)
 
     encoder = spawn('ffmpeg', [
       '-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-',
-      '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000',
+      '-i', sound,
       '-vf', 'scale=in_color_matrix=bt601:in_range=pc:out_color_matrix=bt709:out_range=tv,format=yuv420p',
       '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
-      '-c:a', 'aac', '-b:a', '128k', '-shortest', '-movflags', '+faststart', out,
+      '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', out,
     ], { stdio: ['pipe', 'ignore', 'inherit'] })
     const encoded = new Promise((resolve, reject) => encoder.on('error', reject).on('close', (code) => (code ? reject(new Error(`ffmpeg failed (${code}).`)) : resolve())))
     encoded.catch(() => {})
     encoder.stdin.on('error', () => {})
-    for (let number = 0; number < Math.round((take.duration + END_CARD) * FPS); number++) {
+    for (let number = 0; number < Math.round(times.end * FPS); number++) {
       const picture = await chrome.evaluate(`draw(${number / FPS})`)
       if (!encoder.stdin.write(Buffer.from(picture.slice(picture.indexOf(',') + 1), 'base64')))
         await Promise.race([new Promise((resolve) => encoder.stdin.once('drain', resolve)), encoded])
@@ -127,9 +128,13 @@ try {
     }
     if (take.version !== VERSION) throw new Error(`The page reported version ${take.version}, not ${VERSION}.`)
     console.log(`${name}: page reported ${take.version}, ${take.frames.length} pictures, ${take.duration.toFixed(1)} s`)
+    const times = timeline(take.duration)
+    const inVideo = (t) => times.intro + t
+    const sound = path.join(DEMO, `${name}.wav`)
+    fs.writeFileSync(sound, music(times, { swaps: take.swaps.map((one) => inVideo(one.t)), clicks: take.clicks.map(inVideo), variant: parseInt(file) - 1 }))
     for (const [shape, size] of Object.entries(SHAPES)) {
       const out = path.join(videos, `${name}-${shape}.mp4`)
-      await render(take, server, shape, size, out)
+      await render(take, server, shape, size, { title: scene.title, times, sound }, out)
       check(out, size)
     }
   }

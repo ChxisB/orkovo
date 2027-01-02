@@ -19,6 +19,7 @@ let project
 let task
 
 export default {
+  title: 'An AI for every step.',
   projects: PROJECTS,
   others: true,
   ai: [
@@ -65,10 +66,11 @@ export default {
   async run(d) {
     const STEPS_VIEW = { x: 585, y: 400 }
     const CARD = { x: 640, y: 400 }
+    const ALL = 1280 // 16:9 keeps the whole page: the choice of AI opens at its bottom edge
     d.say('Claude builds. OpenAI reviews. Google tests.')
-    await d.focus(STEPS_VIEW, 750, 0.1)
+    await d.focus(STEPS_VIEW, 750, 0.1, ALL)
     await d.pause(2)
-    await d.focus(CARD, 864)
+    await d.focus(CARD, 864, 0.9, ALL)
     await d.click(row('Code review'))
     await d.pause(0.6)
     await d.click(who(2))
@@ -76,16 +78,21 @@ export default {
     await d.click(row('Code review', 'Close'))
     await d.pause(0.5)
     await d.click(row('Test'))
-    await d.pause(0.5)
+    // The last step's choice opens below the window: bring all of it into view.
+    await d.until(`(document.querySelector('${who(3)}').scrollIntoView({ behavior: 'smooth', block: 'center' }), true)`)
+    await d.pause(0.9)
     await d.click(who(3))
     d.say('Choose the AI for each step.')
     await d.pause(2)
     await d.click(row('Test', 'Close'))
-    await d.focus(STEPS_VIEW, 750)
+    await d.until(`(${FACTORY}.scrollIntoView({ behavior: 'smooth' }), true)`)
+    await d.focus(STEPS_VIEW, 750, 0.9, ALL)
     await d.pause(2.6)
 
-    await d.until(`(location.hash = '#/tasks/${task}', true)`)
-    await d.wait(`document.body.innerText.includes('Only guests who are coming')`, 0.2)
+    await d.swap(async () => {
+      await d.until(`(location.hash = '#/tasks/${task}', true)`)
+      await d.wait(`document.body.innerText.includes('Only guests who are coming')`, 0.2)
+    })
     d.say('Each step says who did it.')
     await d.focus({ x: 490, y: 500 }, 740, 0.1)
     await d.pause(1)

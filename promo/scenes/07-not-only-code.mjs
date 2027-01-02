@@ -57,6 +57,7 @@ const show = (at) => `(${LIST}.scrollTo({ top: ${LIST}.children[${at}].getBoundi
 let task
 
 export default {
+  title: 'Facts, checked.',
   projects: PROJECTS.map((project) => (project.name !== 'Summer Fair' ? project : { ...project, files: {
     ...project.files,
     'park-sizes.md': list('Park sizes', 'The most people each park takes for an event.', SIZES),
@@ -127,10 +128,13 @@ export default {
     await d.wait(`document.body.innerText.includes('All 5 facts match their source.')`, 30)
     await d.pause(1)
     d.cue('report')
-    await d.click('button[aria-label="Make smaller"]')
+    await d.move('button[aria-label="Make smaller"]')
+    await d.swap(async () => {
+      await d.click('button[aria-label="Make smaller"]')
+      await d.wait(`document.body.innerText.includes('Read the document')`)
+    })
     // The layout changes all at once, so the view jumps to the answer rather than panning over half of it.
     await d.focus({ x: 380, y: 450 }, 760, 0.1)
-    await d.wait(`document.body.innerText.includes('Read the document')`)
     d.say('Then you get the answer, with its sources.')
     await d.pause(2)
     await d.click('text:Read the document')

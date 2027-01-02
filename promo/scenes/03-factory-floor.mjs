@@ -17,6 +17,7 @@ const run = (step, cue, result, ...tools) => ({
 })
 
 export default {
+  title: 'Meet the factory floor.',
   projects: PROJECTS,
   ai: [
     run('Plan this task', 'planned', { status: 'done', summary: 'Every morning, the guests who arrive tomorrow get an email.', plan: '## Plan\n\n1. Find the bookings that start tomorrow.\n2. Email each guest the arrival details.' },
@@ -54,7 +55,8 @@ export default {
   async run(d) {
     const shows = (machine) => d.wait(`document.querySelector('button[aria-label="${machine}"]')`)
     d.say('Your work moves down the line. Mistakes go back.')
-    await d.focus(FLOOR, 570)
+    // In 16:9 only the floor itself, which is the right half of the page.
+    await d.focus(FLOOR, 570, 0.9, 660)
     await shows('Plan, working')
     await d.pause(2.4)
     d.cue('planned')

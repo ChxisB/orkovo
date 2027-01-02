@@ -17,7 +17,7 @@ export async function record(scene, demo) {
   const folder = path.join(demo.room, 'take')
   fs.mkdirSync(folder)
   const chrome = await openChrome(path.join(demo.room, 'chrome'), PAGE)
-  const take = { frames: [], pointer: [], clicks: [], focus: [], captions: [] }
+  const take = { frames: [], pointer: [], clicks: [], focus: [], captions: [], swaps: [] }
   const skips = [] // waiting that is cut out
   let at = { x: PAGE.width * 0.72, y: PAGE.height * 0.78 }
   let typed = 0
@@ -37,10 +37,20 @@ export async function record(scene, demo) {
     until,
     cue: demo.cue,
     say: (text) => take.captions.push({ t: now(), text }),
-    /** Where to look from now on: an element or a point, how many page pixels wide the close view is, and how long it takes to get there. */
-    async focus(where, width = 640, seconds = 0.9) {
+    /** `act` changes the whole page: the old one is held until the new one is there, and then the stage slides them. */
+    async swap(act) {
+      const from = now()
+      await act()
+      await pause(0.15) // the new page is painted
+      take.swaps.push({ from, t: now() })
+    },
+    /**
+     * Where to look from now on: an element or a point, how many page pixels wide the close view (9:16) is, how long it
+     * takes to get there, and how wide the 16:9 view is when a little wider than the close one is not right.
+     */
+    async focus(where, width = 640, seconds = 0.9, wide) {
       const { x, y } = typeof where === 'string' ? await box(where) : where
-      take.focus.push({ t: now(), x, y, w: width, seconds })
+      take.focus.push({ t: now(), x, y, w: width, seconds, wide })
     },
     async move(where, seconds = 0.7) {
       const to = typeof where === 'string' ? await box(where) : where
@@ -123,6 +133,7 @@ export function cut(take, start, end, skips) {
     pointer: take.pointer.map(moved),
     focus: take.focus.map(moved),
     captions: take.captions.map(moved),
+    swaps: take.swaps.map(({ from, t }) => ({ from: time(from), t: time(t) })),
     clicks: take.clicks.map(time),
   }
 }

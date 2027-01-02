@@ -54,7 +54,7 @@ export async function openChrome(profile, { width, height, scale = 1 }) {
     session = (await send('Target.attachToTarget', { targetId: page.targetId, flatten: true })).sessionId
     await send('Page.enable')
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false })
-    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] })
   } catch (error) {
     await close()
     throw error
