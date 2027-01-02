@@ -8,7 +8,7 @@ import readline from 'node:readline'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
-import { BPM, TRACKS, music, timeline } from './music.mjs'
+import { BPM, TRACKS, music, notesOf, timeline } from './music.mjs'
 import { cut } from './record.mjs'
 import { entryFor } from './script.mjs'
 
@@ -46,6 +46,51 @@ test('every video has its own track: on its beat, as long as the video, heard an
   assert.equal(heard.size, 8)
 })
 
+test('no tune is high or sharp', () => {
+  TRACKS.forEach(({ chords, parts }, variant) => {
+    // Every note of every part, over the four bars of chords, and the end card's top note.
+    const notes = [chords[0][1] + 12]
+    for (const [, pattern] of parts)
+      for (let i = 0; i < 4 * pattern.length; i++) {
+        const letter = pattern[i % pattern.length]
+        if (letter !== '.' && letter !== '-') notes.push(...notesOf(chords[Math.floor(i / 16) % chords.length], letter))
+      }
+    assert.ok(Math.max(...notes) <= 76, `highest note of track ${variant + 1}: ${Math.max(...notes)}`)
+    // How fast the wave moves for its size: high sounds move it fast.
+    const wav = music(timeline(8), { variant })
+    const samples = new Int16Array(wav.buffer, wav.byteOffset + 44, (wav.length - 44) / 2)
+    let moved = 0, size = 0
+    for (let i = 2; i < samples.length; i++) {
+      moved += (samples[i] - samples[i - 2]) ** 2
+      size += samples[i] ** 2
+    }
+    assert.ok(moved / size < 0.006, `sharpness of track ${variant + 1}: ${(moved / size).toFixed(4)}`)
+  })
+})
+
+test('the tune gives way to each kick and is back before the next', () => {
+  TRACKS.push({ chords: [[45, 69, 73, 76]], parts: [['pad', '1---------------', 1]] }) // one held A, 440 Hz
+  try {
+    const times = timeline(3)
+    const wav = music(times, { variant: TRACKS.length - 1 })
+    const samples = new Int16Array(wav.buffer, wav.byteOffset + 44, (wav.length - 44) / 2)
+    // How much of the A there is, apart from the drums, for 50 ms from `at` seconds after the third beat.
+    const a = (at) => {
+      const from = Math.round((times.intro + (2 * 60) / BPM + at) * 48000)
+      let s = 0, c = 0
+      for (let i = from; i < from + 2400; i++) {
+        s += samples[i * 2] * Math.sin((2 * Math.PI * 440 * i) / 48000)
+        c += samples[i * 2] * Math.cos((2 * Math.PI * 440 * i) / 48000)
+      }
+      return Math.hypot(s, c)
+    }
+    const dip = a(0.03) / a(0.41)
+    assert.ok(dip > 0.5 && dip < 0.85, `after the kick, against before the next: ${dip.toFixed(2)}`)
+  } finally {
+    TRACKS.pop()
+  }
+})
+
 test('a long note stays in tune', () => {
   // How often the wave repeats in the tenth of a second from `at`: where it best matches itself, shifted.
   const pitch = (samples, at, near) => {
@@ -60,13 +105,13 @@ test('a long note stays in tune', () => {
     const [before, top, after] = [match(best - 1), match(best), match(best + 1)]
     return 48000 / (best + (before - after) / (2 * (before - 2 * top + after)))
   }
-  for (const name of ['guitar', 'epiano', 'upright']) {
+  for (const name of ['guitar', 'epiano', 'upright', 'pad']) {
     TRACKS.push({ chords: [[45, 57, 61, 64]], parts: [[name, '1---------------', 1]] }) // one A, 220 Hz, for a whole bar
     try {
       const times = timeline(3)
       const wav = music(times, { variant: TRACKS.length - 1 })
       const samples = new Int16Array(wav.buffer, wav.byteOffset + 44, (wav.length - 44) / 2)
-      for (const later of [0.3, 1.5, 2.5]) {
+      for (const later of [0.7, 2.7, 4.7].map((beats) => (beats * 60) / BPM)) { // just before the next kick
         const heard = pitch(samples, times.intro + later, 220)
         assert.ok(Math.abs(heard / 220 - 1) < 0.01, `${name}, ${later} s in: ${heard.toFixed(1)} Hz, not 220`)
       }
