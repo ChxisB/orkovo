@@ -30,6 +30,7 @@ const PLAN = `## Gift cards at checkout
 3. Say in the confirmation email what the card paid.`
 
 export default {
+  title: 'See the change first.',
   projects: PROJECTS,
   ai: [
     { task: TASK, step: 'Plan this task', do: [{ result: { status: 'done', summary: 'Guests type a gift card code at checkout, and it comes off the total.', plan: PLAN, map: MAP } }] },

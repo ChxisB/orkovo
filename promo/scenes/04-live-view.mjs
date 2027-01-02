@@ -14,6 +14,7 @@ const tap = (ref) => [{ live: 'do', input: { action: 'tap', ref } }, { pause: 15
 const check = (id, result, note, ref) => [{ live: 'check', input: { id, result, note, ...(ref && { ref }) } }, { pause: 2200 }]
 
 export default {
+  title: 'It tests your website.',
   projects: PROJECTS,
   ai: [{
     task: TASK,
