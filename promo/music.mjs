@@ -1,19 +1,19 @@
 // The sound of each video: an original tune made here from sine waves and noise, so there is nobody to ask before
-// posting it. All eight are calm, between lo-fi and country, on one relaxed beat, with warm guitar, soft piano,
-// gentle bass and light drums. Each has its own key, chords, picking and melody. Each track rises under the title,
-// fills out when the app appears, brushes past with each change of page, taps with each click and ends with the end card.
+// posting it. All eight are upbeat instrumentals on one dance beat, with warm piano chords off the beat, muted guitar,
+// a round bouncing bass and a soft held pad, and nothing high or sharp. Each has its own key, chords, rhythm and
+// melody, led by the piano, the guitar or both. Each track rises under the title, bounces when the app appears,
+// brushes past with each change of page, taps with each click and ends with the end card.
 // Also the times of a video, as they sit on that beat.
 const RATE = 48000
-export const BPM = 82
+export const BPM = 124
 const STEPS = 4 // to a beat
 const BAR = 4 * STEPS
-const SWING = 0.2 // how late every second step comes
 
-// The same light drums under all eight.
+// The same drums under all eight.
 const DRUMS = [
-  ['softKick', 'x.........x.....', 0.45],
-  ['softSnare', '....x.......x...', 0.35],
-  ['brush', '..x...x...x...x.', 0.2, 0.25],
+  ['kick', 'x...x...x...x...', 0.6],
+  ['clap', '....x.......x...', 0.4],
+  ['shaker', '..x...x...x...x.', 0.22, 0.25],
 ]
 
 // One tune a video, in the order of promo/scenes. A chord is its bass note and three notes, as MIDI numbers, one to a
@@ -22,68 +22,79 @@ const DRUMS = [
 //   1-3 the chord's notes   4-6 an octave up   - holds the note before   . rest
 // The first part of a tune is also what is heard under the title.
 export const TRACKS = [
-  { // Say it: a country two-step in G, strummed, with the tune on the piano
-    chords: [[43, 55, 59, 62], [48, 55, 60, 64], [43, 55, 59, 62], [38, 54, 57, 62]],
+  { // Say it: G, the piano leads with a skipping tune
+    chords: [[43, 55, 59, 62], [48, 55, 60, 64], [40, 55, 59, 64], [38, 54, 57, 62]],
     parts: [
-      ['guitar', '....x-x-....x-x-', 0.15, -0.25],
-      ['epiano', '3---4---5---4-3-2-------1-2-3---', 0.22, 0.25],
-      ['upright', '0-------f-------', 0.45],
+      ['epiano', '4-.4-.5-..6-5-4-3-.3-.4-..3-2-..', 0.24, 0.2],
+      ['epiano', '..x...x...x...x.', 0.08, -0.3],
+      ['pad', 'x---------------', 0.07],
+      ['guitar', '1.3.2.3.1.3.2.3.', 0.18, -0.25],
+      ['upright', '..0-..0-..0-..o-', 0.45],
     ],
   },
-  { // See the change: lo-fi in F, held piano chords and a few guitar notes
-    chords: [[41, 57, 60, 64], [40, 55, 59, 62], [38, 53, 57, 60], [36, 52, 55, 59]],
+  { // See the change: C, from the F chord; the guitar leads over syncopated piano
+    chords: [[41, 57, 60, 65], [43, 55, 59, 62], [45, 57, 60, 64], [36, 55, 60, 64]],
     parts: [
-      ['epiano', 'x---------x-----', 0.13, -0.2],
-      ['guitar', '....5---4-------..3-4-5---4-....', 0.4, 0.3],
-      ['upright', '0-------..0-f---', 0.45],
+      ['epiano', 'x-----x-----x---', 0.14, -0.2],
+      ['pad', 'x---------------', 0.07],
+      ['guitar', '3-.4-.5-4-.3-.2-', 0.3, 0.3],
+      ['upright', '..0-..0-..0-..o-', 0.45],
     ],
   },
-  { // Factory floor: a walking country pick in D
-    chords: [[38, 54, 57, 62], [43, 55, 59, 62], [45, 57, 61, 64], [38, 54, 57, 62]],
+  { // Factory floor: D, the guitar's riff and the piano's answer take turns over a steady machine
+    chords: [[38, 54, 57, 62], [47, 54, 59, 62], [43, 55, 59, 62], [45, 57, 61, 64]],
     parts: [
-      ['guitar', '1-3-2-3-1-3-2-3-', 0.28, -0.25],
-      ['epiano', '5-------4---3---4-----------....', 0.2, 0.3],
-      ['upright', '0---....f---....', 0.5],
+      ['guitar', '1.1.4-.1..5-4-3-1.1.3.1.1.1.3.1.', 0.3, -0.25],
+      ['epiano', '..x...x...x...x.6-..5-..4-5-....', 0.18, 0.25],
+      ['pad', 'x---------------', 0.06],
+      ['upright', '..0...0...0...f.', 0.5],
     ],
   },
-  { // It tests your website: a late-night lo-fi in A minor
-    chords: [[45, 55, 60, 64], [38, 53, 57, 60], [43, 53, 59, 62], [48, 52, 55, 59]],
+  { // It tests your website: A, the piano leads off the beat, the guitar taps back
+    chords: [[45, 57, 61, 64], [40, 56, 59, 64], [42, 54, 57, 61], [38, 54, 57, 62]],
     parts: [
-      ['epiano', 'x-------..x-----', 0.13, -0.2],
-      ['guitar', '6---5-4-5-----......2-3-4---3-2-', 0.38, 0.3],
-      ['upright', '0---------0-----', 0.48],
+      ['epiano', '..4-5-..5-4-..3-..4-6-..5-......', 0.24, 0.2],
+      ['epiano', 'x-....x-....x-..', 0.1, -0.25],
+      ['pad', 'x---------------', 0.07],
+      ['guitar', '....1.2.....3.2.', 0.2, 0.3],
+      ['upright', '..o-..0-..o-..f-', 0.42],
     ],
   },
-  { // Every question, one list: slow finger picking in C
-    chords: [[36, 55, 60, 64], [45, 57, 60, 64], [41, 57, 60, 65], [43, 55, 59, 62]],
+  { // Every question, one list: F, the guitar leads with a singing line
+    chords: [[41, 57, 60, 64], [38, 53, 57, 60], [46, 53, 57, 62], [48, 55, 60, 64]],
     parts: [
-      ['guitar', '1-2-3-4-5-4-3-2-', 0.25, -0.25],
-      ['epiano', '5-----6-5---....4---3---2-------', 0.2, 0.3],
-      ['upright', '0-----------f---', 0.5],
+      ['guitar', '5-..5-4-..3-4-..6-5-..4-..3-....', 0.36, 0.2],
+      ['epiano', '..x-..x-..x-..x-', 0.08, -0.3],
+      ['pad', 'x---------------', 0.07],
+      ['upright', '..0-..0-..f-..o-', 0.45],
     ],
   },
-  { // An AI for every step: an easy country strum in E
+  { // An AI for every step: E, the guitar climbs step by step and the piano comes back down
     chords: [[40, 56, 59, 64], [45, 57, 61, 64], [37, 56, 61, 64], [47, 54, 59, 63]],
     parts: [
-      ['guitar', 'x-----x-x---x-x-', 0.12, -0.25],
-      ['epiano', '1-2-3-5-4---3---2-3-5-------....', 0.22, 0.25],
-      ['upright', '0-------f---f---', 0.45],
+      ['guitar', '1-2-3-4-5-..4-..1..2..3.....2.3.', 0.32, -0.25],
+      ['epiano', '..x-..x-..x-..x-6-..5-..4-3-....', 0.2, 0.25],
+      ['pad', 'x---------------', 0.07],
+      ['upright', '..0-..o-..0-..o-', 0.45],
     ],
   },
-  { // Facts, checked: a mellow lo-fi in B flat, the piano off the beat
-    chords: [[46, 57, 62, 65], [43, 58, 62, 65], [39, 55, 58, 62], [41, 57, 60, 63]],
+  { // Facts, checked: B flat, the piano leads in threes against the beat
+    chords: [[46, 53, 58, 62], [39, 55, 58, 63], [43, 55, 58, 62], [41, 57, 60, 65]],
     parts: [
-      ['epiano', '..x-----...x----', 0.14, -0.2],
-      ['guitar', '4---....6-5-4---5-------....3-4-', 0.38, 0.3],
-      ['upright', '0-----0-f-------', 0.45],
+      ['epiano', 'x--x--x---x-x---', 0.13, -0.2],
+      ['epiano', '4--5--4-3-..5---4--3--4-5-......', 0.2, 0.3],
+      ['pad', 'x---------------', 0.06],
+      ['guitar', '..1...1...2...2.', 0.22, 0.3],
+      ['upright', '..0-..0-...0..o-', 0.45],
     ],
   },
-  { // Two lives: a ballad in A
-    chords: [[45, 57, 61, 64], [42, 57, 61, 66], [38, 57, 62, 66], [40, 56, 59, 64]],
+  { // Two lives: E flat, one tune, two bars of it on the guitar and then two on the piano
+    chords: [[39, 55, 58, 63], [36, 55, 60, 63], [44, 56, 60, 63], [46, 53, 58, 62]],
     parts: [
-      ['guitar', '1---2---3---5---', 0.35, -0.25],
-      ['epiano', '3-----------5---4---6-------5---', 0.2, 0.25],
-      ['upright', '0---------------', 0.5],
+      ['guitar', '3-..4-5-..4-3-..5-..6-5-4-......1.3.2.3.1.3.2.3.1.3.2.3.1.3.2.3.', 0.3, -0.3],
+      ['epiano', '..x...x...x...x...x...x...x...x.3-..4-5-..4-3-..5-..6-5-4-......', 0.22, 0.3],
+      ['pad', 'x---------------', 0.07],
+      ['upright', '..0-..0-..0-..f-', 0.45],
     ],
   },
 ]
@@ -101,7 +112,7 @@ const hz = (note) => 440 * 2 ** ((note - 69) / 12)
 const sine = (f, t) => Math.sin(2 * Math.PI * f * t)
 
 /** The notes that a letter of a pattern stands for. */
-function notesOf([root, ...notes], letter) {
+export function notesOf([root, ...notes], letter) {
   if (letter === 'x') return notes
   if ('0fo'.includes(letter)) return [root + { 0: 0, f: 7, o: 12 }[letter]]
   return [notes[(letter - 1) % 3] + 12 * Math.floor((letter - 1) / 3)]
@@ -155,12 +166,12 @@ export function music({ intro, outro, end }, { swaps = [], clicks = [], variant 
 
   // Each takes (at, loudness, side).
   const drums = {
-    softKick: (at, gain) => add(at, 0.3, gain, (t) => Math.sin(2 * Math.PI * (46 * t + (55 / 32) * (1 - Math.exp(-32 * t)))) * Math.exp(-12 * t), 0, 0),
-    softSnare: (at, gain) => {
+    kick: (at, gain) => add(at, 0.3, gain, (t) => Math.sin(2 * Math.PI * (48 * t + (80 / 32) * (1 - Math.exp(-32 * t)))) * Math.exp(-11 * t), 0, 0),
+    clap: (at, gain) => {
       const body = soft(0.2)
       add(at, 0.25, gain, (t) => (body() * 1.6 + 0.3 * sine(175, t)) * Math.exp(-17 * t) * Math.min(1, t * 200), 0, 0.5)
     },
-    brush: (at, gain, pan) => {
+    shaker: (at, gain, pan) => {
       const body = soft(0.2)
       add(at, 0.12, gain, (t) => body() * Math.sin((Math.PI * t) / 0.12) ** 2, pan, 0.2)
     },
@@ -179,9 +190,17 @@ export function music({ intro, outro, end }, { swaps = [], clicks = [], variant 
     },
     guitar: (at, note, seconds, gain, pan) => {
       const pluck = string(hz(note), 0.996, 0.12)
-      const length = seconds + 0.6
+      const length = seconds + 0.25 // muted soon after the note
       // A strum: the higher strings a little later.
-      add(at + Math.max(0, note - 48) * 0.0015, length, gain * 4, (t) => pluck() * held(t, length, 0.008, 0.25), pan)
+      add(at + Math.max(0, note - 48) * 0.0015, length, gain * 4, (t) => pluck() * held(t, length, 0.008, 0.2), pan)
+    },
+    // A soft held chord of plain sine waves: one voice on each side, barely apart.
+    pad: (at, note, seconds, gain) => {
+      const length = seconds + 0.3
+      for (const side of [-1, 1]) {
+        const f = hz(note) * (1 + 0.001 * side)
+        add(at, length, gain, (t) => (sine(f, t) + 0.3 * sine(2 * f, t)) * held(t, length, 0.15, 0.3), side)
+      }
     },
   }
 
@@ -190,7 +209,7 @@ export function music({ intro, outro, end }, { swaps = [], clicks = [], variant 
   const play = (these, first, until) => {
     for (const [name, pattern, gain, pan] of these)
       for (let i = 0; ; i++) {
-        const at = first + i * step + (i % 2 ? SWING * step : 0)
+        const at = first + i * step
         if (at >= until - 0.01) break
         const letter = pattern[i % pattern.length]
         if (letter === '.' || letter === '-') continue
@@ -206,7 +225,16 @@ export function music({ intro, outro, end }, { swaps = [], clicks = [], variant 
   }
 
   play(parts.slice(0, 1), 0, intro) // under the title
-  play([...DRUMS, ...parts], intro, outro)
+  play(parts, intro, outro)
+  // The bounce: the tune gives way to each kick and is back by the next. Over 5 ms, so that it does not tick.
+  for (let i = Math.round(intro * RATE); i < Math.round(outro * RATE); i++) {
+    const since = (i / RATE - intro) % beat
+    const level = 1 - 0.5 * Math.exp(-9 * since) * Math.min(1, since * 200)
+    left[i] *= level
+    right[i] *= level
+    send[i] *= level
+  }
+  play(DRUMS, intro, outro) // after it, so that the drums are not lowered
 
   // A low brush of air for a change of page, and a muted tap for a click.
   for (const at of swaps) {
@@ -217,10 +245,10 @@ export function music({ intro, outro, end }, { swaps = [], clicks = [], variant 
 
   // The end card: the first chord held, and rolled up slowly on the guitar.
   const [root, ...home] = chords[0]
-  drums.softKick(outro, 0.45)
+  drums.kick(outro, 0.45)
   tones.upright(outro, root, end - outro, 0.45)
   for (const note of home) tones.epiano(outro, note, end - outro, 0.13)
-  for (const [n, note] of [...home, home[0] + 12].entries()) tones.guitar(outro + (n + 1) * (beat / 2), note, beat, 0.12)
+  for (const [n, note] of [...home, home[0] + 12].entries()) tones.guitar(outro + (n + 1) * (beat / 2), note, beat * 2, 0.12)
 
   // The room: four echoes that fade, then two that blur them. Each ear has its own, a little apart.
   for (const [samples, spread] of [[left, 0], [right, 23]]) {
