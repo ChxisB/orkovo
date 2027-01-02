@@ -145,10 +145,10 @@ export const rulePath = (dir, windows = WINDOWS) =>
 
 // What no run may see of Orkovo's own. The server reads the TODO files itself and hands a chat its brief.
 // runs/*.diff are saved changes of all projects, from before each project had its own folder for them.
-const ORKOVO_KEEPS = ['orkovo.db*', 'server.json', 'server.log', 'openai/**', 'waiting/**', 'briefs/**', 'todos/**', 'settings/**', 'runs/*.diff']
+const ORKOVO_KEEPS = ['orkovo.db*', 'server.json', 'server.log', 'openai/**', 'waiting/**', 'briefs/**', 'todos/**', 'settings/**', 'runs/*.diff', 'opencode/**']
 // Sign-ins and keys in the home folder.
 const HOME_KEEPS = ['.ssh/**', '.aws/**', '.gnupg/**', '.kube/**', '.azure/**', '.config/gcloud/**', '.config/gh/**', 'Library/Keychains/**',
-  '.docker/config.json', '.netrc', '.npmrc', '.git-credentials', '.claude.json', '.codex/auth.json', '.gemini/oauth_creds.json']
+  '.docker/config.json', '.netrc', '.npmrc', '.git-credentials', '.claude.json', '.codex/auth.json', '.gemini/oauth_creds.json', '.local/share/opencode/auth.json', '.local/share/opencode/opencode.db*']
 
 // Claude Code itself holds to these rules, for its own tools and for the shell commands it can read. Deny beats allow, and
 // looking is allowed everywhere (LOOK), so whatever is private has to be named here.
@@ -182,7 +182,7 @@ function closedTo(config, project, related) {
     nested: holds(other.path, project.path) || holds(project.path, other.path),
   }))
 }
-/** The same fences for OpenAI and Google, as plain folders and files. */
+/** The same fences for the other AI, as plain folders and files. */
 export const forOthers = (config, project, related) => ({
   closed: [...closedTo(config, project, related).filter((other) => !other.nested), ...['orkovo.db', 'orkovo.db-wal', 'orkovo.db-shm', 'server.json'].map((name) => ({ path: path.join(HOME, name) }))],
 })

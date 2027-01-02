@@ -314,7 +314,7 @@ function PlanMeter({ project }: { /** The one that is open. */ project?: Project
     .filter(({ account }) => !account.signedIn && !account.checking)
   return (
     <>
-      {signIn.map(({ side, account }) => <a key={side} href={SPACE[side].settings} className="flex min-h-8 items-center rounded-md px-2 text-[13px] text-tone-amber-fg outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">{account.installed ? `Sign in to ${aiName(provider)}${two ? ` for ${SPACE[side].name}` : ''}` : `${AI[provider].program} not found`}</a>)}
+      {signIn.map(({ side, account }) => <a key={side} href={SPACE[side].settings} className="flex min-h-8 items-center rounded-md px-2 text-[13px] text-tone-amber-fg outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">{!account.installed ? `${AI[provider].program} not found` : account.old ? 'OpenCode needs an update' : `${provider === 'opencode' ? 'No model for OpenCode' : `Sign in to ${aiName(provider)}`}${two ? ` for ${SPACE[side].name}` : ''}`}</a>)}
       {(two || others.length > 0) && (
         <Popover>
           <PopoverTrigger asChild>

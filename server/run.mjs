@@ -40,7 +40,7 @@ export function findProgram(name, windows = WINDOWS) {
     : [path.join(home, '.npm-global/bin'), '/opt/homebrew/bin', '/usr/local/bin']
   // Windows allows quotes around a folder in PATH.
   const listed = PATH.split(path.delimiter).map((place) => (windows ? place.replaceAll('"', '') : place))
-  const places = [...listed, path.dirname(process.execPath), path.join(home, '.local/bin'), ...usual]
+  const places = [...listed, path.dirname(process.execPath), path.join(home, '.local/bin'), path.join(home, '.opencode/bin'), ...usual]
     // An older Claude Desktop puts a Claude.exe in WindowsApps, which opens that app.
     .filter((place) => path.isAbsolute(place) && !(windows && name === 'claude' && /[\\/]WindowsApps[\\/]?$/i.test(place)))
   // With npm on Windows a program is a .cmd file. One that does not show what is behind it can't be started.

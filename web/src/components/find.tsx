@@ -13,7 +13,7 @@ export const openFind = () => dispatchEvent(new Event(OPEN))
 
 type Found = { group: string; name: string; /** Its reference, such as T-42. */ ref?: string; also?: string; word: string; tone?: Tone; live?: boolean; to: string; act?: () => void }
 const PLACES: [string, string, string][] = [
-  ['Dashboard', 'stats numbers overview chart projects', '/dashboard'], ['AI accounts', 'settings sign in claude openai google default plan claude.ai obsidian', '/settings'], ['Agents', 'skills faces', '/agents'], ['Factory settings', 'steps model effort permissions worktrees subagents agents', '/settings/factory'], ['Coding standards', 'rules marketing seo', '/settings/standards'], ['Design systems', 'colours fonts', '/settings/design'],
+  ['Dashboard', 'stats numbers overview chart projects', '/dashboard'], ['AI accounts', 'settings sign in claude openai google opencode ollama lm studio local models key default plan claude.ai obsidian', '/settings'], ['Agents', 'skills faces', '/agents'], ['Factory settings', 'steps model effort permissions worktrees subagents agents', '/settings/factory'], ['Coding standards', 'rules marketing seo', '/settings/standards'], ['Design systems', 'colours fonts', '/settings/design'],
   ['This computer', 'settings vs code start login', '/settings/computer'], ['Schedules', 'reminder repeat', '/schedules'], ['Add a project', 'folder', '/add'], ['Health', 'firewall cpu gpu memory storage disk space clean up', '/health'],
 ]
 
