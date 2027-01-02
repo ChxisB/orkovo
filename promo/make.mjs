@@ -7,7 +7,7 @@
 // It downloads the released Orkovo (VERSION in demo.mjs), runs it with made-up projects and a stand-in Claude in
 // /Users/Shared/orkovo-demo, records it, draws both shapes and checks the files. That folder is deleted at the end.
 // A video is one file in promo/scenes: its title, projects, scripted answers (see fake-claude.mjs), clicks and captions.
-// The app is recorded in dark mode. stage.html draws the show around it and music.mjs makes its track.
+// The app is recorded in dark mode. stage.html draws the show around it and music.mjs makes each video's own track.
 import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
