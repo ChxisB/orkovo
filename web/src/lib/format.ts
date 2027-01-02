@@ -15,9 +15,14 @@ export const AI: Record<Provider, { name: string; program: string; get: string; 
   claude: { name: 'Claude', program: 'Claude Code', get: 'https://claude.com/product/claude-code', planName: (plan) => `Claude ${capital(plan) || 'plan'}` },
   openai: { name: 'OpenAI', program: 'Codex', get: 'https://github.com/openai/codex', planName: (plan) => `ChatGPT ${capital(plan) || 'plan'}` },
   google: { name: 'Google', program: 'Antigravity', get: 'https://antigravity.google/', planName: () => 'Signed in' },
+  opencode: { name: 'OpenCode', program: 'OpenCode', get: 'https://opencode.ai/', planName: () => 'Ready' },
 }
 export const PROVIDERS = Object.keys(AI) as Provider[]
 export const aiName = (provider: Provider = 'claude') => AI[provider].name
+/** What to say of one that cannot be chosen. OpenCode has no sign-in: a model on this computer is enough. */
+export const notReady = (provider: Provider) => (provider === 'opencode' ? 'not ready' : 'not signed in')
+/** The models of one of them, as [id, name]. Those of OpenCode also say where they run, as two can have one name. */
+export const modelsOfAi = (provider: Provider, { models = [] }: AiAccount) => models.map(({ id, name }): [string, string] => [id, provider === 'opencode' ? `${name} · ${id.split('/')[0]}` : name])
 
 /** A limit with the AI that it is of, such as "Claude, this week". */
 export const limitName = (provider: Provider, limit: Limit) => `${aiName(provider)}, ${limit.name[0].toLowerCase() + limit.name.slice(1)}`
@@ -78,8 +83,8 @@ const ICONS: Record<string, LucideIcon> = { outline: ListIcon, write: PenLineIco
 export const stepIcon = ({ id, kind }: { id: string; kind: string }) => ICONS[id] ?? ICONS[kind] ?? SparklesIcon
 
 export const EFFORT: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' }
-/** gpt-6.3-astra becomes GPT-6.3 Astra. */
-export const modelName = (model: string) => (model ? model.split('-').map(capital).join(' ').replace(/^Gpt /, 'GPT-') : 'Default model')
+/** gpt-6.3-astra becomes GPT-6.3 Astra. One of OpenCode, such as openrouter/qwen/qwen3-coder, stays as it is. */
+export const modelName = (model: string) => (model.includes('/') ? model : model ? model.split('-').map(capital).join(' ').replace(/^Gpt /, 'GPT-') : 'Default model')
 /** `agent` is the name of the one that does the step. */
 export const stepSetup = (step: Step, agent = step.agent) => [aiName(step.provider), agent, step.model && modelName(step.model), EFFORT[step.effort]].filter(Boolean).join(' · ')
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path

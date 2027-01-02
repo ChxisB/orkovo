@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { asRun, effortsOf, MOST_ASKS, stepsOf, useStore, type Agent, type Factory, type Provider, type SpaceId, type Step, type Work } from '@/lib/api'
-import { AI, aiName, EFFORT, modelName, plural, PROVIDERS, SPACE, stepSetup, WORK, WORKS } from '@/lib/format'
+import { AI, aiName, EFFORT, modelName, modelsOfAi, notReady, plural, PROVIDERS, SPACE, stepSetup, WORK, WORKS } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const ORDER = ['plan', 'build', 'review', 'second', 'security', 'test', 'docs', 'ship']
@@ -73,7 +73,7 @@ export function FactoryEditor({ title, about, action, factory, follows, pays, ag
         <StepFlow steps={steps.map((step) => asRun(state, space, step))} loop={(step) => ({ text: `up to ${plural(step.max - 1, 'loop')}` })}>
           {(step) => {
             const agent = agentOf(step, team)
-            return <><span className="block leading-tight font-medium wrap-anywhere">{step.name}</span><span className="mt-1.5 flex items-center gap-1.5 text-[13px] leading-5 text-muted-foreground">{agent ? <AgentFace agent={agent} /> : <AiTile provider={step.provider} />}<span className="min-w-0 truncate">{agent?.name ?? (step.model ? modelName(step.model) : aiName(step.provider))}</span></span></>
+            return <><span className="block leading-tight font-medium wrap-anywhere">{step.name}</span><span className="mt-1.5 flex items-center gap-1.5 text-[13px] leading-5 text-muted-foreground">{agent ? <AgentFace agent={agent} /> : <AiTile provider={step.provider} />}<span className="min-w-0 truncate">{agent?.name ?? (step.model.includes('/') ? step.model.split('/').at(-1) : step.model ? modelName(step.model) : aiName(step.provider))}</span></span></>
           }}
         </StepFlow>
       </div>
@@ -140,7 +140,7 @@ function StepForm({ step, before, agents, code, space, pays, options, onChange, 
   const provider = wanted && !ai[wanted].signedIn ? wanted : now
   const [helper, setHelper] = useState<Provider>()
   const missing = helper && !ai[helper].signedIn ? helper : undefined
-  const models = now === 'claude' ? options.models.map((id) => [id, modelName(id)]) : [...(ai[now].models ?? []).map(({ id, name }) => [id, name]), ['', modelName('')]]
+  const models = now === 'claude' ? options.models.map((id) => [id, modelName(id)]) : [...modelsOfAi(now, ai[now]), ['', modelName('')]]
   if (!models.some(([id]) => id === step.model)) models.push([step.model, modelName(step.model)])
   /** A step without a model or an agent of Claude Code follows the default AI, also when that becomes another one. */
   const by = (provider: Provider, model: string, agent: string, who = step.who) => onChange({ provider: provider === first && !model && !agent ? undefined : provider, model, agent, who, ask: step.ask === provider ? undefined : step.ask })
@@ -182,11 +182,11 @@ function StepForm({ step, before, agents, code, space, pays, options, onChange, 
         </div>
         <div className="flex flex-col gap-1.5">
           <span className="text-[13px] font-medium">Who does it</span>
-          <div role="group" aria-label="Who does it" className="grid gap-2.5 md:grid-cols-3">
+          <div role="group" aria-label="Who does it" className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-4">
             {PROVIDERS.map((id) => (
               <button key={id} type="button" aria-pressed={id === provider} onClick={() => choose(id)} className={cn('flex min-w-0 items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 text-left outline-none hover:border-control focus-visible:ring-3 focus-visible:ring-ring/50', id === provider && 'border-foreground hover:border-foreground')}>
                 <AiTile provider={id} big />
-                <span className="min-w-0"><span className="block font-medium">{AI[id].name}{id === first && <span className="ml-2 text-[13px] font-normal text-muted-foreground">Default</span>}</span><span className="block truncate text-[13px] text-muted-foreground">{ai[id].signedIn ? AI[id].planName(ai[id].plan) : 'Not signed in'}</span></span>
+                <span className="min-w-0"><span className="block font-medium">{AI[id].name}{id === first && <span className="ml-2 text-[13px] font-normal text-muted-foreground">Default</span>}</span><span className="block truncate text-[13px] text-muted-foreground">{ai[id].signedIn ? AI[id].planName(ai[id].plan) : id === 'opencode' ? 'Not ready' : 'Not signed in'}</span></span>
               </button>
             ))}
           </div>
@@ -194,19 +194,24 @@ function StepForm({ step, before, agents, code, space, pays, options, onChange, 
         {!ai[provider].signedIn ? (
           <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-3.5">
             <div className="min-w-0 flex-1 basis-60">
-              <h4 className="font-medium">{ai[provider].signingIn ? 'Sign in on the page that opened in your browser' : ai[provider].installed ? `Sign in to ${AI[provider].name} first` : `First get ${AI[provider].program}, then sign in here`}</h4>
-              <p className="text-[13px] text-muted-foreground">{provider === now ? 'This step cannot start until then.' : 'Then you can choose it for this step.'} It counts towards your own plan there.</p>
+              <h4 className="font-medium">{provider === 'opencode' ? (!ai.opencode.installed ? 'First get OpenCode 2' : ai.opencode.old ? 'Update OpenCode to version 2' : 'OpenCode has no model to use yet')
+                : ai[provider].signingIn ? 'Sign in on the page that opened in your browser' : ai[provider].installed ? `Sign in to ${AI[provider].name} first` : `First get ${AI[provider].program}, then sign in here`}</h4>
+              <p className="text-[13px] text-muted-foreground">{provider === 'opencode' && ai.opencode.installed && !ai.opencode.old && 'Start Ollama or LM Studio, or connect a service with a key. '}{provider === now ? 'This step cannot start until then.' : 'Then you can choose it for this step.'} {provider === 'opencode' ? 'It uses your own key, or a model on this computer.' : 'It counts towards your own plan there.'}</p>
             </div>
             <SignIn space={sideOf(provider)} provider={provider} />
           </div>
         ) : (
           <div className="flex flex-wrap gap-x-8 gap-y-3.5">
-            <div className="flex flex-col gap-1.5"><span className="text-[13px] font-medium">Model</span><Choice label="Model" value={step.model} options={models as [string, string][]} onChange={(model) => by(now, model, step.agent)} /></div>
+            <div className="flex min-w-0 flex-col gap-1.5"><span className="text-[13px] font-medium">Model</span>
+              {/* A service of OpenCode can have hundreds of models, which is too many to lay out. */}
+              {models.length > 8 ? <Picker label="Model" value={step.model} options={models as [string, string][]} onChange={(model) => by(now, model, step.agent)} />
+                : <Choice label="Model" value={step.model} options={models as [string, string][]} onChange={(model) => by(now, model, step.agent)} />}
+            </div>
             <div className="flex flex-col gap-1.5"><span className="text-[13px] font-medium">How hard it thinks</span><Choice label="How hard it thinks" value={effort} options={effortsOf(state, space, now, step.model).map((name) => [name, EFFORT[name]])} onChange={(effort) => onChange({ effort })} /></div>
             {(doers.length > 1 || step.who) && <div className="flex flex-col gap-1.5"><span className="text-[13px] font-medium">Agent</span><Picker label="Agent" value={doer} options={doers} onChange={pickDoer} /></div>}
           </div>
         )}
-        {now === 'google' && provider === now && <p className="flex items-center gap-2.5 rounded-xl border border-tone-amber-line bg-tone-amber-bg px-4 py-2.5 text-[13px] text-tone-amber-fg"><InfoIcon aria-hidden className="size-4 shrink-0" />Google cannot ask you while it works. It skips what it may not do, and Orkovo tells you what was skipped.</p>}
+        {(now === 'google' || now === 'opencode') && provider === now && <p className="flex items-center gap-2.5 rounded-xl border border-tone-amber-line bg-tone-amber-bg px-4 py-2.5 text-[13px] text-tone-amber-fg"><InfoIcon aria-hidden className="size-4 shrink-0" />{now === 'google' ? 'Google cannot ask you while it works. It skips what it may not do, and Orkovo tells you what was skipped.' : 'Small local models may not finish a step.'}</p>}
         <div className="flex flex-col gap-3 rounded-xl border bg-card px-4 py-3.5">
           <div className="flex items-center gap-3">
             <MessagesSquareIcon aria-hidden className="size-[18px] shrink-0" />
@@ -220,10 +225,10 @@ function StepForm({ step, before, agents, code, space, pays, options, onChange, 
             {PROVIDERS.filter((other) => other !== now).map((other) => <Pick key={other} on={other === (missing ?? ask)} onClick={() => (setHelper(other), ai[other].signedIn && other !== ask && onChange({ ask: other }))}>{aiName(other)}</Pick>)}
           </div>
           <p role="status" className="text-[13px] leading-5 text-muted-foreground">
-            {missing ? `${aiName(missing)} is not signed in for ${SPACE[sideOf(missing)].name}. Sign in first, then you can choose it here.`
+            {missing ? `${aiName(missing)} is ${notReady(missing)} for ${SPACE[sideOf(missing)].name}. ${missing === 'opencode' ? 'Set it up' : 'Sign in'} first, then you can choose it here.`
               : !ask ? `${aiName(now)} does this step alone. Nothing goes to another AI.`
-              : !ai[ask].signedIn ? `${aiName(ask)} is not signed in for ${SPACE[sideOf(ask)].name}, so ${aiName(now)} gets no answer. Sign in first.`
-              : `${aiName(now)} can ask ${aiName(ask)} up to ${MOST_ASKS} questions in this step. ${aiName(ask)} can read this project but cannot change it. The answers count towards your ${aiName(ask)} plan.`}
+              : !ai[ask].signedIn ? `${aiName(ask)} is ${notReady(ask)} for ${SPACE[sideOf(ask)].name}, so ${aiName(now)} gets no answer. ${ask === 'opencode' ? 'Set it up' : 'Sign in'} first.`
+              : `${aiName(now)} can ask ${aiName(ask)} up to ${MOST_ASKS} questions in this step. ${aiName(ask)} can read this project but cannot change it. ${ask === 'opencode' ? 'The answers use your key, or a model on this computer.' : `The answers count towards your ${aiName(ask)} plan.`}`}
           </p>
         </div>
         {(before.length > 0 || step.must) && (

@@ -1,4 +1,4 @@
-// What Claude, OpenAI and Google have in common: how an account is looked up, and how what they do is written down.
+// What Claude, OpenAI, Google and OpenCode have in common: how an account is looked up, and how what they do is written down.
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe } from './claude.mjs'

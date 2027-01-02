@@ -8,13 +8,13 @@
 <h1 align="center">Orkovo</h1>
 
 <p align="center">
-  <b>A desktop app that turns Claude, OpenAI and Google into a factory for your work.</b><br>
+  <b>A desktop app that turns Claude, OpenAI, Google and OpenCode into a factory for your work.</b><br>
   Code, documents and research, with every step in view and every question in one place.
 </p>
 
 <p align="center">
   <a href="server/package.json"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FChxisB%2Forkovo%2Fmain%2Fserver%2Fpackage.json&query=%24.version&label=version&color=2563eb" alt="Version"></a>
-  <a href="#get-started"><img src="https://img.shields.io/badge/works%20with-Claude%20%C2%B7%20OpenAI%20%C2%B7%20Google-2563eb" alt="Works with Claude, OpenAI and Google"></a>
+  <a href="#get-started"><img src="https://img.shields.io/badge/works%20with-Claude%20%C2%B7%20OpenAI%20%C2%B7%20Google%20%C2%B7%20OpenCode-2563eb" alt="Works with Claude, OpenAI, Google and OpenCode"></a>
   <a href="#get-started"><img src="https://img.shields.io/badge/Node-22.13%2B-2563eb" alt="Node 22.13 or newer"></a>
   <a href="#which-computers"><img src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-2563eb" alt="macOS, Windows and Linux"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb" alt="License: MIT"></a>
@@ -27,7 +27,7 @@
   <a href="#live-view"><b>Live view</b></a> ·
   <a href="#dashboard"><b>Dashboard</b></a> ·
   <a href="#tasks"><b>Tasks</b></a> ·
-  <a href="#claude-openai-and-google"><b>Claude, OpenAI and Google</b></a> ·
+  <a href="#claude-openai-google-and-opencode"><b>Claude, OpenAI, Google and OpenCode</b></a> ·
   <a href="#work-and-personal"><b>Work and Personal</b></a> ·
   <a href="#flow-maps"><b>Flow maps</b></a> ·
   <a href="#look-around"><b>Look around</b></a> ·
@@ -56,10 +56,11 @@ a part and do it later.
 
 | Question | Answer |
 | --- | --- |
-| What is it? | A desktop app that works with Claude Code, Codex and Antigravity on your own computer |
-| Which AI can I use? | [Claude, OpenAI and Google](#claude-openai-and-google). You choose for each step who does it |
+| What is it? | A desktop app that works with Claude Code, Codex, Antigravity and OpenCode on your own computer |
+| Which AI can I use? | [Claude, OpenAI, Google and OpenCode](#claude-openai-google-and-opencode). You choose for each step who does it |
+| Can I use a model on my own computer? | Yes, through [OpenCode](#claude-openai-google-and-opencode) with Ollama or LM Studio. Small models may fail a step |
 | Is it only for code? | No. Also for [documents, research and any other job](#kinds-of-work) you want split into steps |
-| What does it cost? | Work counts towards [your own plan](#how-it-works). No API key is asked for or used |
+| What does it cost? | Claude, OpenAI and Google count towards [your own plan](#how-it-works), with no API key. OpenCode uses a key of your own, or a model on your computer |
 | Where is my data? | On your computer, in [`~/.orkovo`](#how-it-works) |
 | Can I change how the work is done? | Yes. [Add, change and repeat steps](#the-factory), for every project or for one |
 | Can I set up agents of my own? | Yes, if you want to. [Each has its own knowledge and skills](#agents), and it works without them too |
@@ -86,13 +87,14 @@ a part and do it later.
 ## Get started
 
 You need [Node](https://nodejs.org) 22.13 or newer, and at least one of these,
-installed and signed in:
+installed and ready to use:
 
 | For | Program |
 | --- | --- |
-| **Claude** | [Claude Code](https://code.claude.com/docs/en/setup) |
-| **OpenAI** | [Codex](https://github.com/openai/codex) |
-| **Google** | [Antigravity](https://antigravity.google/) |
+| **Claude** | [Claude Code](https://code.claude.com/docs/en/setup), signed in |
+| **OpenAI** | [Codex](https://github.com/openai/codex), signed in |
+| **Google** | [Antigravity](https://antigravity.google/), signed in |
+| **OpenCode** | [OpenCode](https://opencode.ai/) version 2, with a key of an AI service, or with [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai) |
 
 To see a website in the [live view](#live-view), you also need Chrome, Edge, Brave
 or Chromium.
@@ -183,7 +185,7 @@ These are the steps for code you start with:
   you describe yourself.
 - **Each step has its own settings:** who does it, the model, the effort from low
   to max, and a command that must pass. A step where you chose nobody follows your
-  [default AI](#claude-openai-and-google).
+  [default AI](#claude-openai-google-and-opencode).
 - **An agent for a step**, if you want one. Choose one of [your own](#agents), or
   one of Claude Code. Without one, the AI does the step by itself.
 - **A second opinion.** A step can
@@ -296,8 +298,8 @@ or the AI you chose, does everything.
 - **Or let the planner choose.** For each sub-task it picks the agent that fits
   best, or none. That is what **The plan chooses** means on Build.
 - **The AI and the model stay with the step.** An agent says who does the work and
-  what it knows, not which AI runs it. Claude, OpenAI and Google can all work as
-  one of your agents.
+  what it knows, not which AI runs it. All four AI can work as one of your
+  agents.
 - **An agent gets no new permissions.** It can do what its step can do, and its
   skills.
 - **Work and Personal each have their own** agents. One side never gets those of
@@ -392,7 +394,7 @@ It also shows your code and your AI use, for all projects and for each one:
 | Tokens and estimated cost | What Claude Code saves about each answer. The cost is what the same tokens would cost at Anthropic's API prices |
 
 The cost is an estimate, not a bill: a Claude plan does not report credits.
-Tokens and cost count Claude only, not OpenAI or Google.
+Tokens and cost count Claude only.
 
 ### Add a project
 
@@ -576,8 +578,8 @@ The **TODOs** panel of a chat and the sidebar of a task have these parts:
 - **There is no limit for a day.** The weekly line also says how much of this
   week's limit was used since midnight, also as an estimate. It shows for Claude
   only, like the part of this chat.
-- **What is not known says so.** OpenAI and Google do not keep tokens or a cost,
-  and Google keeps no changes either.
+- **What is not known says so.** OpenAI, Google and OpenCode do not keep tokens
+  or a cost, and Google keeps no changes either.
 - **A Normal chat** of Claude starts without MCP servers.
 - **Connectors of claude.ai and servers of plugins** show once the chat uses
   them.
@@ -727,8 +729,8 @@ The message box on Home, in Chats and in a chat is on **Normal**, **Factory** or
 - **Test shows what it found.** Say what to try, such as “sign up and book a
   time”. You watch it in the [live view](#live-view), and get a card for each
   problem. **Fix these** makes a Factory task that waits for your OK, and **Test
-  again** tries it once more. Claude cannot edit files while it tests; OpenAI and
-  Google are asked not to.
+  again** tries it once more. Claude cannot edit files while it tests; the other
+  AI are asked not to.
 - **On the keyboard**, press Escape and then Tab, or Shift and Tab, to leave the
   box.
 
@@ -765,10 +767,11 @@ has it already.
   counts from the next time the AI starts.
 - **Auto does not go along to a related project.** The setting over
   there counts. Manual does go along.
-- **OpenAI and Google** differ. In Auto, OpenAI can still ask when it has to go
-  outside the folder, or before a commit or push at Ship. Google cannot ask
-  while it works, so on Manual it skips what needs a yes, and at Ship what it
-  may not do comes back as a question.
+- **The others** differ. In Auto, OpenAI can still ask when it has to go
+  outside the folder, or before a commit or push at Ship. OpenCode asks when it
+  has to go outside the folder, and on Accept edits it asks before every command.
+  Google cannot ask while it works, so on Manual it skips what needs a yes, and
+  at Ship what it may not do comes back as a question.
 
 ### Add things to a message
 
@@ -782,25 +785,37 @@ check them before you send. Your computer turns the sound into text, and may sen
 it to Apple or Microsoft to do that. The button only shows where the computer can
 do this.
 
-## Claude, OpenAI and Google
+## Claude, OpenAI, Google and OpenCode
 
-Use one of them, or all three. For each step of the factory you choose who does
+Use one of them, or all four. For each step of the factory you choose who does
 it, so one can build and another can review.
 
-| | Claude | OpenAI | Google |
-| --- | --- | --- | --- |
-| Works through | [Claude Code](https://code.claude.com/docs/en/setup) | [Codex](https://github.com/openai/codex) | [Antigravity](https://antigravity.google/) |
-| Plan, build, review and test | Yes | Yes | Yes |
-| Chat in Orkovo | Yes | Yes | Yes |
-| Asks when it needs a yes | While it works | While it works | Skips that part, then tells you |
-| Answers you while it works | Yes | Yes | Yes |
-| Same chat in VS Code | Yes | No | No |
-| [Your own agents](#agents) | Yes | Yes | Yes |
-| Agents of Claude Code, and artifacts on claude.ai | Yes | No | No |
+| | Claude | OpenAI | Google | OpenCode |
+| --- | --- | --- | --- | --- |
+| Works through | [Claude Code](https://code.claude.com/docs/en/setup) | [Codex](https://github.com/openai/codex) | [Antigravity](https://antigravity.google/) | [OpenCode 2](https://opencode.ai/) |
+| Plan, build, review and test | Yes | Yes | Yes | Yes |
+| Chat in Orkovo | Yes | Yes | Yes | Yes |
+| Asks when it needs a yes | While it works | While it works | Skips that part, then tells you | While it works |
+| Answers you while it works | Yes | Yes | Yes | Yes |
+| Same chat in VS Code | Yes | No | No | No |
+| [Your own agents](#agents) | Yes | Yes | Yes | Yes |
+| Agents of Claude Code, and artifacts on claude.ai | Yes | No | No | No |
 
-Install the program, open Settings and press **Sign in** under **AI accounts**.
-You sign in on the page of that company, and Orkovo never sees your password or
-key. All work counts towards your own plan there.
+Install the program, then open Settings and find it under **AI accounts**.
+
+- **Claude, OpenAI and Google:** press **Sign in**. You sign in on the page of
+  that company, and Orkovo never sees your password or key. All work counts
+  towards your own plan there.
+- **OpenCode with a key:** press **Connect a service**, choose the service and
+  paste your key. The key goes on to OpenCode, which keeps it for that side only.
+  Orkovo does not keep it. The service charges you as it does for any use of that
+  key.
+- **OpenCode with a model on your computer:** start Ollama or LM Studio. It needs
+  no key. OpenCode finds the models by itself, and Orkovo lists those that can use
+  tools.
+
+OpenCode needs version 2. The one that you set up on your computer yourself, with
+its keys and settings, is not used.
 
 Under the accounts you choose your **Default AI**. It does every step where you did
 not choose another one, and new chats start with it. You can change it at any time:
@@ -811,19 +826,19 @@ the steps you set yourself stay as they are, and so do tasks that already starte
 Claude is building and is not sure about something: can someone pay twice if they
 press Pay twice? It can ask OpenAI, wait for the answer, and carry on in the same
 step. The task shows the question, what the other AI is reading, and the answer.
-Any of the three can ask any of the others.
+Any of the four can ask any of the others.
 
 This is off until you choose it. Open a step in the factory, and under **Ask
 another AI while it works** choose who it can ask.
 
 - **It only looks.** The other company's AI can read the project, and Claude can
   also read [other folders and the web](#the-factory). It cannot change
-  anything, and the answers use your plan there.
+  anything, and the answers use your plan or key there.
 - **At most 3 questions** each time the step is done. The AI that is asked cannot
   ask anyone else.
 - **Work and Personal stay apart.** A step only asks an AI that is signed in on
   its own side. For a [folder on both sides](#one-folder-on-both-sides), Claude is
-  that of the plan in use, and OpenAI and Google are those of the side in
+  that of the plan in use, and the others are those of the side in
   **Settings from**.
 - **No answer is no problem.** If the other plan has run out, the task says so and
   the step carries on.
@@ -833,7 +848,7 @@ another AI while it works** choose who it can ask.
 The bottom left has a line for each AI you are signed in to: Claude and OpenAI.
 It shows how much is used of the limit you are closest to, such as the one for 5
 hours or for the week. Press it to see every limit and when each starts again.
-Google does not tell Orkovo.
+Google and OpenCode do not tell Orkovo.
 
 When a plan runs out during a task, the task waits and says until when. It then
 carries on by itself from the step it was in, as long as Orkovo runs. Steps with
@@ -851,6 +866,14 @@ in use for the whole folder. Orkovo never changes it by itself.
 - **OpenAI has fewer locks.** Codex only writes in the folders you allow, but
   Orkovo cannot stop it from reading other folders, also those that are closed to
   Claude.
+- **OpenCode has no sandbox around commands.** It follows rules about folders,
+  but a command that it runs can reach other folders, also those that are closed
+  to Claude.
+- **Small models may fail a step.** A step has to end with its result in a set
+  form. When a model gets that wrong, Orkovo asks twice more, and then the step
+  fails.
+- **Cloud models of Ollama are left out.** Ollama has one account for the whole
+  computer, so Work and Personal would share it.
 - **Always Claude:** reading in your standards and design systems, cleaning up
   storage, and everything from claude.ai.
 - **Long chats** are summed up by Claude Code, which calls it auto-compact.
@@ -866,10 +889,11 @@ something that is not in view needs you, the menu says so.
 
 The two sides share nothing but the folders that you put on both. Each side has
 its own factory, limits, [agents](#agents),
-[AI accounts](#claude-openai-and-google), claude.ai connection, Obsidian vault,
+[AI accounts](#claude-openai-google-and-opencode), claude.ai connection, Obsidian vault,
 Jira, standards and design systems.
 
-**The two sides never use the same Claude, OpenAI or Google account.** The
+**The two sides never use the same Claude, OpenAI or Google account, or the same
+key in OpenCode.** The
 account that Claude Code or Codex is signed in with on your computer belongs to
 one side, **Work** at first. For the other side, switch to it, open Settings and
 press **Sign in**. The sign-in page opens in your browser, and Orkovo never sees
@@ -877,6 +901,10 @@ your password. If you choose the account that the other side has, Orkovo does no
 keep it. If the page chooses it by itself, sign out on that website in your
 browser first. Accounts are told apart by their email address, so one email with
 two plans counts as one account.
+
+In OpenCode each side has keys of its own, and a key that the other side has is
+refused. OpenCode does not say whose a key is, so two different keys of one
+account go unnoticed. Both sides can use the models on your computer.
 
 - **Move a project** to the other side with **Work, Personal or Both** in its
   settings (the cog on its Overview). Its notes folder, design system and Jira link
@@ -900,7 +928,7 @@ that are on both. They show in Work and in Personal too. Such a folder has two
 more choices, in its settings and under **Settings** in Combined:
 
 - **Settings from** says whose steps, agents, limits, standards, design system, Obsidian
-  vault and Jira count for it, and whose OpenAI and Google accounts. It is
+  vault and Jira count for it, and whose OpenAI, Google and OpenCode accounts. It is
   **Work** or **Personal**, never a mix.
 - **Claude plan in use** says which plan does Claude's work, and whether claude.ai
   is used. You change it, Orkovo never does. Running work finishes on the plan it
@@ -951,8 +979,8 @@ In the first step, the AI draws the part of your code that a task touches. Switc
 press a box to see its code. The task has it on its **Flow map** tab, and in
 [the flow pop-up](#the-flow).
 
-A box whose file was changed names the AIs that edited it (Claude, OpenAI or
-Google), and so does each changed file of a task. A file that only a command
+A box whose file was changed names the AIs that edited it (Claude, OpenAI, Google
+or OpenCode), and so does each changed file of a task. A file that only a command
 changed has no name.
 
 <p align="center">
@@ -970,7 +998,7 @@ for each of its steps, and a task made from a chat is a TODO in that chat
 instead. **New chat** starts one. Ask for work, and it plans it and
 [splits it into tasks](#normal-factory-and-test). Open a chat to read along,
 tell Claude something while it works, or carry on with an old one. Chats with
-OpenAI and Google that you start in Orkovo are in the same list.
+OpenAI, Google and OpenCode that you start in Orkovo are in the same list.
 
 Each project also has its own chats, under its name in the menu, and **All
 tasks** on its Overview lists them all. There you can talk to each project on its
@@ -983,7 +1011,7 @@ sent.
 
 | Where the chat is | Read along | Send a message | Stop |
 | --- | --- | --- | --- |
-| Started in Orkovo | Yes | Yes. Claude and OpenAI read it while they work, Google when it is done | Yes |
+| Started in Orkovo | Yes | Yes. Claude, OpenAI and OpenCode read it while they work, Google when it is done | Yes |
 | Working in VS Code or a terminal | Yes | With the switch on, Claude reads it at its next step | Stop it there |
 | Open there, but not working | Yes | With the switch on, Claude answers in the same chat | |
 | Finished | Yes | Carries on with the same chat | |
@@ -1028,8 +1056,8 @@ too, also from inside it. While Claude works or asks something there, **Chat**
 shows the progress, and you write in the terminal or wait until it is done. You
 stop it with **Esc**. A terminal that is not working closes when you send from
 Chat, or after five minutes that nobody looks at it. When the chat is open in VS
-Code or another terminal, the switch is off and says why. Chats with OpenAI or
-Google, and those of a task step, have no switch.
+Code or another terminal, the switch is off and says why. Chats with another AI
+than Claude, and those of a task step, have no switch.
 
 <details>
 <summary><b>Questions and old chats</b></summary>
@@ -1194,14 +1222,15 @@ one.
 ## How it works
 
 The Orkovo window talks to a small server on your computer. That server starts the
-Claude Code, Codex or Antigravity you already have, in the folder of your project.
+Claude Code, Codex, Antigravity or OpenCode you already have, in the folder of
+your project.
 
 ```mermaid
 flowchart LR
-    cloud(["Claude, OpenAI or Google<br>your own plan"])
+    cloud(["Claude, OpenAI, Google or<br>a service in OpenCode"])
     subgraph computer["Your computer"]
         direction LR
-        ai["Claude Code, Codex or Antigravity<br>your own sign-in"]
+        ai["Claude Code, Codex, Antigravity or OpenCode<br>your own sign-in or key"]
         server["Orkovo server<br>127.0.0.1"]
         window["Orkovo window"]
         projects["Your project folders"]
@@ -1218,6 +1247,9 @@ flowchart LR
 - **Your own plan.** Work runs through the Claude Code, Codex or Antigravity on
   your computer, with your own sign-in, and counts towards your own plan there.
   With [two accounts](#work-and-personal), each side counts towards its own.
+- **OpenCode** gets a private server of its own for each run. Its keys, chats and
+  settings are in `~/.orkovo/opencode`, one folder for each side. It gets none of
+  the keys that are set in your environment, but the commands that it runs do.
 - **Your data.** Settings, tasks and history are in `~/.orkovo`, in an SQLite
   database named `orkovo.db`.
 - **Worktrees.** When they are on, or two tasks would work in the same folder,
@@ -1258,8 +1290,9 @@ flowchart LR
 | Speak your message | Yes | Where Windows offers it | No |
 
 - **Tried so far:** macOS, with Claude. On Windows and Linux the automatic tests
-  pass, but nobody has used Orkovo on a real computer there yet. OpenAI and Google
-  have only been tried with pretend programs, not with a real account. Speaking a
+  pass, but nobody has used Orkovo on a real computer there yet. OpenAI, Google
+  and OpenCode have only been tried with pretend programs, not with a real
+  account or model. Speaking a
   message has not been tried with a real voice yet.
 - **Screen size:** Orkovo is made for a desktop or laptop screen. There is no
   phone version.

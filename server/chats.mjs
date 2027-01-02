@@ -29,7 +29,7 @@ const STATES = { busy: 'work', shell: 'work', idle: 'open', waiting: 'ask' }
 // Where Claude Code says a server comes from, when the person or their project set it up. The rest come with plugins and claude.ai.
 const OWN_SERVERS = ['user', 'local', 'project']
 // What a chat in Normal mode runs with, so that an answer comes at once. It can read the project, and change nothing.
-const QUICK = { claude: { model: 'sonnet', effort: 'low', tools: LOOK.join(), quick: true }, openai: { effort: 'low' }, google: { effort: 'low' } }
+const QUICK = { claude: { model: 'sonnet', effort: 'low', tools: LOOK.join(), quick: true }, openai: { effort: 'low' }, google: { effort: 'low' }, opencode: { effort: 'low' } }
 // How long Claude stays for the next message of such a chat, and how long a free terminal that nobody watches.
 // shortcut: every chat keeps its own Claude that long, cap how many when memory runs short
 const STAYS = 5 * 60_000
@@ -511,7 +511,7 @@ export function createChats({ runAI, factory, notify, changed = () => {}, limits
     const servers = new Map() // by the name as it is in that of a tool
     const used = new Set()
     const know = (list = []) => list.forEach((server) => servers.set(server.name.replace(/[^\w-]/g, '_'), server))
-    let others = provider !== 'claude' // OpenAI and Google save no tokens in their chats
+    let others = provider !== 'claude' // the other AI save no tokens in their chats
     let lines = false // whether any change to the code could be read
     let blind = provider === 'google' // and Google saves no changes either
 

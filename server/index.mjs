@@ -121,7 +121,7 @@ function terminalKeys({ keys }) {
   return keys
 }
 const providerNamed = (id = 'claude') => {
-  if (!PROVIDERS.includes(id)) throw new Error('Choose Claude, OpenAI or Google.')
+  if (!PROVIDERS.includes(id)) throw new Error('Choose Claude, OpenAI, Google or OpenCode.')
   return id
 }
 // The first look at an account can take a while. The page does not wait long for it, it gets the answer as soon as that is there.
@@ -132,7 +132,8 @@ function soon(check) {
   return promise
 }
 // ---- one sign-in for one side ----------------------------------------------
-// Work and Personal never use the same Claude, OpenAI or Google account. An account is told apart by its email.
+// Work and Personal never use the same Claude, OpenAI or Google account, or the same key in OpenCode. An account is told
+// apart by its email.
 const otherSide = (space) => SPACES.find((other) => other !== space)
 // shortcut: a sign-in that gives no email can't be compared, and one email with two plans counts as one account.
 const sameAs = (a, b) => Boolean(a?.signedIn && b?.signedIn && a.email && a.email.toLowerCase() === b.email?.toLowerCase())
@@ -154,6 +155,17 @@ async function keepApart() {
     changed()
   }
 }
+// OpenCode has no page to sign in on: a side adds keys of services, and each one is kept when its request is done.
+async function addKey(space, { integration, key, computer }) {
+  if (computer) throw new Error('OpenCode does not use the sign-ins of this computer. Add a key instead.')
+  if (typeof integration !== 'string' || !/^\w[\w.-]{0,99}$/.test(integration)) throw new Error('Choose a service.')
+  if (typeof key !== 'string' || !key.trim() || key.length > 10_000) throw new Error('Paste the key of the service.')
+  // Not `taken`: OpenCode has no website to sign out on.
+  const refusal = `${SIDES[otherSide(space)]} already uses that key. Work and Personal each need their own.`
+  const added = await AI.opencode.signIn(space, { integration, key: key.trim(), refusal })
+  if (!added) throw new Error('Another key is being added. Wait a moment and try again.')
+  changed()
+}
 // What Claude Code is set to in the account of a side. A mistake in a settings file is shown with it, and stops nothing else.
 function claudeCode(account) {
   const found = { compacting: null, missingSetup: [], setupProblem: '' }
@@ -169,7 +181,7 @@ function claudeCode(account) {
 async function spaceOf(config, id) {
   const ai = PROVIDERS.map(async (name) => {
     const account = accountOf(config, id, name)
-    return [name, { ...(await soon(AI[name].account(account))), own: Boolean(account), holder: config.computer[name], problem: problems.get(`${id}:${name}`) ?? '', limits: plans.get(`${name}:${account}`) ?? [], signingIn: AI[name].signingIn(id) }]
+    return [name, { ...(await soon(AI[name].account(account))), own: Boolean(account), holder: config.computer[name] ?? '', problem: problems.get(`${id}:${name}`) ?? '', limits: plans.get(`${name}:${account}`) ?? [], signingIn: AI[name].signingIn(id) }]
   })
   const agents = userAgents(accountOf(config, id))
   const accounts = Object.fromEntries(await Promise.all(ai))
@@ -292,9 +304,11 @@ const routes = {
     }),
   // The person signs in on the page of Claude, OpenAI or Google in the browser. Until that is done, nothing changes here.
   // With "computer" the side takes the sign-in that the program already has on this computer. Google only has that one.
+  // OpenCode takes {integration, key} instead, and never has the one of the computer.
   'POST /api/spaces/:id/sign-in': async ({ id, body }) => {
     const space = spaceNamed(id)
     const provider = providerNamed(body.provider)
+    if (provider === 'opencode') return addKey(space, body)
     const computer = provider === 'google' || Boolean(body.computer)
     const account = computer ? '' : space
     const { [provider]: holder } = getConfig().computer
@@ -336,6 +350,8 @@ const routes = {
     if (holder) configChange((config) => void (config.computer[provider] = ''))
     else changed()
   },
+  // The services that a side can add a key for in OpenCode.
+  'GET /api/spaces/:id/opencode': async ({ id }) => ({ services: await AI.opencode.services(spaceNamed(id)) }),
   // Jira: one account for each side. The person signs in on Atlassian's own page, and that comes back to /jira/callback.
   'POST /api/spaces/:id/jira/sign-in': ({ id }) => signInToJira(spaceNamed(id), port),
   'POST /api/spaces/:id/jira/sign-out': async ({ id }) => (await signOutOfJira(spaceNamed(id)), changed()),

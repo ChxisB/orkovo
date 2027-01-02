@@ -167,7 +167,7 @@ export const MODELS = ['', 'haiku', 'sonnet', 'opus', 'fable']
 export const PERMISSIONS = ['manual', 'acceptEdits', 'auto']
 export const LEVELS = ['none', 'look', 'change']
 // Who can do a step or a chat. A step that names nobody is done by the one that its side, Work or Personal, starts with.
-export const NAMES = { claude: 'Claude', openai: 'OpenAI', google: 'Google' }
+export const NAMES = { claude: 'Claude', openai: 'OpenAI', google: 'Google', opencode: 'OpenCode' }
 export const PROVIDERS = Object.keys(NAMES)
 export const SIDES = { work: 'Work', personal: 'Personal' }
 // What a task can be about. Each has steps of its own.
@@ -218,8 +218,10 @@ export function getConfig() {
   const { factory = FACTORY, relatedStart = 'look', claudeAi = true, obsidian, ...config } = { projects: [], ...load('config', {}) }
   config.spaces ??= Object.fromEntries(SPACES.map((space) => [space, structuredClone({ factory, relatedStart })]))
   // Until 0.5.0 both sides could work with the account that is signed in on this computer. Now one of them has it:
-  // the one that the other had moved away from, and Work when neither had.
+  // the one that the other had moved away from, and Work when neither had. Neither side gets the computer's OpenCode:
+  // each side has a folder of its own.
   config.computer ??= Object.fromEntries(PROVIDERS.map((provider) => {
+    if (provider === 'opencode') return [provider, '']
     const own = SPACES.filter((space) => config.spaces[space]?.[{ claude: 'ownAccount', openai: 'ownOpenai' }[provider]])
     const free = SPACES.filter((space) => !own.includes(space))
     return [provider, provider === 'google' || free.length === 2 ? 'work' : (free[0] ?? '')]
@@ -261,7 +263,7 @@ export const accountOf = (config, space, provider = 'claude') => (config.compute
 export const accountsInUse = (config, provider) => SPACES.map((space) => accountOf(config, space, provider))
 
 // A project is on one side, `space`, whose settings it follows. With `both` it is on the other side too, and then `pays`
-// says whose Claude plan does its work. OpenAI and Google stay with the side of the settings.
+// says whose Claude plan does its work. The other AI stay with the side of the settings.
 export const sidesOf = (project) => (project.both ? SPACES : [project.space])
 export const payerOf = (project) => (project?.both && project.pays) || project?.space
 export const accountFor = (config, project, provider = 'claude') => accountOf(config, provider === 'claude' ? payerOf(project) : project?.space, provider)
@@ -432,7 +434,11 @@ export function plainError(name, raw, log = true) {
 export const cleanTags = (tags) => [...new Set((Array.isArray(tags) ? tags : []).map((tag) => line(tag, 40)).filter(Boolean))].slice(0, 20)
 
 /** The other providers name their own models. The name becomes a command argument, so it can't start with a dash. */
-export const cleanModel = (name) => (/^(?!-)[\w.\-:/]{0,80}$/.test(name ?? '') ? (name ?? '') : '')
+export function cleanModel(name) {
+  // Never emptied: the step would run with the default model, which can be one that costs money.
+  if (!/^(?!-)[\w.\-:/@~]{0,200}$/.test(name ?? '')) throw new Error(`The model name “${line(name, 80)}” can't be used. Choose another one.`)
+  return name ?? ''
+}
 
 function cleanSteps(input) {
   if (!Array.isArray(input) || !input.length || input.length > 15) throw new Error('A factory needs between 1 and 15 steps.')

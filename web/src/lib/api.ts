@@ -2,9 +2,9 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import type { CodeLine } from '@/components/code'
 
-export type Provider = 'claude' | 'openai' | 'google'
-/** One of them on one side. `own`: its own sign-in, not the one of the computer. `holder`: the side that has the one of the computer. `problem`: why a sign-in was refused. `withKey`: signed in with an API key, which Orkovo does not use. */
-export type AiAccount = { installed: boolean; signedIn: boolean; plan: string; email: string; own: boolean; holder: '' | SpaceId; problem: string; signingIn: boolean; checking?: boolean; withKey?: boolean; models?: { id: string; name: string; efforts: string[]; /** The one it takes when nobody chose. */ main?: boolean }[]; /** How much of the plan is used, in percent. Empty when nobody tells. */ limits?: Limit[] }
+export type Provider = 'claude' | 'openai' | 'google' | 'opencode'
+/** One of them on one side. `own`: its own sign-in, not the one of the computer. `holder`: the side that has the one of the computer. `problem`: why a sign-in was refused. `withKey`: signed in with an API key, which Orkovo does not use. For OpenCode, `signedIn` means that it has a model to use, `keys` are the services with a key, and `old` that the program is too old. */
+export type AiAccount = { installed: boolean; signedIn: boolean; plan: string; email: string; own: boolean; holder: '' | SpaceId; problem: string; signingIn: boolean; checking?: boolean; withKey?: boolean; keys?: string[]; old?: boolean; models?: { id: string; name: string; efforts: string[]; /** The one it takes when nobody chose. */ main?: boolean }[]; /** How much of the plan is used, in percent. Empty when nobody tells. */ limits?: Limit[] }
 export type Limit = { name: string; used: number; resets: string | null }
 /** An agent that the person set up, for one side. It can do a step of the factory or a sub-task. */
 export type Agent = { id: string; space: SpaceId; name: string; /** What it is good at. */ role: string; how: string; /** What it should know. Files that were added are listed under the words. */ knows: string; skills: string[]; /** A built-in face: a shape and a colour, such as `circle-blue`. */ face: string; /** A small picture of its own, as a data address, or empty. */ picture: string }

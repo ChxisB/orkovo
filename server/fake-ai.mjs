@@ -1,5 +1,6 @@
-// Stands in for Codex and Antigravity in the tests. What it does depends on words in the message.
+// Stands in for Codex, Antigravity and OpenCode in the tests. What it does depends on words in the message.
 import fs from 'node:fs'
+import http from 'node:http'
 import path from 'node:path'
 import readline from 'node:readline'
 import { randomUUID } from 'node:crypto'
@@ -120,5 +121,104 @@ function agy() {
   })
 }
 
+// It gets next to nothing of the environment, so what a test wants to know or set is in its data folder.
+function opencode() {
+  const data = process.env.XDG_DATA_HOME
+  fs.mkdirSync(data, { recursive: true })
+  const at = (name) => path.join(data, name)
+  const read = (name, none) => (fs.existsSync(at(name)) ? fs.readFileSync(at(name), 'utf8') : none)
+  const note = (entry) => fs.appendFileSync(at('log.jsonl'), `${JSON.stringify(entry)}\n`)
+  if (command === '--version') return console.log(read('version', '2.7.0')), process.exit(0)
+  const keys = () => JSON.parse(read('keys.json', '[]'))
+  const keep = (list) => fs.writeFileSync(at('keys.json'), JSON.stringify(list))
+  const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT)
+  note({ start: { env: process.env, config, cwd: process.cwd() } })
+
+  const model = (providerID, id, tools = true, variants = []) => ({ providerID, id, name: id, capabilities: { tools }, variants: variants.map((one) => ({ id: one })) })
+  const MODELS = [model('ollama', 'qwen4:8b'), model('ollama', 'glm-5:cloud'), model('ollama', 'gpt-oss:120b-cloud'), model('ollama', 'all-minilm', false), model('openrouter', 'moonshotai/kimi-k3', true, ['low', 'high']), model('anthropic', 'claude-x')]
+  const SERVICES = [{ id: 'openrouter', name: 'OpenRouter', methods: [{ type: 'key' }, { type: 'oauth' }] }, { id: 'anthropic', name: 'Anthropic', methods: [{ type: 'key' }] }, { id: 'copilot', name: 'Copilot', methods: [{ type: 'oauth' }] },
+    // These two need more than a key: one says so with a field, and one does not say it.
+    { id: 'cloudflare-workers-ai', name: 'Cloudflare', methods: [{ type: 'key', form: [{ type: 'string', key: 'accountId', required: true }] }] }, { id: 'databricks', name: 'Databricks', methods: [{ type: 'key' }] }]
+  const streams = new Set()
+  const waiting = new Map()
+  let session = 'ses_1'
+  let first = '' // the first message of this run
+  const send = (type, more, sessionID = session) => streams.forEach((res) => res.write(`data: ${JSON.stringify({ type, data: { sessionID, ...more } })}\n\n`))
+  const end = (text) => {
+    if (text) {
+      send('session.text.delta', { delta: text.slice(0, 3) })
+      send('session.text.ended', { text })
+    }
+    send('session.execution.succeeded')
+  }
+  async function call(id, name, input, action, more) {
+    send('session.tool.input.started', { id, name })
+    send('session.tool.called', { id, input })
+    const requestID = `per_${id}`
+    const reply = new Promise((resolve) => waiting.set(requestID, resolve))
+    send('permission.asked', { id: requestID, action, resources: [input.command ?? input.path], source: { type: 'tool', id } })
+    if ((await reply) === 'once') send('session.tool.success', { id, content: [{ type: 'text', text: 'all good' }], ...more })
+    else send('session.tool.failed', { id, error: { type: 'permission.rejected', message: 'rejected' } })
+  }
+  async function work({ text, delivery }) {
+    send('session.inbox.delivered')
+    if (delivery === 'steer') return end(`You said: ${text}`)
+    send('session.execution.started')
+    send('session.text.ended', { text: 'Of another chat' }, 'ses_other')
+    // What is asked again does not say what was first asked.
+    first ||= text
+    if (/no plan left/.test(first)) return send('session.execution.failed', { error: { type: 'provider.rate-limit', message: 'No more use left.', status: 429 } })
+    if (/wait for me/.test(first)) return
+    if (/run the tests/.test(text)) await call('c1', 'shell', { command: 'npm test' }, 'shell')
+    if (/change the file/.test(text)) await call('c2', 'edit', { path: 'shop.txt', oldString: 'two', newString: 'three' }, 'edit', { metadata: { files: [{ file: 'shop.txt', status: 'modified', patch: '@@ -1,2 +1,2 @@\n one\n-two\n+three\n' }] } })
+    if (/patch two files/.test(text)) await call('c3', 'patch', { patchText: '*** Begin Patch\n*** Add File: new.txt\n+hello\n*** Update File: shop.txt\n@@\n-two\n+three\n*** End Patch' }, 'edit', { metadata: { files: [{ file: 'new.txt', status: 'added', patch: '@@ -0,0 +1 @@\n+hello\n' }, { file: 'shop.txt', status: 'modified', patch: '@@ -1 +1 @@\n-two\n+three\n' }] } })
+    if (!first.includes('follows this JSON schema')) return end(`All done: ${text}`)
+    const again = text !== first
+    if (/never answer well/.test(first) || (/answer badly once/.test(first) && !again)) return end('Here you are.')
+    const answer = JSON.stringify(filled(JSON.parse(first.slice(first.lastIndexOf('\n') + 1)), 'ok'))
+    end(again ? `Sorry.\n\n\`\`\`json\n${answer}\n\`\`\`` : answer)
+  }
+
+  const routes = [
+    ['GET', /^\/api\/model$/, () => ({ data: MODELS })],
+    ['GET', /^\/api\/model\/default$/, () => ({ data: { providerID: 'openrouter', id: 'moonshotai/kimi-k3' } })],
+    ['GET', /^\/api\/integration$/, () => ({ data: SERVICES })],
+    ['GET', /^\/api\/credential$/, () => ({ data: keys() })],
+    ['DELETE', /^\/api\/credential\/([^/]+)$/, (id) => keep(keys().filter((one) => one.id !== id))],
+    ['POST', /^\/api\/integration\/([^/]+)\/connect\/key$/, (integrationID, { key, label }, res) => {
+      if (key.startsWith('bad')) return res.writeHead(400), { message: `The key ${key} was not accepted.` }
+      keep([...keys(), { id: randomUUID(), integrationID, label, value: { type: 'key', key } }])
+    }],
+    ['POST', /^\/api\/session$/, () => ({ data: { id: (session = `ses_${randomUUID()}`) } })],
+    ['PATCH', /^\/api\/session\/([^/]+)$/, (id) => void (session = id)],
+    ['POST', /^\/api\/session\/[^/]+\/model$/, () => {}],
+    ['PUT', /^\/api\/session\/[^/]+\/environment$/, () => {}],
+    ['POST', /^\/api\/session\/[^/]+\/prompt$/, (_, body) => (setTimeout(work, 10, body), { data: {} })],
+    ['POST', /^\/api\/session\/[^/]+\/permission\/([^/]+)\/reply$/, (id, { decision }) => waiting.get(id)(decision)],
+    ['POST', /^\/api\/session\/[^/]+\/interrupt$/, () => void setTimeout(send, 5, 'session.execution.interrupted', { reason: 'user' })],
+  ]
+  const server = http.createServer(async (req, res) => {
+    if (req.headers.authorization !== `Basic ${Buffer.from(`opencode:${process.env.OPENCODE_PASSWORD}`).toString('base64')}`) return res.writeHead(401).end()
+    if (req.url === '/api/event') {
+      streams.add(res.writeHead(200, { 'content-type': 'text/event-stream' }))
+      return send('server.connected')
+    }
+    let text = ''
+    for await (const chunk of req) text += chunk
+    const body = text ? JSON.parse(text) : undefined
+    note({ method: req.method, route: req.url, body })
+    for (const [method, pattern, answer] of routes) {
+      const found = req.method === method && pattern.exec(req.url)
+      if (!found) continue
+      const value = await answer(found[1], body, res)
+      return value === undefined || typeof value === 'string' ? res.writeHead(204).end() : res.end(JSON.stringify(value))
+    }
+    res.writeHead(404).end()
+  })
+  server.listen(0, '127.0.0.1', () => say({ url: `http://127.0.0.1:${server.address().port}` }))
+  lines.on('close', () => process.exit(0))
+}
+
 if (command === 'app-server') codex()
+else if (command === 'serve' || command === '--version') opencode()
 else agy()

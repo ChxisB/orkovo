@@ -12,7 +12,7 @@ import { SidebarTrigger } from '@/components/ui/sidebar'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { sidesOf, useStore, type Provider, type SpaceId, type State, type Step } from '@/lib/api'
-import { aiName, modelName, plural, PROVIDERS, SPACE } from '@/lib/format'
+import { aiName, modelName, modelsOfAi, plural, PROVIDERS, SPACE } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const STEPS = [['projects', 'Projects'], ['ai', 'AI accounts'], ['factory', 'Factory']] as const
@@ -156,7 +156,7 @@ export default function Setup({ side, onSaved, onClose }: { side?: SpaceId; /** 
           )}
           {step === 'ai' && (
             <>
-              <Top about="Connect one, two or all three. Orkovo works with the plan you already pay for.">Connect your AI for {name}</Top>
+              <Top about="Connect one or more. Orkovo works with the plans you already pay for, or with a model on this computer.">Connect your AI for {name}</Top>
               <Section aria-label="AI accounts"><div className="lined">{PROVIDERS.map((id) => <Account key={id} space={space} provider={id} simple />)}</div></Section>
               <p className="text-[13px] leading-5 text-muted-foreground">{on.length > 1 && 'The default does every step, unless you choose another one for a step. '}{space === 'personal' ? 'Personal has its own accounts, so nothing from Work ends up here.' : 'You can add another one later in Settings.'}</p>
             </>
@@ -255,7 +255,7 @@ function Projects({ root, space, picked, onPick, onChange }: { root: Folders; sp
   )
 }
 
-const modelsOf = (state: State, space: SpaceId, provider: Provider): [string, string][] => [['', modelName('')], ...(provider === 'claude' ? state.options.models.filter(Boolean).map((id): [string, string] => [id, modelName(id)]) : (state.spaces[space].ai[provider].models ?? []).map(({ id, name }): [string, string] => [id, name]))]
+const modelsOf = (state: State, space: SpaceId, provider: Provider): [string, string][] => [['', modelName('')], ...(provider === 'claude' ? state.options.models.filter(Boolean).map((id): [string, string] => [id, modelName(id)]) : modelsOfAi(provider, state.spaces[space].ai[provider]))]
 const nameOf = (state: State, space: SpaceId, provider: Provider, model: string) => `${aiName(provider)} · ${modelsOf(state, space, provider).find(([id]) => id === model)?.[1] ?? modelName(model)}`
 
 /** Every model of everyone who is signed in here. */

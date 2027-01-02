@@ -29,6 +29,12 @@ declare const __VERSION__: string
 /** A server from before the first steps does not know who is ready. */
 const canSetUp = (state: State) => state.version === __VERSION__
 
+/** A server from before OpenCode does not send it. */
+const withEveryAi = (state: State) => {
+  for (const { ai } of Object.values(state.spaces)) ai.opencode ??= { installed: false, signedIn: false, plan: '', email: '', own: false, holder: '', problem: '', signingIn: false }
+  return state
+}
+
 function readPath() {
   const path = location.hash.slice(1) || '/'
   const to = newAddress(path)
@@ -87,6 +93,7 @@ export default function App() {
   const refresh = useCallback(
     () =>
       request<State>('GET', '/state')
+        .then(withEveryAi)
         // The same state once more is not taken, so the page is not drawn again for nothing.
         .then((next) => (setState((now) => (JSON.stringify(now) === JSON.stringify(next) ? now : next)), setError(''), setSetup((now) => now ?? (canSetUp(next) && !next.spaces.work.ready && !next.spaces.personal.ready ? 'first' : ''))))
         .catch((problem: Error) => setError(problem.message)),

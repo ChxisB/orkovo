@@ -130,10 +130,10 @@ lines.on('line', (line) => {
   say({ type: 'result', session_id: 's', structured_output: { prompt, behavior, key: process.env.ANTHROPIC_API_KEY ?? '', settings: process.argv[process.argv.indexOf('--settings') + 1] } })
 })
 `)
-// And for Codex and Antigravity. Where they keep the account of this computer is the folder in FAKE_AI.
+// And for Codex, Antigravity and OpenCode. Where the first two keep the account of this computer is the folder in FAKE_AI.
 process.env.FAKE_AI = path.join(process.env.ORKOVO_HOME, 'computer')
 fs.mkdirSync(process.env.FAKE_AI)
-for (const name of ['CODEX', 'AGY']) process.env[`ORKOVO_${name}`] = pretend(name.toLowerCase(), `import(${JSON.stringify(import.meta.resolve('./fake-ai.mjs'))})`)
+for (const name of ['CODEX', 'AGY', 'OPENCODE']) process.env[`ORKOVO_${name}`] = pretend(name.toLowerCase(), `import(${JSON.stringify(import.meta.resolve('./fake-ai.mjs'))})`)
 // Where Claude Code keeps its chats, so the tests never see the real ones.
 process.env.CLAUDE_CONFIG_DIR = path.join(process.env.ORKOVO_HOME, 'claude-code')
 // Stands in for the computer's own Trash.
@@ -142,6 +142,7 @@ fs.writeFileSync(process.env.ORKOVO_TRASH, '#!/bin/sh\nmkdir -p "$ORKOVO_HOME/tr
 const { runAI } = await import('./providers.mjs')
 const { openaiAccount, strict, patchOf } = await import('./openai.mjs')
 const { googleAccount } = await import('./google.mjs')
+const { opencodeAccount, rulesFor, signIn: addKey, signOut: removeKeys, services } = await import('./opencode.mjs')
 const { HOME } = await import('./home.mjs')
 assert.equal(HOME, process.env.ORKOVO_HOME, 'the tests must never use the real folder')
 const store = await import('./store.mjs')
@@ -353,6 +354,10 @@ test('settings from the browser are checked', () => {
   assert.throws(() => store.cleanFactory({ steps: [] }))
   assert.throws(() => store.cleanFactory({ permissions: 'bypassPermissions' }))
   assert.equal(clean({ agent: '--dangerously-skip-permissions' }).agent, '')
+  // Names of models that OpenCode, LM Studio and Ollama give are kept whole, and one that can't be used is said, not emptied.
+  for (const model of ['google-vertex/claude-opus-5-6@default', 'edenai/~gpt-sol-latest', 'qwen3-coder-30b@q4_k_m', `ollama/hf.co/${'long-'.repeat(20)}name:Q4_K_M`, ''])
+    assert.equal(clean({ provider: 'opencode', model }).model, model)
+  for (const model of ['--yolo', 'two words', 'x'.repeat(201)]) assert.throws(() => clean({ provider: 'opencode', model }), /can't be used\. Choose another one\./)
   assert.equal(clean({ back: 'ship' }).back, '', 'work can only go back')
   assert.equal(clean({ max: 99 }).max, 9)
   assert.equal(clean({ max: 0 }).max, 1)
@@ -2754,7 +2759,7 @@ test('starting at login works without anything from a terminal', { skip: process
     fs.writeFileSync(files.script.path, 'old')
     assert.equal(keepLogin(true), true)
     fs.writeFileSync(path.join(home, '.zshrc'), '')
-    const child = spawn(files.script.path, { env: { HOME: home, PATH: '/usr/bin:/bin', ORKOVO_PORT: '47911', ORKOVO_NO_SCAN: '1', ORKOVO_CLAUDE: process.env.ORKOVO_CLAUDE, ORKOVO_CODEX: '/usr/bin/false', ORKOVO_AGY: '/usr/bin/false' }, stdio: 'ignore' })
+    const child = spawn(files.script.path, { env: { HOME: home, PATH: '/usr/bin:/bin', ORKOVO_PORT: '47911', ORKOVO_NO_SCAN: '1', ORKOVO_CLAUDE: process.env.ORKOVO_CLAUDE, ORKOVO_CODEX: '/usr/bin/false', ORKOVO_AGY: '/usr/bin/false', ORKOVO_OPENCODE: '/usr/bin/false' }, stdio: 'ignore' })
     try {
       const answer = await answering(47911)
       assert.equal(answer?.home, process.env.ORKOVO_HOME)
@@ -5559,6 +5564,186 @@ test('Google does a step, and tells what it had to skip', async () => {
   await assert.rejects(go('end with an error object', { schema: undefined }), (error) => error.message === 'Google stopped with an error. Try again.' && error.limit)
 })
 
+// ---- OpenCode ------------------------------------------------------------------
+// What the pretend OpenCode of a side was told.
+const openData = (side) => path.join(HOME, 'opencode', side, 'data')
+const openLog = (side) => fs.readFileSync(path.join(openData(side), 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+const forgetLog = (side) => fs.rmSync(path.join(openData(side), 'log.jsonl'), { force: true })
+const openSent = (ending, side = 'work') => openLog(side).filter((entry) => entry.route?.endsWith(ending)).map((entry) => entry.body)
+const openRun = (options) => runAI({ provider: 'opencode', account: 'work', cwd: folder(), prompt: 'hi', permissionMode: 'auto', ...options })
+
+test('OpenCode has a folder for each side, and gets no key of this computer', async (t) => {
+  process.env.OPENAI_API_KEY = 'sk-of-this-computer'
+  t.after(() => delete process.env.OPENAI_API_KEY)
+  for (const account of ['work', 'personal']) {
+    forgetLog(account)
+    await openRun({ account }).done
+    const starts = openLog(account).flatMap((entry) => entry.start ?? [])
+    for (const kind of ['DATA', 'CONFIG', 'STATE', 'CACHE']) assert.equal(starts.at(-1).env[`XDG_${kind}_HOME`], path.join(HOME, 'opencode', account, kind.toLowerCase()))
+    assert.ok(starts.every(({ env }) => !env.OPENAI_API_KEY && !env.ORKOVO_HOME), 'nothing of the environment that it does not need')
+    // Its commands get that of the computer, without what is Orkovo's.
+    const [{ variables }] = openSent('/environment', account)
+    assert.deepEqual([variables.OPENAI_API_KEY, variables.ORKOVO_HOME, variables.OPENCODE_PASSWORD], ['sk-of-this-computer', undefined, undefined])
+  }
+})
+
+test('OpenCode can use only services with a key on the side, and models on this computer', async () => {
+  const ids = async () => (await opencodeAccount('work', true)).models.map((item) => item.id)
+  assert.deepEqual(await ids(), ['ollama/qwen4:8b'], 'no cloud model of Ollama, and none without tools')
+  assert.deepEqual((await services('work')).map((item) => item.id), ['openrouter', 'anthropic'], 'only those that need nothing but a key')
+  await addKey('work', { integration: 'openrouter', key: 'sk-work', refusal: 'no' })
+  const account = await opencodeAccount('work', true)
+  assert.deepEqual([account.signedIn, account.keys, account.models.map(({ id, main, efforts }) => [id, main, efforts])],
+    [true, ['OpenRouter'], [['ollama/qwen4:8b', false, []], ['openrouter/moonshotai/kimi-k3', true, ['low', 'high']]]])
+  assert.ok(!JSON.stringify(account).includes('sk-work'))
+
+  forgetLog('work')
+  await openRun({ effort: 'ultra', service: { name: 'live', url: 'http://127.0.0.1:1/mcp' } }).done
+  const { config } = openLog('work').flatMap((entry) => entry.start ?? []).at(-1)
+  assert.deepEqual(config.policies.map(({ action, resource, effect }) => [action, resource, effect]), [
+    ['provider.use', '*', 'deny'], ['provider.use', 'ollama', 'allow'], ['provider.use', 'openrouter', 'allow'], ['provider.use', 'lmstudio', 'allow'],
+    ['experimental.permission.save', '*', 'deny'],
+  ])
+  assert.equal(config.mcp.servers.live.url, 'http://127.0.0.1:1/mcp')
+  const [made] = openSent('/api/session')
+  assert.deepEqual(made.model, { providerID: 'openrouter', id: 'moonshotai/kimi-k3', variant: 'high' })
+  await assert.rejects(openRun({ model: 'anthropic/claude-x' }).done, /can't use the model anthropic\/claude-x here/)
+
+  await removeKeys('work')
+  assert.deepEqual(await ids(), ['ollama/qwen4:8b'])
+})
+
+test('OpenCode gets rules for each permission mode, and closed folders stay closed', () => {
+  const root = path.resolve('/projects')
+  const [cwd, notes, tmp, near, other] = ['shop', 'notes', 'tmp', 'near', 'other'].map((name) => path.join(root, name))
+  const fits = (pattern, value) => new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(value)
+  for (const [permissionMode, edit, shell, outside] of [['dontAsk', 'deny', 'deny', 'deny'], ['manual', 'ask', 'ask', 'ask'], ['acceptEdits', 'allow', 'ask', 'ask'], ['auto', 'allow', 'allow', 'ask']]) {
+    const rules = rulesFor({ permissionMode, cwd, service: { name: 'live' }, addDirs: [notes], writable: tmp, closed: [{ path: other }, { path: near, look: true }] })
+    // The last rule that fits wins.
+    const may = (action, target = '*') => rules.findLast((rule) => fits(rule.action, action) && fits(rule.resource, target.replaceAll('\\', '/'))).effect
+    const file = (dir) => path.join(dir, 'a.txt')
+    assert.deepEqual([may('edit', 'a.js'), may('shell', 'npm test'), may('external_directory', '/elsewhere/*')], [edit, shell, outside], permissionMode)
+    for (const action of ['read', 'glob', 'grep', 'webfetch', 'websearch', 'skill', 'live_tries']) assert.equal(may(action, 'a.js'), 'allow', action)
+    for (const action of ['question', 'subagent', 'execute', 'opencode_api', 'opencode_session_move', 'anything_new']) assert.equal(may(action), 'deny', action)
+    for (const dir of [other, path.join(HOME, 'opencode'), path.join(HOME, 'openai')])
+      assert.deepEqual([may('read', file(dir)), may('edit', file(dir)), may('external_directory', `${dir}/*`)], ['deny', 'deny', 'deny'], dir)
+    assert.deepEqual([may('read', file(near)), may('edit', file(near))], ['allow', 'deny'])
+    const looks = permissionMode === 'dontAsk'
+    assert.deepEqual([may('external_directory', file(notes)), may('edit', file(notes))], ['allow', looks ? 'deny' : 'ask'])
+    assert.deepEqual([may('external_directory', file(tmp)), may('edit', file(tmp))], ['allow', looks ? 'deny' : 'allow'])
+    assert.ok(rules.every((rule) => rule.action !== 'shell' || rule.resource === '*'), 'no rule against one single command')
+  }
+})
+
+test('OpenCode asks the person, and a no is told', async () => {
+  const cwd = folder()
+  const asked = []
+  forgetLog('work')
+  const go = (onAsk) => openRun({ cwd, prompt: 'run the tests, change the file', permissionMode: 'manual', onAsk }).done
+  assert.deepEqual((await go(async (request) => (asked.push(request), true))).denied, [])
+  assert.deepEqual(asked.map(({ tool_name, input }) => [tool_name, input]), [
+    ['Bash', { command: 'npm test', description: '' }],
+    ['Edit', { file_path: path.join(cwd, 'shop.txt'), old_string: 'two', new_string: 'three' }],
+  ])
+  assert.deepEqual((await go(async () => false)).denied, ['Running npm test', 'Editing shop.txt'])
+  assert.equal((await go()).denied.length, 2, 'without anyone to ask it is a no')
+  assert.deepEqual(openSent('/reply').map((body) => body.decision), ['once', 'once', 'reject', 'reject', 'reject', 'reject'])
+})
+
+test('OpenCode asks once for a patch, and keeps one change for each file', async () => {
+  const cwd = folder()
+  const record = path.join(cwd, 'chat.jsonl')
+  const [added, changed] = ['new.txt', 'shop.txt'].map((name) => path.join(cwd, name))
+  const asked = []
+  await openRun({ cwd, prompt: 'patch two files', permissionMode: 'manual', record: () => record, onAsk: async (request) => (asked.push(request), true) }).done
+  assert.deepEqual(asked.map(({ tool_name, input }) => [tool_name, input.file_path]), [['Edit', `${added}, ${changed}`]])
+  const kept = fs.readFileSync(record, 'utf8').trim().split('\n').flatMap((line) => JSON.parse(line).toolUseResult ?? [])
+  assert.deepEqual(kept, [
+    { filePath: added, structuredPatch: [], content: 'hello' },
+    { filePath: changed, structuredPatch: [{ oldStart: 1, newStart: 1, lines: ['-two', '+three'] }] },
+  ])
+})
+
+test('OpenCode goes on in its chat, takes a message while it works, and can be interrupted', async () => {
+  forgetLog('work')
+  const said = []
+  const { sessionId } = await openRun({ brief: 'Be kind.' }).done
+  await openRun({ brief: 'Be kind.', prompt: 'again', resume: sessionId, permissionMode: 'manual', onText: (text) => said.push(text) }).done
+  assert.deepEqual(openSent('/prompt').map((body) => body.text), ['Be kind.\n\n# Message\nhi', 'again'])
+  assert.deepEqual([said, openSent(`/session/${sessionId}`).map((body) => Object.keys(body)), openSent(`/session/${sessionId}/model`).length], [['All'], [['permissions']], 1])
+
+  const words = []
+  const waits = openRun({ prompt: 'wait for me', onText: (text) => words.push(text) })
+  assert.equal(waits.say('hello'), false)
+  let taken = false // `until` looks once more at the end, and that must not send it twice
+  await until(() => taken || (taken = waits.say('hello')))
+  await waits.done
+  assert.deepEqual([openSent('/prompt').at(-1).delivery, words], ['steer', ['You']])
+  let chat
+  const stops = openRun({ prompt: 'wait for me', onSession: (id) => (chat = id) })
+  let sent = false
+  await until(() => sent || (sent = stops.interrupt()))
+  assert.equal((await stops.done).sessionId, chat)
+})
+
+test('OpenCode is asked again for a result that can not be used', async () => {
+  forgetLog('work')
+  const go = (prompt) => openRun({ prompt, schema: SHAPE, onText: () => assert.fail('a result is not shown while it is written') }).done
+  assert.deepEqual((await go('answer badly once')).output, { status: 'done', summary: 'ok' })
+  assert.equal(openSent('/prompt').length, 2)
+  assert.match(openSent('/prompt')[1].text, /can't be used/)
+  await assert.rejects(go('never answer well'), /^Error: OpenCode finished without a clear result\. Try again\.$/)
+  assert.equal(openSent('/prompt').length, 2 + 3)
+  await assert.rejects(go('no plan left'), (error) => error.limit === true && /No more use left/.test(error.message))
+})
+
+test('OpenCode 1 is asked to be updated', async (t) => {
+  const version = path.join(openData('work'), 'version')
+  fs.mkdirSync(openData('work'), { recursive: true })
+  fs.writeFileSync(version, '1.18.3')
+  t.after(() => (fs.rmSync(version), opencodeAccount.forget('work')))
+  const account = await opencodeAccount('work', true)
+  assert.deepEqual([account.installed, account.signedIn, account.old], [true, false, true])
+  await assert.rejects(openRun().done, /^Error: Update OpenCode to version 2, then try again\.$/)
+  await assert.rejects(addKey('work', { integration: 'openrouter', key: 'x', refusal: 'no' }), /Update OpenCode/)
+})
+
+test('OpenCode keys stay on their side, and a new install gives neither side the sign-in of the computer', async () => {
+  const home = fs.mkdtempSync(path.join(HOME, 'open-keys-'))
+  const link = new URL((await runStart(['--app'], { ORKOVO_HOME: home, ORKOVO_PORT: '47931', ORKOVO_NO_SCAN: '1', ORKOVO_APP: home })).split('\n').find((text) => text.startsWith('orkovo-app ')).slice('orkovo-app '.length))
+  const { pid } = JSON.parse(fs.readFileSync(path.join(home, 'server.json')))
+  try {
+    const cookie = (await fetch(link)).headers.get('set-cookie').split(';')[0]
+    const call = async (method, url, body) => (await fetch(link.origin + '/api/' + url, { method, headers: { cookie }, body: body && JSON.stringify(body) })).json()
+    const opencode = async (side) => {
+      for (let i = 0; i < 400; i++, await settled()) {
+        const found = (await call('GET', 'state')).spaces[side].ai.opencode
+        if (!found.checking) return found
+      }
+    }
+    for (const side of ['work', 'personal']) {
+      const { holder, own, keys } = await opencode(side)
+      assert.deepEqual([holder, own, keys], ['', true, []], side)
+    }
+    const add = (side, key, more) => call('POST', `spaces/${side}/sign-in`, { provider: 'opencode', integration: 'openrouter', key, ...more })
+    assert.match((await add('work', 'sk-1', { computer: true })).error, /does not use the sign-ins of this computer/)
+    assert.match((await add('work', 'sk-1', { integration: '../credential' })).error, /Choose a service/)
+    assert.match((await add('work', '  ')).error, /Paste the key/)
+    assert.deepEqual((await call('GET', 'spaces/work/opencode')).services, [{ id: 'openrouter', name: 'OpenRouter' }, { id: 'anthropic', name: 'Anthropic' }])
+    assert.equal((await add('work', 'sk-the-same'))?.error, undefined)
+    assert.equal((await add('personal', ' sk-the-same ')).error, 'Work already uses that key. Work and Personal each need their own.')
+    const { error } = await add('personal', 'bad-secret')
+    assert.match(error, /was not accepted/)
+    assert.ok(!error.includes('bad-secret'), error)
+    assert.deepEqual([(await opencode('work')).keys, (await opencode('personal')).keys], [['OpenRouter'], []])
+    assert.ok(!JSON.stringify(await call('GET', 'state')).includes('sk-the-same'))
+    await call('POST', 'spaces/work/sign-out', { provider: 'opencode' })
+    assert.deepEqual((await opencode('work')).keys, [])
+  } finally {
+    process.kill(pid)
+  }
+})
+
 test('a step can be done by OpenAI, and answers a comment', async () => {
   const { calls, engine } = setup({ steps: [step('plan'), step('build', { provider: 'openai', model: 'gpt-6-luna' }), step('review', { provider: 'google' })], approvePlan: false })
   const { id } = engine.add({ projectId: 'p', title: 'Mixed', start: true })
@@ -6610,7 +6795,7 @@ test('a chat starts with no panel open, its top bar counts the TODOs and changed
 
   const at = new Date().toISOString()
   const task = (id, status) => ({ id, projectId: 'shop', title: id, kind: 'task', status, runs: [], steps: [], step: '', updatedAt: at })
-  const side = { ready: true, provider: 'claude', ai: { claude: { signedIn: true, limits: [] }, openai: { signedIn: false }, google: { signedIn: false } } }
+  const side = { ready: true, provider: 'claude', ai: { claude: { signedIn: true, limits: [] }, openai: { signedIn: false }, google: { signedIn: false }, opencode: { signedIn: false } } }
   const state = { projects: [{ id: 'shop', name: 'Shop', path: '/made-up/shop', space: 'work', tags: [], factory: { steps: [], works: {}, permissions: 'auto' } }], standards: [], designs: [], tasks: [task('a', 'done'), task('b', 'active'), task('c', 'dismissed')], spaces: { work: side, personal: side } }
   const change = { kind: 'step', id: 's', at, did: 'change', text: 'Changed basket.js', change: { file: 'basket.js', lines: [], added: 7, removed: 1 } }
   const chat = { id: 'chat', title: 'Basket', projectId: 'shop', project: 'Shop', where: 'Orkovo', state: 'done', at, version: '1', from: 0, items: [change], doing: '', text: '', question: null, waiting: [], problem: '', todos: ['a', 'b', 'c'] }
@@ -6681,7 +6866,7 @@ test('the menu keeps every project, leads back to the chat that was left and say
 
   const project = (id, name, tags) => ({ id, name, path: `/made-up/${id}`, space: 'work', tags, factory: { steps: [], works: {} } })
   const task = (id, projectId, title) => ({ id, projectId, title, kind: 'task', status: 'failed', runs: [], steps: [], step: '', updatedAt: new Date().toISOString() })
-  const side = { ready: true, provider: 'claude', ai: { claude: { signedIn: true, limits: [] }, openai: { signedIn: false }, google: { signedIn: false } } }
+  const side = { ready: true, provider: 'claude', ai: { claude: { signedIn: true, limits: [] }, openai: { signedIn: false }, google: { signedIn: false }, opencode: { signedIn: false } } }
   const state = { version: '1.2.3', projects: [project('shop', 'Shop', ['web']), project('api', 'Payments', [])], standards: [], designs: [], tasks: [task('a', 'shop', 'Fix the basket'), task('b', 'api', 'Fix the refunds')], spaces: { work: side, personal: side }, machine: { disk: { total: 100, free: 11 } } }
   const { SidebarProvider } = await load('components/ui/sidebar')
   const html = (element) => renderToStaticMarkup(createElement(StoreContext.Provider, { value: { state, view: 'work', space: 'work' } }, createElement(SidebarProvider, null, element)))
@@ -6744,7 +6929,7 @@ test('a chat stays at its end when something in it grows late, until the person 
 test('the menu has a line for each signed-in AI that tells its usage, with the limit it is closest to', async () => {
   const { planLines } = await import('../web/src/lib/format.ts')
   const limit = (name, used) => ({ name, used, resets: null })
-  const lines = (claude, openai, google) => planLines({ claude, openai, google }).map(({ id, limits, most }) => `${id} ${most.name} ${most.used}% of ${limits.length}`)
+  const lines = (claude, openai, google) => planLines({ claude, openai, google, opencode: { signedIn: false } }).map(({ id, limits, most }) => `${id} ${most.name} ${most.used}% of ${limits.length}`)
   const claude = { signedIn: true, limits: [limit('5 hours', 20), limit('This week', 71), limit('This week, Opus', 40)] }
   const openai = { signedIn: true, limits: [limit('5 hours', 40)] }
   // Google tells nothing, so it has no line.

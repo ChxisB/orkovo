@@ -42,7 +42,8 @@ export default function AddProjectPage() {
   const { provider, relatedStart } = state.spaces[space]
   // Claude of a folder on both sides is that of whoever pays, which starts as the side of the settings.
   const pays = added ? payerOf(added) : there ? payerOf(there) : space
-  const account = state.spaces[provider === 'claude' ? pays : space].ai[provider].email || `the account of your ${SPACE[provider === 'claude' ? pays : space].name} settings`
+  const account = provider === 'opencode' ? `the models of your ${side} settings` // which needs no account
+    : state.spaces[provider === 'claude' ? pays : space].ai[provider].email || `the account of your ${SPACE[provider === 'claude' ? pays : space].name} settings`
   const and = new Intl.ListFormat('en-GB')
   // Projects that are not here, so that they can be added to this side too.
   const rest = state.projects.filter((project) => !project.both && !viewsOf(project).includes(view))
