@@ -5,3 +5,4 @@ node_modules
 server/dist/
 app/target/
 app/gen/
+promo/videos/
