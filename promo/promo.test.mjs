@@ -8,7 +8,7 @@ import readline from 'node:readline'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
-import { BEAT, music, timeline } from './music.mjs'
+import { BPM, TRACKS, music, timeline } from './music.mjs'
 import { cut } from './record.mjs'
 import { entryFor } from './script.mjs'
 
@@ -22,17 +22,58 @@ test('waiting is cut out of every time in a take', () => {
   assert.deepEqual(done.swaps, [{ from: 1, t: 3 }])
 })
 
-test('the end card starts on a beat, and the track is as long as the video, heard and not clipped', () => {
-  const times = timeline(3.1)
-  assert.equal((times.outro - times.intro) % BEAT, 0)
-  assert.ok(times.outro >= times.intro + 3.1)
-  const wav = music(times, { swaps: [3], clicks: [2.5], variant: 1 })
-  assert.equal(wav.length, 44 + Math.ceil(times.end * 48000) * 4)
-  const samples = new Int16Array(wav.buffer, wav.byteOffset + 44, (wav.length - 44) / 2)
-  const loud = Math.sqrt(samples.reduce((sum, one) => sum + one * one, 0) / samples.length) / 32767
-  assert.ok(loud > 0.08 && loud < 0.4, `loudness ${loud}`)
-  assert.ok(samples.every((one) => Math.abs(one) < 32000))
-  assert.ok(wav.equals(music(times, { swaps: [3], clicks: [2.5], variant: 1 })), 'the same track every time')
+test('every video has its own track: on its beat, as long as the video, heard and not clipped', () => {
+  const heard = new Set()
+  TRACKS.forEach((track, variant) => {
+    const times = timeline(3.1)
+    const beats = (times.outro - times.intro) / (60 / BPM)
+    assert.ok(Math.abs(beats - Math.round(beats)) < 1e-9, 'the end card starts on a beat')
+    assert.ok(times.outro >= times.intro + 3.1)
+    const wav = music(times, { swaps: [3], clicks: [2.5], variant })
+    assert.equal(wav.length, 44 + Math.ceil(times.end * 48000) * 4)
+    const samples = new Int16Array(wav.buffer, wav.byteOffset + 44, (wav.length - 44) / 2)
+    const loud = (from, to) => {
+      const part = samples.subarray(Math.round(from * 48000) * 2, Math.round(to * 48000) * 2)
+      return Math.sqrt(part.reduce((sum, one) => sum + one * one, 0) / part.length) / 32767
+    }
+    const title = loud(0, times.intro), groove = loud(times.intro, times.outro)
+    assert.ok(groove > 0.08 && groove < 0.4, `loudness of track ${variant + 1}: ${groove}`)
+    assert.ok(title > 0.02 && title < groove, `title of track ${variant + 1}: ${title}, then ${groove}`)
+    assert.ok(samples.every((one) => Math.abs(one) < 32000))
+    assert.ok(wav.equals(music(times, { swaps: [3], clicks: [2.5], variant })), 'the same track every time')
+    heard.add(wav.toString('base64'))
+  })
+  assert.equal(heard.size, 8)
+})
+
+test('a long note stays in tune', () => {
+  // How often the wave repeats in the tenth of a second from `at`: where it best matches itself, shifted.
+  const pitch = (samples, at, near) => {
+    const from = Math.round(at * 48000)
+    const match = (lag) => {
+      let sum = 0
+      for (let i = from; i < from + 4800; i++) sum += samples[i * 2] * samples[(i + lag) * 2]
+      return sum
+    }
+    let best = Math.round((48000 / near) * 0.8)
+    for (let lag = best; lag <= (48000 / near) * 1.25; lag++) if (match(lag) > match(best)) best = lag
+    const [before, top, after] = [match(best - 1), match(best), match(best + 1)]
+    return 48000 / (best + (before - after) / (2 * (before - 2 * top + after)))
+  }
+  for (const name of ['guitar', 'epiano', 'upright']) {
+    TRACKS.push({ chords: [[45, 57, 61, 64]], parts: [[name, '1---------------', 1]] }) // one A, 220 Hz, for a whole bar
+    try {
+      const times = timeline(3)
+      const wav = music(times, { variant: TRACKS.length - 1 })
+      const samples = new Int16Array(wav.buffer, wav.byteOffset + 44, (wav.length - 44) / 2)
+      for (const later of [0.3, 1.5, 2.5]) {
+        const heard = pitch(samples, times.intro + later, 220)
+        assert.ok(Math.abs(heard / 220 - 1) < 0.01, `${name}, ${later} s in: ${heard.toFixed(1)} Hz, not 220`)
+      }
+    } finally {
+      TRACKS.pop()
+    }
+  }
 })
 
 test('the camera glides from place to place, and the window stays on the page and on the picture', () => {

@@ -1,133 +1,260 @@
-// The sound of a video: an original track made here from sine waves and noise, so there is nobody to ask before posting it.
-// It rises under the title, drops when the app appears, sweeps with each change of page, ticks with each click and ends
-// with the end card. Also the times of a video, as they sit on the beat of this track.
+// The sound of each video: an original tune made here from sine waves and noise, so there is nobody to ask before
+// posting it. All eight are calm, between lo-fi and country, on one relaxed beat, with warm guitar, soft piano,
+// gentle bass and light drums. Each has its own key, chords, picking and melody. Each track rises under the title,
+// fills out when the app appears, brushes past with each change of page, taps with each click and ends with the end card.
+// Also the times of a video, as they sit on that beat.
 const RATE = 48000
-export const BEAT = 0.5 // 120 a minute
-const INTRO = 4 * BEAT // the title
-const END_CARD = 7 * BEAT
+export const BPM = 82
+const STEPS = 4 // to a beat
+const BAR = 4 * STEPS
+const SWING = 0.2 // how late every second step comes
+
+// The same light drums under all eight.
+const DRUMS = [
+  ['softKick', 'x.........x.....', 0.45],
+  ['softSnare', '....x.......x...', 0.35],
+  ['brush', '..x...x...x...x.', 0.2, 0.25],
+]
+
+// One tune a video, in the order of promo/scenes. A chord is its bass note and three notes, as MIDI numbers, one to a
+// bar. A part is [instrument, pattern, loudness, side]. A pattern has one letter for each step, and loops:
+//   x the drum, or the whole chord   0 the bass note   f its fifth   o its octave
+//   1-3 the chord's notes   4-6 an octave up   - holds the note before   . rest
+// The first part of a tune is also what is heard under the title.
+export const TRACKS = [
+  { // Say it: a country two-step in G, strummed, with the tune on the piano
+    chords: [[43, 55, 59, 62], [48, 55, 60, 64], [43, 55, 59, 62], [38, 54, 57, 62]],
+    parts: [
+      ['guitar', '....x-x-....x-x-', 0.15, -0.25],
+      ['epiano', '3---4---5---4-3-2-------1-2-3---', 0.22, 0.25],
+      ['upright', '0-------f-------', 0.45],
+    ],
+  },
+  { // See the change: lo-fi in F, held piano chords and a few guitar notes
+    chords: [[41, 57, 60, 64], [40, 55, 59, 62], [38, 53, 57, 60], [36, 52, 55, 59]],
+    parts: [
+      ['epiano', 'x---------x-----', 0.13, -0.2],
+      ['guitar', '....5---4-------..3-4-5---4-....', 0.4, 0.3],
+      ['upright', '0-------..0-f---', 0.45],
+    ],
+  },
+  { // Factory floor: a walking country pick in D
+    chords: [[38, 54, 57, 62], [43, 55, 59, 62], [45, 57, 61, 64], [38, 54, 57, 62]],
+    parts: [
+      ['guitar', '1-3-2-3-1-3-2-3-', 0.28, -0.25],
+      ['epiano', '5-------4---3---4-----------....', 0.2, 0.3],
+      ['upright', '0---....f---....', 0.5],
+    ],
+  },
+  { // It tests your website: a late-night lo-fi in A minor
+    chords: [[45, 55, 60, 64], [38, 53, 57, 60], [43, 53, 59, 62], [48, 52, 55, 59]],
+    parts: [
+      ['epiano', 'x-------..x-----', 0.13, -0.2],
+      ['guitar', '6---5-4-5-----......2-3-4---3-2-', 0.38, 0.3],
+      ['upright', '0---------0-----', 0.48],
+    ],
+  },
+  { // Every question, one list: slow finger picking in C
+    chords: [[36, 55, 60, 64], [45, 57, 60, 64], [41, 57, 60, 65], [43, 55, 59, 62]],
+    parts: [
+      ['guitar', '1-2-3-4-5-4-3-2-', 0.25, -0.25],
+      ['epiano', '5-----6-5---....4---3---2-------', 0.2, 0.3],
+      ['upright', '0-----------f---', 0.5],
+    ],
+  },
+  { // An AI for every step: an easy country strum in E
+    chords: [[40, 56, 59, 64], [45, 57, 61, 64], [37, 56, 61, 64], [47, 54, 59, 63]],
+    parts: [
+      ['guitar', 'x-----x-x---x-x-', 0.12, -0.25],
+      ['epiano', '1-2-3-5-4---3---2-3-5-------....', 0.22, 0.25],
+      ['upright', '0-------f---f---', 0.45],
+    ],
+  },
+  { // Facts, checked: a mellow lo-fi in B flat, the piano off the beat
+    chords: [[46, 57, 62, 65], [43, 58, 62, 65], [39, 55, 58, 62], [41, 57, 60, 63]],
+    parts: [
+      ['epiano', '..x-----...x----', 0.14, -0.2],
+      ['guitar', '4---....6-5-4---5-------....3-4-', 0.38, 0.3],
+      ['upright', '0-----0-f-------', 0.45],
+    ],
+  },
+  { // Two lives: a ballad in A
+    chords: [[45, 57, 61, 64], [42, 57, 61, 66], [38, 57, 62, 66], [40, 56, 59, 64]],
+    parts: [
+      ['guitar', '1---2---3---5---', 0.35, -0.25],
+      ['epiano', '3-----------5---4---6-------5---', 0.2, 0.25],
+      ['upright', '0---------------', 0.5],
+    ],
+  },
+]
 
 /** When the app appears, when the end card starts (on a beat) and when the video ends, for a take of `duration` seconds. */
 export function timeline(duration) {
-  const outro = INTRO + Math.ceil(duration / BEAT) * BEAT
-  return { intro: INTRO, outro, end: outro + END_CARD }
+  const beat = 60 / BPM
+  const about = (seconds) => Math.round(seconds / beat) * beat
+  const intro = about(2) // the title
+  const outro = intro + Math.ceil(duration / beat) * beat
+  return { intro, outro, end: outro + about(3.5) }
 }
 
 const hz = (note) => 440 * 2 ** ((note - 69) / 12)
 const sine = (f, t) => Math.sin(2 * Math.PI * f * t)
-// A chord: its bass note and three notes, as MIDI numbers.
-const Am = [45, 57, 60, 64], F = [41, 57, 60, 65], C = [48, 55, 60, 64], G = [43, 55, 59, 62]
-const ROUNDS = [[Am, F, C, G], [F, G, Am, Am], [C, G, Am, F]]
-const KEYS = [0, 2, -2, 3, -3, 1, -1, 4] // each video in its own key
 
-/** A 16-bit stereo WAV file. `swaps` and `clicks` are times in the video; `variant` picks the key and the chords. */
+/** The notes that a letter of a pattern stands for. */
+function notesOf([root, ...notes], letter) {
+  if (letter === 'x') return notes
+  if ('0fo'.includes(letter)) return [root + { 0: 0, f: 7, o: 12 }[letter]]
+  return [notes[(letter - 1) % 3] + 12 * Math.floor((letter - 1) / 3)]
+}
+
+/** A 16-bit stereo WAV file. `swaps` and `clicks` are times in the video; `variant` picks the track. */
 export function music({ intro, outro, end }, { swaps = [], clicks = [], variant = 0 } = {}) {
+  const { chords, parts } = TRACKS[variant % TRACKS.length]
+  const beat = 60 / BPM
   const length = Math.ceil(end * RATE)
   const left = new Float32Array(length)
   const right = new Float32Array(length)
+  const send = new Float32Array(length) // what the echo of the room hears
   let seed = 7 + variant
   const noise = () => (seed = (seed * 48271) % 2147483647) / 1073741823.5 - 1
-  /** Adds `seconds` of `wave(t)` from `at` on. */
-  const add = (at, seconds, gain, wave, pan = 0) => {
+  /** Adds `seconds` of `wave(t)` from `at` on. `wet` is how much of it the room hears. */
+  const add = (at, seconds, gain, wave, pan = 0, wet = 0.3) => {
     const from = Math.round(at * RATE)
     for (let i = 0; i < seconds * RATE && from + i < length; i++) {
       const value = wave(i / RATE) * gain
       if (from + i < 0) continue
       left[from + i] += value * Math.min(1, 1 - pan)
       right[from + i] += value * Math.min(1, 1 + pan)
+      send[from + i] += value * wet
     }
   }
-  // Noise through a low pass whose edge (0 to 1) may move.
+  // Noise through a low pass; a smaller edge (0 to 1) is duller.
   const soft = (edge) => {
     let last = 0
-    return (t) => (last += edge(t) * (noise() - last))
+    return () => (last += edge * (noise() - last))
   }
-  const hiss = () => {
-    let last = 0
+  // Fades in over `attack` seconds and out over the last `release`, so that a held note has no click.
+  const held = (t, seconds, attack, release) => Math.max(0, Math.min(1, t / attack, (seconds - t) / release))
+  // A plucked string: a burst of noise that goes round and round, duller each time.
+  const string = (f, ring, bright) => {
+    const delay = RATE / f - 0.5
+    const line = new Float32Array(Math.ceil(delay) + 2)
+    const burst = soft(bright)
+    let i = 0
     return () => {
-      const next = noise()
-      const high = next - last
-      last = next
-      return high / 2
+      const back = (ago) => (i >= ago ? line[(i - ago) % line.length] : 0)
+      const whole = Math.floor(delay), part = delay - whole
+      const old = back(whole) * (1 - part) + back(whole + 1) * part
+      const older = back(whole + 1) * (1 - part) + back(whole + 2) * part
+      const value = i < delay ? burst() : ring * 0.5 * (old + older)
+      line[i % line.length] = value
+      i++
+      return value
     }
   }
 
-  const kick = (at, gain = 0.9) => add(at, 0.35, gain, (t) => Math.sin(2 * Math.PI * (48 * t + (110 / 32) * (1 - Math.exp(-32 * t)))) * Math.exp(-9 * t))
-  const clap = (at) => {
-    const body = soft(() => 0.35)
-    const high = hiss()
-    add(at, 0.22, 0.5, (t) => (body(t) + high()) * (t < 0.03 ? 1 - (t % 0.01) / 0.01 : Math.exp(-22 * (t - 0.03))))
-  }
-  const hat = (at, gain, pan) => {
-    const high = hiss()
-    add(at, 0.08, gain, (t) => high() * Math.exp(-70 * t), pan)
-  }
-  const bass = (at, note) => add(at, 0.23, 0.34, (t) => (sine(hz(note), t) + 0.35 * sine(2 * hz(note), t) + 0.12 * sine(3 * hz(note), t)) * Math.min(1, t * 200) * Math.min(1, (0.23 - t) * 40))
-  // A short bright note, and its two echoes, left and right of it.
-  const pluck = (at, note, gain, pan) => {
-    for (const [after, part, side] of [[0, 1, pan], [0.375, 0.42, -0.7], [0.75, 0.18, 0.7]])
-      add(at + after, 0.4, gain * part, (t) => (sine(hz(note), t) + 0.45 * sine(2 * hz(note), t) * Math.exp(-18 * t) + 0.2 * sine(3 * hz(note), t) * Math.exp(-30 * t)) * Math.exp(-11 * t) * Math.min(1, t * 500), side)
-  }
-  // Two detuned saws per note, softened, that swell in and out. `duck` lets each kick breathe through.
-  const pad = (at, seconds, notes, gain, duck) => notes.forEach((note, n) => [-1, 1].forEach((side) => {
-    const f = hz(note) * (1 + side * 0.004)
-    let low = 0
-    add(at, seconds, gain, (t) => {
-      low += 0.09 * (2 * ((f * t + n * 0.31) % 1) - 1 - low)
-      const swell = Math.min(1, t / 0.35, (seconds - t) / 0.35)
-      return low * swell * (duck ? 1 - 0.65 * Math.exp(-11 * ((at + t - intro) % BEAT)) : 1)
-    }, side * 0.6)
-  }))
-  const boom = (at) => {
-    add(at, 1.4, 0.8, (t) => sine(50, t) * Math.exp(-3.2 * t))
-    const crash = hiss()
-    add(at, 1.8, 0.28, (t) => crash() * Math.exp(-2.6 * t))
+  // Each takes (at, loudness, side).
+  const drums = {
+    softKick: (at, gain) => add(at, 0.3, gain, (t) => Math.sin(2 * Math.PI * (46 * t + (55 / 32) * (1 - Math.exp(-32 * t)))) * Math.exp(-12 * t), 0, 0),
+    softSnare: (at, gain) => {
+      const body = soft(0.2)
+      add(at, 0.25, gain, (t) => (body() * 1.6 + 0.3 * sine(175, t)) * Math.exp(-17 * t) * Math.min(1, t * 200), 0, 0.5)
+    },
+    brush: (at, gain, pan) => {
+      const body = soft(0.2)
+      add(at, 0.12, gain, (t) => body() * Math.sin((Math.PI * t) / 0.12) ** 2, pan, 0.2)
+    },
   }
 
-  const round = ROUNDS[variant % ROUNDS.length]
-  const key = KEYS[variant % KEYS.length]
-  const chord = (bar) => round[bar % round.length].map((note) => note + key)
-
-  // Under the title: the first chord swells and a sweep rises into the drop.
-  const [, ...first] = chord(0)
-  pad(0, intro, first, 0.11)
-  const sweep = soft((t) => 0.02 + 0.5 * (t / intro) ** 3)
-  add(0, intro, 0.5, (t) => sweep(t) * (t / intro) ** 2)
-  first.concat(first.map((note) => note + 12)).forEach((note, n) => pluck(n * (intro / 8), note + 12, 0.09, n % 2 ? 0.3 : -0.3))
-  boom(intro)
-
-  // The groove, one chord a bar, until the end card.
-  for (let beat = 0, at = intro; at < outro - 0.01; at = intro + ++beat * BEAT) {
-    const [root, ...notes] = chord(Math.floor(beat / 4))
-    kick(at)
-    if (beat % 2) clap(at)
-    hat(at + BEAT / 2, 0.2, 0.25)
-    for (const part of [1, 3]) hat(at + (part * BEAT) / 4, 0.07, -0.35)
-    bass(at + BEAT / 2, root)
-    if (beat % 4 === 0) pad(at, Math.min(4 * BEAT, outro - at) + 0.2, notes, 0.085, true)
-    const line = [0, 1, 2, 1, 2, 0, 2, 1]
-    for (const half of [0, 1]) {
-      const step = beat * 2 + half
-      pluck(at + half * (BEAT / 2), notes[line[step % 8]] + 12 + (step % 16 > 11 ? 12 : 0), half ? 0.08 : 0.11, half ? 0.35 : -0.35)
-    }
+  // Each takes (at, MIDI note, seconds, loudness, side). No vibrato: every note stays at its own pitch.
+  const tones = {
+    upright: (at, note, seconds, gain) => {
+      const pluck = string(hz(note), 0.996, 0.15)
+      const length = Math.max(seconds, 0.35)
+      add(at, length, gain, (t) => (pluck() + 0.8 * sine(hz(note), t) * Math.exp(-4 * t)) * held(t, length, 0.008, 0.05), 0, 0.1)
+    },
+    epiano: (at, note, seconds, gain, pan) => {
+      const length = seconds + 0.4
+      add(at, length, gain, (t) => Math.sin(2 * Math.PI * hz(note) * t + 0.8 * Math.exp(-3 * t) * sine(hz(note), t)) * Math.exp(-1.6 * t) * (1 + 0.12 * sine(4.3, t)) * held(t, length, 0.015, 0.3), pan, 0.5)
+    },
+    guitar: (at, note, seconds, gain, pan) => {
+      const pluck = string(hz(note), 0.996, 0.12)
+      const length = seconds + 0.6
+      // A strum: the higher strings a little later.
+      add(at + Math.max(0, note - 48) * 0.0015, length, gain * 4, (t) => pluck() * held(t, length, 0.008, 0.25), pan)
+    },
   }
 
+  const step = beat / STEPS
+  /** Plays parts from `first` to `until`. */
+  const play = (these, first, until) => {
+    for (const [name, pattern, gain, pan] of these)
+      for (let i = 0; ; i++) {
+        const at = first + i * step + (i % 2 ? SWING * step : 0)
+        if (at >= until - 0.01) break
+        const letter = pattern[i % pattern.length]
+        if (letter === '.' || letter === '-') continue
+        if (drums[name]) {
+          drums[name](at, gain, pan)
+          continue
+        }
+        let long = 1
+        while (pattern[(i % pattern.length) + long] === '-') long++
+        for (const note of notesOf(chords[Math.floor(i / BAR) % chords.length], letter))
+          tones[name](at, note, Math.min(long * step, until - at), gain, pan)
+      }
+  }
+
+  play(parts.slice(0, 1), 0, intro) // under the title
+  play([...DRUMS, ...parts], intro, outro)
+
+  // A low brush of air for a change of page, and a muted tap for a click.
   for (const at of swaps) {
-    const air = soft((t) => 0.02 + 0.4 * Math.sin((Math.PI * Math.min(t, 0.7)) / 0.7) ** 2)
-    add(at - 0.15, 0.7, 0.7, (t) => air(t) * Math.sin((Math.PI * t) / 0.7) ** 2)
+    const air = soft(0.06)
+    add(at - 0.15, 0.7, 0.3, (t) => air() * Math.sin((Math.PI * t) / 0.7) ** 2)
   }
-  for (const at of clicks) add(at, 0.06, 0.16, (t) => sine(1750, t) * Math.exp(-90 * t))
+  for (const at of clicks) add(at, 0.08, 0.08, (t) => sine(330, t) * Math.exp(-50 * t) * Math.min(1, t * 300), 0, 0.2)
 
-  // The end card: one hit, the home chord held, and a last run upward.
-  const [root, ...home] = chord(0)
-  kick(outro)
-  boom(outro)
-  pad(outro, end - outro, [root + 12, ...home], 0.1)
-  home.concat(home.map((note) => note + 12)).forEach((note, n) => pluck(outro + n * (BEAT / 2), note + 12, 0.1, n % 2 ? 0.4 : -0.4))
+  // The end card: the first chord held, and rolled up slowly on the guitar.
+  const [root, ...home] = chords[0]
+  drums.softKick(outro, 0.45)
+  tones.upright(outro, root, end - outro, 0.45)
+  for (const note of home) tones.epiano(outro, note, end - outro, 0.13)
+  for (const [n, note] of [...home, home[0] + 12].entries()) tones.guitar(outro + (n + 1) * (beat / 2), note, beat, 0.12)
+
+  // The room: four echoes that fade, then two that blur them. Each ear has its own, a little apart.
+  for (const [samples, spread] of [[left, 0], [right, 23]]) {
+    const wet = new Float32Array(length)
+    for (const size of [1557, 1617, 1491, 1422]) {
+      const line = new Float32Array(size + spread)
+      let dull = 0
+      for (let i = 0; i < length; i++) {
+        const echo = line[i % line.length]
+        dull += 0.6 * (echo - dull)
+        line[i % line.length] = send[i] + dull * 0.76
+        wet[i] += echo / 4
+      }
+    }
+    for (const size of [556, 225]) {
+      const line = new Float32Array(size + spread)
+      for (let i = 0; i < length; i++) {
+        const echo = line[i % line.length]
+        line[i % line.length] = wet[i] + echo * 0.5
+        wet[i] = echo - wet[i] * 0.5
+      }
+    }
+    // The top taken off, twice over, so that nothing is sharp or hissy.
+    let once = 0, twice = 0
+    for (let i = 0; i < length; i++) {
+      once += 0.4 * (samples[i] + wet[i] * 0.3 - once)
+      samples[i] = twice += 0.4 * (once - twice)
+    }
+  }
 
   // Loud enough for a feed, with the peaks rounded off, and no click at either end.
   let power = 0
   for (let i = 0; i < length; i++) power += left[i] ** 2 + right[i] ** 2
-  const boost = 0.2 / Math.sqrt(power / (2 * length))
+  const boost = 0.15 / Math.sqrt(power / (2 * length))
   const file = Buffer.alloc(44 + length * 4)
   file.write('RIFF')
   file.writeUInt32LE(36 + length * 4, 4)
