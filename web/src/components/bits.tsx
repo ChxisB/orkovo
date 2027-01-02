@@ -45,8 +45,9 @@ export function Fold({ name, info, start = false, className, children }: { name:
     <div className={className}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="group -mx-1.5 flex min-h-7 max-w-full items-center gap-1.5 rounded-md px-1.5 text-left text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
         <ChevronRightIcon aria-hidden className={cn('size-3.5 shrink-0 transition-transform', open && 'rotate-90')} />
-        <span className="shrink-0 font-medium text-foreground">{name}</span>
-        {info && <span className="min-w-0 truncate">{info}</span>}
+        {/* A long name is cut short, so that what stands after it, such as a time, stays whole. */}
+        <span title={typeof name === 'string' ? name : undefined} className="min-w-0 truncate font-medium text-foreground">{name}</span>
+        {info && <span className="shrink-0">{info}</span>}
       </button>
       {open && children}
     </div>

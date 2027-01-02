@@ -618,6 +618,56 @@ test('the page says which loop a task is in, also after more loops than its step
   assert.equal(progressText(task(2)), 'Build, loop 2')
 })
 
+test('the factory floor gives each step a place of its own, one way back for each step work returns to, and each step its state', async () => {
+  const { layout, lanes, route, path, rounded, sentBy } = await import('../web/src/lib/floor.ts')
+  const { stepState } = await import('../web/src/lib/format.ts')
+
+  // A belt starts and ends where its points do, and what rides it goes round each corner.
+  const bent = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }]
+  assert.equal(path(bent), 'M0 0L70 0Q100 0 100 30L100 100')
+  assert.deepEqual(rounded(bent), [bent[0], { x: 70, y: 0 }, { x: 92.5, y: 7.5 }, { x: 100, y: 30 }, bent[2]])
+  assert.equal(path([bent[0]]), '')
+
+  for (let count = 1; count <= 15; count++) {
+    for (const width of [320, 700, 1400]) {
+      const { places, width: wide, gap } = layout(count, width, 500)
+      assert.equal(new Set(places.map(({ x, y }) => `${x},${y}`)).size, count)
+      places.forEach((place, at) => {
+        assert.ok(place.x >= 0 && place.x <= wide)
+        const before = places[at - 1]
+        if (!before) return
+        // Beside the one before in its row, or straight under it where the rows turn back.
+        if (place.row === before.row) assert.ok(Math.abs(Math.abs(place.x - before.x) - gap) < 0.001)
+        else assert.deepEqual([place.row, place.x], [before.row + 1, before.x])
+      })
+      assert.deepEqual(route(places).filter((_, at) => at % 2 === 0), places)
+    }
+  }
+
+  // Only an earlier step can be gone back to, not a later one or one that is not there.
+  const returns = [{ id: 'plan' }, { id: 'build', back: 'docs' }, { id: 'review', back: 'build' }, { id: 'docs', back: 'gone' }, { id: 'test', back: 'build' }, { id: 'ask', back: 'plan' }]
+  assert.deepEqual(lanes(returns), [{ from: 1, to: 4, checks: [2, 4] }, { from: 0, to: 5, checks: [5] }])
+
+  const steps = [{ id: 'plan' }, { id: 'build' }, { id: 'review', back: 'build', max: 3 }, { id: 'test', back: 'build', max: 3 }]
+  const task = (more) => ({ status: 'active', step: 'build', round: 0, loops: {}, runs: [], steps, ...more })
+  const states = (more) => steps.map((_, at) => stepState(task(more), at))
+  const running = { step: 'build', round: 0, status: 'running' }
+  assert.deepEqual(states({ status: 'upcoming', step: 'plan' }), ['later', 'later', 'later', 'later'])
+  assert.deepEqual(states({ runs: [running] }), ['done', 'now', 'later', 'later'])
+  assert.deepEqual(states({ runs: [{ step: 'build', status: 'waiting', question: { kind: 'claude' } }] }), ['done', 'answer', 'later', 'later'])
+  assert.deepEqual(states({ status: 'failed' }), ['done', 'failed', 'later', 'later'])
+  assert.deepEqual(states({ status: 'done', step: 'test', runs: steps.map(({ id }) => ({ step: id })) }), ['done', 'done', 'done', 'done'])
+  assert.deepEqual(states({ status: 'done', step: 'build', runs: [{ step: 'build' }] }), ['later', 'done', 'later', 'later'])
+
+  // Both checks go back to the same step, so the runs say which of them did it last.
+  const found = (step) => ({ step, status: 'done', found: true })
+  const sent = { loops: { review: 1, test: 1 }, runs: [found('review'), { step: 'review', status: 'done' }, found('test'), running] }
+  assert.deepEqual(states(sent), ['done', 'now', 'later', 'later'])
+  assert.equal(sentBy(task(sent)).id, 'test')
+  assert.equal(sentBy(task({ ...sent, step: 'review' })), undefined)
+  assert.equal(sentBy(task({ runs: [running] })), undefined)
+})
+
 test('a TODO that is worked on says its stage', async () => {
   const { statusNow } = await import('../web/src/lib/format.ts')
   const label = (id, more = {}, task = {}) => statusNow({ status: 'active', step: id, steps: [{ id, kind: id, name: id, ...more }], loops: {}, runs: [{ status: 'running' }], ...task }).label

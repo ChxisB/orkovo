@@ -6,7 +6,7 @@ import { Added, reading } from '@/components/comments'
 import { Markdown } from '@/components/markdown'
 import { WithLinks } from '@/components/viewer'
 import type { Comment, Part, Task, Todo } from '@/lib/api'
-import { aiName, PART, plural, statusNow, whoOnPart, type Tone } from '@/lib/format'
+import { aiName, PART, plural, statusNow, stepState, whoOnPart, type Tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { written } from '@/lib/written'
 
@@ -22,8 +22,7 @@ export function Progress({ task, list }: { task: Task; list?: { open: boolean; t
   return (
     <ol aria-label="Progress" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] @max-md:gap-x-2">
       {task.steps.map((step, index) => {
-        // A finished task did not always need every step, such as one that only got an answer.
-        const done = task.status === 'done' ? task.runs.some((run) => run.step === step.id) : index < at
+        const done = stepState(task, index) === 'done'
         return (
           <li key={step.id} aria-current={index === at ? 'step' : undefined} className={cn('flex items-center gap-1.5', index && 'flex-auto before:mr-1.5 before:h-px before:min-w-3 before:flex-1 before:bg-border @max-md:before:hidden', index === at ? 'font-medium' : 'text-muted-foreground')}>
             {done ? <CheckIcon aria-label="Done" className="size-3.5 text-tone-green-fg" /> : <span aria-hidden className={cn('size-1.5 rounded-full', index === at ? DOT[statusNow(task).tone] : 'bg-ring')} />}

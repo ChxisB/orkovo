@@ -613,6 +613,21 @@ the [flow map](#flow-maps) that the plan drew, and the files in the order they
 were changed. Press a file to go to its change. In the panel of a chat, you
 choose the chat or one of its TODOs at the top.
 
+### The factory floor
+
+A task with two or more steps has a **Factory floor** tab in the panel on the
+right of its page. It draws the task as a small factory: a machine for each step,
+belts between them and the work on its way. When a check finds a problem, the work
+goes back on a belt of its own, with an amber flag.
+
+Press a machine to see who worked there, how long it took, what came out of it
+and what it asks you.
+The times at the bottom say when each step started. **Enlarge** gives the floor
+more room.
+
+Things move only while a step works, and never when your computer is set to reduce
+motion.
+
 ### Add tasks by asking
 
 Say “add these two as tasks” in a chat, or in a message on a task, and the AI
