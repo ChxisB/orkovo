@@ -60,16 +60,16 @@ function By({ who, className, nameClass }: { who: Doer; className?: string; name
 }
 
 /** One step: what was done, line by line, and what came out of it. */
-function Ran({ task, run, answers, name }: { task: Task; run: Run; /** Its questions to another AI, with the answers. */ answers?: Ask[]; name: string }) {
+export function Ran({ task, run, answers, name, start = true }: { task: Task; run: Run; /** Its questions to another AI, with the answers. */ answers?: Ask[]; name: string; /** Its lines show from the start. */ start?: boolean }) {
   const { projectName } = useStore()
   const step = task.steps.find((item) => item.id === run.step)
   const back = task.steps.find((item) => item.id === step?.back)
   const worked = `${duration(workedMs([run]))}${run.status === 'running' ? ' so far' : ''}`
   // Who did a step in a related project is shown with the task there.
-  const info = run.childId ? worked : <span className="flex items-center gap-2"><By who={doerOf(task, run)} className="min-w-0" nameClass="@max-sm:hidden" /><span className="shrink-0">{worked}</span></span>
+  const info = run.childId ? worked : <span className="flex items-center gap-2"><By who={doerOf(task, run)} className="max-w-40" nameClass="@max-sm:hidden" /><span className="shrink-0">{worked}</span></span>
   return (
     <div className="@container flex flex-col gap-2">
-      <Fold start name={name} info={info}>
+      <Fold start={start} name={name} info={info}>
         {/* A step that goes on as another chat starts over. */}
         {run.childId ? null : <Lines key={run.sessionId ?? run.chat} task={task} run={run} />}
       </Fold>

@@ -213,6 +213,66 @@
     .flow .step-line, .flow .loop, .flow-pic { display: none !important; }
   }
 
+  /* The factory floor of a task. data-tone gives a thing on it its colour. */
+  :is(.floor, .floor-times) [data-tone='plain'] { --tone: var(--ring); --tone-bg: var(--card); --tone-fg: var(--muted-foreground); --tone-line: var(--border); }
+  :is(.floor, .floor-times) [data-tone='blue'] { --tone: var(--blue); --tone-bg: var(--blue-bg); --tone-fg: var(--blue-fg); --tone-line: var(--blue-line); }
+  :is(.floor, .floor-times) [data-tone='amber'] { --tone: var(--amber); --tone-bg: var(--amber-bg); --tone-fg: var(--amber-fg); --tone-line: var(--amber-line); }
+  :is(.floor, .floor-times) [data-tone='green'] { --tone: var(--green); --tone-bg: var(--green-bg); --tone-fg: var(--green-fg); --tone-line: var(--green-line); }
+  :is(.floor, .floor-times) [data-tone='red'] { --tone: var(--red); --tone-bg: var(--red-bg); --tone-fg: var(--red-fg); --tone-line: var(--red-line); }
+  .floor-grid { position: absolute; inset: 0; width: 100%; height: 100%; mask-image: radial-gradient(110% 85% at 50% 45%, #000 35%, transparent 95%); }
+  .floor-grid path { fill: none; stroke: var(--border); }
+  .floor svg { overflow: visible; }
+  .floor :is(path, rect, circle) { vector-effect: non-scaling-stroke; }
+  .floor-at, .floor-part { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+  .floor-draw { position: absolute; left: -70px; top: -90px; max-width: none; }
+  .floor .belt .edge { fill: none; stroke: var(--ring); stroke-width: 17; stroke-linecap: round; }
+  .floor .belt .mat { fill: none; stroke: var(--card); stroke-width: 14.5; stroke-linecap: round; }
+  .floor .belt .slats { fill: none; stroke: var(--track); stroke-width: 14.5; stroke-dasharray: 1.5 9; }
+  .floor .belt.later { opacity: .55; }
+  .floor .lane .edge { stroke-width: 10; }
+  .floor .lane :is(.mat, .slats) { stroke-width: 7.5; }
+  .floor .lane.idle { opacity: .5; }
+  .floor .lane.used .edge { stroke: var(--amber); }
+  .floor .chevron { fill: none; stroke: var(--muted-foreground); stroke-width: 1.6; }
+  .floor .chevron.on { stroke: var(--tone); stroke-width: 2.2; }
+  .floor .solid :is(.side, .top) { fill: var(--card); stroke: var(--ring); stroke-width: 1.2; }
+  .floor .solid .wall { fill: var(--card); }
+  .floor .solid .edges { fill: none; stroke: var(--ring); stroke-width: 1.2; }
+  .floor .solid.accent .top { fill: var(--tone-bg); stroke: var(--tone); }
+  .floor .solid.accent :is(.side, .edges) { stroke: var(--tone); }
+  .floor .solid.accent .wall { fill: var(--tone-bg); }
+  .floor .ink { fill: none; stroke: var(--ring); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .floor .ink.tone { stroke: var(--tone); }
+  .floor .paper { fill: var(--card); stroke: var(--ring); stroke-width: 1.2; stroke-linejoin: round; }
+  .floor .dot { fill: var(--tone); }
+  .floor .guide { fill: none; stroke: var(--ring); stroke-dasharray: 3 3; }
+  .floor .sign { color: var(--tone); }
+  .floor .badge circle { fill: var(--tone-bg); stroke: var(--tone); stroke-width: 1.5; }
+  .floor .badge path { fill: none; stroke: var(--tone-fg); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .floor .badge text { fill: var(--tone-fg); font-size: 12px; font-weight: 700; text-anchor: middle; }
+  .floor .halo circle { fill: none; stroke: var(--tone); stroke-width: 1.4; opacity: .55; }
+  .floor .halo path { fill: none; stroke: var(--tone); stroke-width: 1.8; }
+  .floor .flagpole { stroke: var(--foreground); stroke-width: 1.4; }
+  .floor .flag { fill: var(--tone); }
+  .floor-loop { position: absolute; transform: translate(-50%, -50%); padding: 0 7px; border: 1px solid var(--tone-line); border-radius: 99px; background: var(--card); color: var(--tone-fg); font-size: 11px; line-height: 17px; white-space: nowrap; }
+  .floor-scan { opacity: 0; }
+  /* Elsewhere nothing moves for ever, as that has the screen drawn all the time. The floor may: only while a step works,
+     only a few parts of it, and each is an element of its own that is moved as a whole. */
+  @media (prefers-reduced-motion: no-preference) {
+    .floor-spin { animation: floor-spin 9s linear infinite; }
+    .floor-lift { animation: floor-lift 2.4s ease-in-out infinite; }
+    .floor-bob { animation: floor-bob 2.4s ease-in-out infinite; }
+    .floor-scan { animation: floor-scan 1.6s ease-in-out infinite; }
+    .floor-flows { animation: floor-flows 1.4s linear infinite; }
+    /* Its keyframes are the way it goes, so the floor writes them. */
+    .floor-rides { animation: floor-ride var(--ride) linear calc(var(--ride) * -0.3) infinite; }
+  }
+  @keyframes floor-spin { to { transform: rotate(360deg); } }
+  @keyframes floor-lift { 50% { transform: translateY(-9px); } }
+  @keyframes floor-bob { 50% { transform: translateY(-6px); } }
+  @keyframes floor-scan { 0%, 100% { transform: translateY(0); opacity: .25; } 50% { transform: translateY(26px); opacity: 1; } }
+  @keyframes floor-flows { from { transform: translate(calc(var(--dx) * -1), calc(var(--dy) * -1)); opacity: 0; } 50% { opacity: 1; } to { transform: translate(var(--dx), var(--dy)); opacity: 0; } }
+
   /* Related projects: this project on the left, a line with a cog to each other project. */
   .tree { display: flex; align-items: center; padding: 20px 28px; border-top: 1px solid var(--border); }
   .tree-box { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--input); border-radius: 12px; background: var(--card); }

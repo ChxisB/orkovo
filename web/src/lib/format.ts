@@ -162,6 +162,15 @@ export const PART: Record<Part['state'], { label: string; tone: Tone }> = {
 export const stepName = (task: Task, id: string) => task.steps.find((step) => step.id === id)?.name ?? id
 
 export type StepState = 'done' | 'now' | 'answer' | 'failed' | 'later'
+export function stepState(task: Task, index: number): StepState {
+  // A finished task did not always need every step, such as one that only got an answer.
+  if (task.status === 'done') return task.runs.some((run) => run.step === task.steps[index].id) ? 'done' : 'later'
+  if (task.status === 'upcoming') return 'later'
+  const at = task.steps.findIndex((step) => step.id === task.step)
+  if (index !== at) return index < at ? 'done' : 'later'
+  const status = statusOf(task)
+  return status === 'failed' ? 'failed' : status === 'answer' || status === 'check' ? 'answer' : 'now'
+}
 /** The step that sent the work back to where it is now, and which loop this is. */
 export function loopOf(task: Task) {
   const step = task.steps.find((item, at) => item.back && task.loops[item.id] && at >= task.steps.findIndex((other) => other.id === task.step))
