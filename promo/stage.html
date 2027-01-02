@@ -1,0 +1,221 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Stage</title>
+<body style="margin:0">
+<canvas></canvas>
+<script>
+// Draws the pictures of a video from a recording: window, pointer, captions, a slow camera and the end card.
+// draw(t) depends only on t. 16:9 shows the whole window, 9:16 a close view that follows the action,
+// with text kept 250 pixels from the top and 350 from the bottom, where apps that post it put their buttons.
+const BLUE = '#2563eb', INK = '#0a0a0a', MUTED = '#6b7280', LINE = '#e4e4e7', PAPER = '#f4f5f8'
+const PAGE = { w: 1280, h: 800 }
+const BAR = 40
+const canvas = document.querySelector('canvas')
+const ctx = canvas.getContext('2d')
+const images = new Map()
+let take, W, H, logo
+
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
+const ease = (k) => (k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2)
+const lastAt = (items, t, time = (item) => item.t) => {
+  let at = -1
+  while (at + 1 < items.length && time(items[at + 1]) <= t) at++
+  return at
+}
+
+function image(src) {
+  let found = images.get(src)
+  if (!found) {
+    const picture = new Image()
+    picture.src = src
+    found = picture.decode().then(() => picture)
+    images.set(src, found)
+    if (images.size > 8) images.delete(images.keys().next().value)
+  }
+  return found
+}
+
+async function load(recording, { width, height, font, logoFile }) {
+  take = recording
+  W = canvas.width = width
+  H = canvas.height = height
+  const face = new FontFace('Geist', `url("${font}")`, { weight: '100 900' })
+  document.fonts.add(await face.load())
+  logo = await image(logoFile)
+}
+
+// Where the camera looks: it glides from one place to the next.
+function camera(t) {
+  const keys = take.focus.length ? take.focus : [{ t: 0, x: PAGE.w / 2, y: PAGE.h / 2, w: 720 }]
+  let from = keys[0], to = keys[0], since = 0
+  const mix = (time) => {
+    const k = ease(clamp((time - since) / (to.seconds ?? 0.9), 0, 1))
+    return { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, w: from.w + (to.w - from.w) * k }
+  }
+  for (const key of keys.slice(1)) {
+    if (key.t > t) break
+    from = mix(key.t)
+    to = key
+    since = key.t
+  }
+  return mix(t)
+}
+
+function card(x, y, w, h, radius) {
+  ctx.save()
+  ctx.shadowColor = 'rgba(15, 23, 42, .16)'
+  ctx.shadowBlur = 48
+  ctx.shadowOffsetY = 18
+  ctx.fillStyle = '#fff'
+  ctx.beginPath()
+  ctx.roundRect(x, y, w, h, radius)
+  ctx.fill()
+  ctx.restore()
+}
+
+/** A plain window with the recorded page in it. `crop` is the part of the page that is shown. */
+function windowed(picture, t, { x, y, w, h, radius }, crop) {
+  card(x, y, w, h + BAR, radius)
+  ctx.save()
+  ctx.beginPath()
+  ctx.roundRect(x, y, w, h + BAR, radius)
+  ctx.clip()
+  ctx.fillStyle = '#fafafa'
+  ctx.fillRect(x, y, w, BAR)
+  ctx.fillStyle = '#d4d4d8'
+  for (const dot of [0, 1, 2]) {
+    ctx.beginPath()
+    ctx.arc(x + 24 + dot * 20, y + BAR / 2, 6, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  text('Orkovo', x + w / 2, y + BAR / 2 + 6, 500, 17, MUTED)
+  const real = picture.naturalWidth / PAGE.w
+  ctx.drawImage(picture, crop.x * real, crop.y * real, crop.w * real, crop.h * real, x, y + BAR, w, h)
+  ctx.fillStyle = LINE
+  ctx.fillRect(x, y + BAR - 1, w, 1)
+  // The pointer and its clicks, on the page.
+  const scale = w / crop.w
+  const place = (point) => [x + (point.x - crop.x) * scale, y + BAR + (point.y - crop.y) * scale]
+  for (const click of take.clicks) {
+    const age = (t - click) / 0.45
+    if (age < 0 || age > 1) continue
+    ctx.globalAlpha = 0.4 * (1 - age)
+    ctx.fillStyle = BLUE
+    ctx.beginPath()
+    ctx.arc(...place(pointer(click)), (7 + 24 * age) * scale, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.globalAlpha = 1
+  }
+  ctx.translate(...place(pointer(t)))
+  ctx.scale(scale * 1.15, scale * 1.15)
+  ctx.shadowColor = 'rgba(0, 0, 0, .3)'
+  ctx.shadowBlur = 6
+  ctx.shadowOffsetY = 2
+  ctx.fillStyle = INK
+  ctx.strokeStyle = '#fff'
+  ctx.lineWidth = 1.6
+  ctx.lineJoin = 'round'
+  const arrow = new Path2D('M0 0V17L4.3 13.2L7.2 19.6L10.4 18.2L7.5 12H13.2Z')
+  ctx.stroke(arrow)
+  ctx.fill(arrow)
+  ctx.restore()
+}
+
+function pointer(t) {
+  const at = Math.max(0, lastAt(take.pointer, t))
+  const a = take.pointer[at], b = take.pointer[at + 1]
+  // Still between two moves, smooth within one.
+  if (!b || b.t - a.t > 0.1 || t <= a.t) return a
+  const k = (t - a.t) / (b.t - a.t)
+  return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k }
+}
+
+function text(words, x, y, weight, size, colour) {
+  ctx.font = `${weight} ${size}px Geist`
+  ctx.letterSpacing = size >= 40 ? `${-size / 60}px` : '0px'
+  ctx.textAlign = 'center'
+  ctx.fillStyle = colour
+  ctx.fillText(words, x, y)
+}
+
+// Lines of about the same length, no wider than `most`.
+function wrap(words, most, weight, size) {
+  ctx.font = `${weight} ${size}px Geist`
+  ctx.letterSpacing = `${-size / 60}px`
+  const lines = (width) => words.split(' ').reduce((all, word) => {
+    const joined = all.length ? `${all.at(-1)} ${word}` : word
+    if (all.length && ctx.measureText(joined).width <= width) all[all.length - 1] = joined
+    else all.push(word)
+    return all
+  }, [])
+  let width = most
+  while (width > 200 && lines(width - 20).length === lines(most).length) width -= 20
+  return lines(width)
+}
+
+function paragraph(words, y, weight, size, colour, most) {
+  const lines = wrap(words, most, weight, size)
+  lines.forEach((line, at) => text(line, W / 2, y + (at - (lines.length - 1) / 2) * size * 1.22, weight, size, colour))
+}
+
+function caption(t) {
+  const at = lastAt(take.captions, t)
+  if (at < 0) return
+  const { text: words, t: since } = take.captions[at]
+  // The first one is there from the first picture.
+  const shown = at === 0 ? 1 : clamp((t - since) / 0.25, 0, 1)
+  const tall = H > W
+  ctx.globalAlpha = shown
+  ctx.fillStyle = BLUE
+  ctx.beginPath()
+  ctx.roundRect(W / 2 - 32, tall ? 258 : 34, 64, 6, 3)
+  ctx.fill()
+  const rise = (1 - shown) * 12
+  paragraph(words, (tall ? 380 : 100) + rise, 600, tall ? 66 : 48, INK, tall ? 920 : 1600)
+  ctx.globalAlpha = 1
+}
+
+function endCard(age) {
+  ctx.globalAlpha = clamp(age / 0.35, 0, 1)
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, W, H)
+  const tall = H > W
+  const size = tall ? 210 : 150
+  ctx.drawImage(logo, (W - size) / 2, tall ? 540 : 200, size, size)
+  text('Orkovo', W / 2, tall ? 880 : 475, 650, tall ? 112 : 92, INK)
+  paragraph('Turns Claude, OpenAI, Google and OpenCode into a factory for your work.', tall ? 1030 : 578, 450, tall ? 50 : 40, MUTED, tall ? 880 : 1400)
+  text('github.com/ChxisB/orkovo', W / 2, tall ? 1270 : 720, 550, tall ? 48 : 38, BLUE)
+  text('Demo project. Scripted answers, waiting cut.', W / 2, tall ? 1530 : 990, 400, tall ? 30 : 24, MUTED)
+  ctx.globalAlpha = 1
+}
+
+async function draw(t) {
+  const picture = await image(take.frames[Math.max(0, lastAt(take.frames, t))].src)
+  const look = camera(Math.min(t, take.duration))
+  ctx.fillStyle = PAPER
+  ctx.fillRect(0, 0, W, H)
+  if (H > W) {
+    // The close view: never fewer than 540 page pixels across, so it stays sharp.
+    const box = { x: 40, y: 470, w: 1000, h: 1060, radius: 26 }
+    const w = clamp(look.w, 540, PAGE.w)
+    const h = Math.min(PAGE.h, w * box.h / box.w)
+    // A card wider than the page is high makes the window shorter, so nothing is cut at the sides.
+    box.h = box.w * h / w
+    windowed(picture, t, box, { x: clamp(look.x - w / 2, 0, PAGE.w - w), y: clamp(look.y - h / 2, 0, PAGE.h - h), w, h })
+  } else {
+    const box = { x: 296, y: 152, w: 1328, h: 830, radius: 16 }
+    // The whole window, moving a little toward what happens. It grows from its top, clear of the caption.
+    const zoom = 1 + clamp((PAGE.w - look.w) / PAGE.w, 0, 0.6) * 0.07
+    const on = [box.x + look.x / PAGE.w * box.w, box.y]
+    ctx.save()
+    ctx.translate(...on)
+    ctx.scale(zoom, zoom)
+    ctx.translate(-on[0], -on[1])
+    windowed(picture, t, box, { x: 0, y: 0, w: PAGE.w, h: PAGE.h })
+    ctx.restore()
+  }
+  caption(t)
+  if (t >= take.duration) endCard(t - take.duration)
+  return canvas.toDataURL('image/jpeg', 0.97)
+}
+</script>
